@@ -17,8 +17,14 @@ OSD_OBJ       := $(OSD_DIR)/everlive_osd-hws.o
 
 VERSION ?= 1.0.0
 
-BASE_CFLAGS := $(CFLAGS) -O2 -g -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare \
-	-std=gnu11 -D_GNU_SOURCE -DHWS_ENGINE_VERSION='"$(VERSION)"' -Isrc -I$(CORE_DIR) -I$(CORE_DIR)/osd
+CFLAGS ?= -O2 -g
+# P2-3 / #103: callback and V4L2-style parameters are unused by design.
+WARN_CFLAGS := -Wall -Wextra -Wno-unused-parameter
+ifeq ($(STRICT),1)
+WARN_CFLAGS += -Werror
+endif
+BASE_CFLAGS := $(CFLAGS) $(WARN_CFLAGS) -std=gnu11 -D_GNU_SOURCE \
+	-DHWS_ENGINE_VERSION='"$(VERSION)"' -Isrc -I$(CORE_DIR) -I$(CORE_DIR)/osd
 override LDFLAGS += -pthread
 
 SDL_CFLAGS := $(shell $(PKG_CONFIG) --cflags sdl2 2>/dev/null)
@@ -62,8 +68,7 @@ libhwsuhd-v4l2.so: src/hwsuhd-v4l2.c \
 		$(CORE_V4L2_DIR)/everlive_v4l2_preload.c \
 		$(CORE_DIR)/everlive_framestore.h \
 		$(CORE_LIB)
-	$(CC) -O2 -g -Wall -Wextra -Wno-unused-parameter \
-		-std=gnu11 -D_GNU_SOURCE -shared -fPIC -Wl,-Bsymbolic \
+	$(CC) $(BASE_CFLAGS) -shared -fPIC -Wl,-Bsymbolic \
 		-Isrc -I$(CORE_DIR) -I$(CORE_V4L2_DIR) \
 		-o $@ src/hwsuhd-v4l2.c \
 		$(CORE_V4L2_DIR)/everlive_v4l2_state.c \

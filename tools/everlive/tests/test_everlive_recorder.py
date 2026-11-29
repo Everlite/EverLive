@@ -33,9 +33,7 @@ class RecordingPlanTests(unittest.TestCase):
 
     def test_resolve_capture_source(self) -> None:
         self.assertEqual(
-            rec.resolve_capture_source(
-                "auto", framegen_active=True, window_id=12345, display=":0"
-            ),
+            rec.resolve_capture_source("auto", framegen_active=True, window_id=12345, display=":0"),
             "window",
         )
         self.assertEqual(
@@ -45,27 +43,19 @@ class RecordingPlanTests(unittest.TestCase):
             "shm",
         )
         self.assertEqual(
-            rec.resolve_capture_source(
-                "auto", framegen_active=True, window_id=0, display=":0"
-            ),
+            rec.resolve_capture_source("auto", framegen_active=True, window_id=0, display=":0"),
             "shm",
         )
         self.assertEqual(
-            rec.resolve_capture_source(
-                "window", framegen_active=False, window_id=0, display=":0"
-            ),
+            rec.resolve_capture_source("window", framegen_active=False, window_id=0, display=":0"),
             "shm",
         )
         self.assertEqual(
-            rec.resolve_capture_source(
-                "window", framegen_active=False, window_id=99, display=""
-            ),
+            rec.resolve_capture_source("window", framegen_active=False, window_id=99, display=""),
             "shm",
         )
         self.assertEqual(
-            rec.resolve_capture_source(
-                "shm", framegen_active=True, window_id=12345, display=":0"
-            ),
+            rec.resolve_capture_source("shm", framegen_active=True, window_id=12345, display=":0"),
             "shm",
         )
 
@@ -101,24 +91,36 @@ class RecordingPlanTests(unittest.TestCase):
 
     def _shm_plan(self, tmp: str):
         return rec.build_recording_plan(
-            output_dir=tmp, model="gc573", vfio_mode=True,
+            output_dir=tmp,
+            model="gc573",
+            vfio_mode=True,
             preload_library="/usr/local/lib/libgc573-v4l2.so",
-            width=1920, height=1080, source_fps=60.0, fps_setting="60",
-            source_setting="shm", encoder_setting="libx264",
-            quality_setting="high", container_format="mkv",
-            resolved_encoder="libx264")
+            width=1920,
+            height=1080,
+            source_fps=60.0,
+            fps_setting="60",
+            source_setting="shm",
+            encoder_setting="libx264",
+            quality_setting="high",
+            container_format="mkv",
+            resolved_encoder="libx264",
+        )
 
     def test_ffmpeg8_keeps_input_thread_queue(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(
-                rec, "_supports_input_thread_queue", return_value=True):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(rec, "_supports_input_thread_queue", return_value=True),
+        ):
             plan = self._shm_plan(tmp)
             idx = plan.cmd.index("-thread_queue_size")
             self.assertLess(idx, plan.cmd.index("-i"))
             self.assertEqual(plan.cmd[idx + 1], "1024")
 
     def test_ffmpeg9_omits_input_thread_queue(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(
-                rec, "_supports_input_thread_queue", return_value=False):
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(rec, "_supports_input_thread_queue", return_value=False),
+        ):
             plan = self._shm_plan(tmp)
             self.assertNotIn("-thread_queue_size", plan.cmd)
 
@@ -174,13 +176,21 @@ class RecordingPlanTests(unittest.TestCase):
 
     def test_encoder_fallback_selection(self) -> None:
         rec._ENCODER_PROBE_CACHE.clear()
-        with mock.patch.object(rec, "find_vaapi_device", return_value="/dev/dri/renderD128"), \
-             mock.patch.object(rec, "probe_encoder_available", side_effect=lambda e, _d=None: e == "h264_vaapi"):
+        with (
+            mock.patch.object(rec, "find_vaapi_device", return_value="/dev/dri/renderD128"),
+            mock.patch.object(
+                rec, "probe_encoder_available", side_effect=lambda e, _d=None: e == "h264_vaapi"
+            ),
+        ):
             self.assertEqual(rec.resolve_encoder("auto"), "h264_vaapi")
             self.assertEqual(rec.resolve_encoder("h264_nvenc"), "h264_vaapi")
 
-        with mock.patch.object(rec, "find_vaapi_device", return_value=None), \
-             mock.patch.object(rec, "probe_encoder_available", side_effect=lambda e, _d=None: e == "libx264"):
+        with (
+            mock.patch.object(rec, "find_vaapi_device", return_value=None),
+            mock.patch.object(
+                rec, "probe_encoder_available", side_effect=lambda e, _d=None: e == "libx264"
+            ),
+        ):
             self.assertEqual(rec.resolve_encoder("auto"), "libx264")
 
     def test_resolve_pulse_monitor_modes(self) -> None:
@@ -209,8 +219,10 @@ class RecordingPlanTests(unittest.TestCase):
                 "everlive-capture-audio.monitor",
             )
             spy.assert_not_called()
-        with mock.patch("shutil.which", return_value="/usr/bin/pactl"), \
-             mock.patch("subprocess.check_output", return_value="alsa_output.usb.sink\n"):
+        with (
+            mock.patch("shutil.which", return_value="/usr/bin/pactl"),
+            mock.patch("subprocess.check_output", return_value="alsa_output.usb.sink\n"),
+        ):
             self.assertEqual(
                 rec.resolve_pulse_monitor(audio_mode="desktop", model="gc573"),
                 "alsa_output.usb.sink.monitor",
@@ -218,12 +230,13 @@ class RecordingPlanTests(unittest.TestCase):
 
     def test_ensure_isolated_audio_links(self) -> None:
         already_linked = (
-            "everlive-capture-audio:playback_FL\n"
-            "  |<- EverLive Capture Tap:output_FL\n"
+            "everlive-capture-audio:playback_FL\n  |<- EverLive Capture Tap:output_FL\n"
         )
-        with mock.patch("shutil.which", return_value="/usr/bin/pw-link"), \
-             mock.patch("subprocess.check_output", return_value=already_linked), \
-             mock.patch("subprocess.run") as run_spy:
+        with (
+            mock.patch("shutil.which", return_value="/usr/bin/pw-link"),
+            mock.patch("subprocess.check_output", return_value=already_linked),
+            mock.patch("subprocess.run") as run_spy,
+        ):
             self.assertTrue(rec.ensure_isolated_audio_links())
             run_spy.assert_not_called()
 
@@ -233,23 +246,29 @@ class RecordingPlanTests(unittest.TestCase):
             "alsa_output.usb:playback_FL\n"
             "  |<- EverLive Audio:output_FL\n"
         )
-        outputs = (
-            "vesktop:output_FL\n"
-            "EverLive Audio:output_FL\n"
-            "EverLive Audio:output_FR\n"
-        )
-        with mock.patch("shutil.which", return_value="/usr/bin/pw-link"), \
-             mock.patch("subprocess.check_output", side_effect=[unlinked, outputs]), \
-             mock.patch("subprocess.run", return_value=mock.MagicMock(returncode=0)) as run_spy:
+        outputs = "vesktop:output_FL\nEverLive Audio:output_FL\nEverLive Audio:output_FR\n"
+        with (
+            mock.patch("shutil.which", return_value="/usr/bin/pw-link"),
+            mock.patch("subprocess.check_output", side_effect=[unlinked, outputs]),
+            mock.patch("subprocess.run", return_value=mock.MagicMock(returncode=0)) as run_spy,
+        ):
             self.assertTrue(rec.ensure_isolated_audio_links())
             self.assertEqual(run_spy.call_count, 2)
             self.assertEqual(
                 run_spy.call_args_list[0].args[0],
-                ["/usr/bin/pw-link", "EverLive Audio:output_FL", "everlive-capture-audio:playback_FL"],
+                [
+                    "/usr/bin/pw-link",
+                    "EverLive Audio:output_FL",
+                    "everlive-capture-audio:playback_FL",
+                ],
             )
             self.assertEqual(
                 run_spy.call_args_list[1].args[0],
-                ["/usr/bin/pw-link", "EverLive Audio:output_FR", "everlive-capture-audio:playback_FR"],
+                [
+                    "/usr/bin/pw-link",
+                    "EverLive Audio:output_FR",
+                    "everlive-capture-audio:playback_FR",
+                ],
             )
 
 
@@ -277,8 +296,10 @@ class RecorderLifecycleTests(unittest.TestCase):
             fake_proc.pid = 999999
             fake_proc.stdin = mock.MagicMock()
 
-            with mock.patch("shutil.which", return_value="/usr/bin/ffmpeg"), \
-                 mock.patch("subprocess.Popen", return_value=fake_proc):
+            with (
+                mock.patch("shutil.which", return_value="/usr/bin/ffmpeg"),
+                mock.patch("subprocess.Popen", return_value=fake_proc),
+            ):
                 ok, msg = recorder.start(plan)
                 self.assertTrue(ok, msg)
                 self.assertTrue(recorder.is_recording)

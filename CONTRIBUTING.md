@@ -44,6 +44,10 @@ Interested in contributing hardware reverse-engineering findings or building an 
      make -C tools/opengc573-userd CC=clang -j"$(nproc)"
      ```
    - Python code in `tools/everlive/` must follow PEP 8 and remain compatible with Python 3.10+.
+   - Run `make lint` before submitting. It rebuilds with `-Werror` on GCC and
+     Clang and runs scan-build, cppcheck, clang-tidy, shellcheck, ruff and
+     bandit; every suppression must carry a reason and the task ID
+     (for example `// NOLINT(check) -- P2-3 / #103: reason`).
 
 3. **AI-Assisted Contributions:**
    - In accordance with our [transparency policy](README.md#transparency--ai-assistance), AI-assisted code is welcomed as long as you have personally validated it on real hardware or through tests, and you understand the logic being submitted.

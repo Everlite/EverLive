@@ -328,7 +328,7 @@ static ssize_t gc570d_vip_init_write(struct file *file,
 	else
 		ret = gc570d_vip_init(gc);
 	mutex_unlock(&gc->capture_lock);
-	return ret ? ret : count;
+	return ret ? (ssize_t)ret : (ssize_t)count;
 }
 
 const struct file_operations gc570d_vip_init_fops = {
@@ -1004,8 +1004,6 @@ static int gc570d_dma_capture_frames_channel(struct gc570d_dev *gc,
 	u32 dma0_completion_index[GC570D_DMA_BURST_FRAMES] = { 0 };
 	bool dma0_poll_sampled = false;
 	bool dma0_continuous = false;
-	bool mastering = false;
-	bool irq_enabled = false;
 	struct gc570d_video0_signal signal = {
 		.profile = GC570D_VIDEO0_HDR_BT2020,
 	};
@@ -1156,7 +1154,6 @@ static int gc570d_dma_capture_frames_channel(struct gc570d_dev *gc,
 	}
 
 	pci_set_master(gc->pdev);
-	mastering = true;
 	atomic64_set(&gc->irq_total, 0);
 	atomic64_set(&gc->irq_dma, 0);
 	atomic64_set(&gc->irq_dma0, 0);
@@ -1165,7 +1162,6 @@ static int gc570d_dma_capture_frames_channel(struct gc570d_dev *gc,
 	atomic_set(&gc->irq_other_status, 0);
 	WRITE_ONCE(gc->dma0_continuous, dma0_continuous);
 	gc570d_video_irq_get_locked(gc);
-	irq_enabled = true;
 
 	if (channel == 0) {
 		writel(frame_irq, gc->bar0 + GC570D_REG_IRQ_STATUS);
@@ -1471,7 +1467,6 @@ static int gc570d_dma_capture_frames_channel(struct gc570d_dev *gc,
 			changed += ((u8 *)image_cpu)[i] != GC570D_DMA_SENTINEL;
 	}
 	gc570d_video_irq_put_locked(gc);
-	irq_enabled = false;
 	writel(frame_irq, gc->bar0 + GC570D_REG_IRQ_STATUS);
 	writel(0, gc->bar0 + desc_control);
 	if (channel == GC570D_DMA_CHANNEL)
@@ -1479,7 +1474,6 @@ static int gc570d_dma_capture_frames_channel(struct gc570d_dev *gc,
 	else
 		gc570d_reset_video_channel(gc, channel);
 	pci_clear_master(gc->pdev);
-	mastering = false;
 
 	if (ret)
 		goto out_free;
@@ -1496,8 +1490,7 @@ static int gc570d_dma_capture_frames_channel(struct gc570d_dev *gc,
 	}
 	if (channel == 0) {
 		for (i = 0; i < ring_slots; i++)
-			memcpy((u8 *)gc->capture_data +
-			       i * frame_size,
+			memcpy(gc->capture_data + i * frame_size,
 			       slot_image_cpu[i], frame_size);
 	} else {
 		memcpy(gc->capture_data, image_cpu, capture_bytes);
@@ -1505,16 +1498,6 @@ static int gc570d_dma_capture_frames_channel(struct gc570d_dev *gc,
 	gc->capture_size = capture_bytes;
 
 out_free:
-	if (irq_enabled)
-		gc570d_video_irq_put_locked(gc);
-	if (mastering) {
-		writel(0, gc->bar0 + desc_control);
-		if (channel == GC570D_DMA_CHANNEL)
-			gc570d_reset_channel(gc, channel);
-		else
-			gc570d_reset_video_channel(gc, channel);
-		pci_clear_master(gc->pdev);
-	}
 	if (channel == 0) {
 		for (i = 0; i < ring_slots; i++) {
 			if (slot_sg_cpu[i])
@@ -1600,7 +1583,7 @@ static ssize_t gc570d_dma0_capture_write(struct file *file,
 		return -EINVAL;
 
 	ret = gc570d_dma_capture_frames_channel(gc, 0, 1, 1);
-	return ret ? ret : count;
+	return ret ? (ssize_t)ret : (ssize_t)count;
 }
 
 const struct file_operations gc570d_dma0_capture_fops = {
@@ -1627,7 +1610,7 @@ static ssize_t gc570d_dma0_burst_write(struct file *file,
 	ret = gc570d_dma_capture_frames_channel(gc, 0,
 						 GC570D_DMA_BURST_FRAMES,
 						 GC570D_DMA_BURST_FRAMES);
-	return ret ? ret : count;
+	return ret ? (ssize_t)ret : (ssize_t)count;
 }
 
 const struct file_operations gc570d_dma0_burst_fops = {
@@ -1652,7 +1635,7 @@ static ssize_t gc570d_dma_capture_write(struct file *file,
 		return -EINVAL;
 
 	ret = gc570d_dma_capture_frames(gc, 1, 1);
-	return ret ? ret : count;
+	return ret ? (ssize_t)ret : (ssize_t)count;
 }
 
 const struct file_operations gc570d_dma_capture_fops = {
@@ -1678,7 +1661,7 @@ static ssize_t gc570d_dma_burst_write(struct file *file,
 
 	ret = gc570d_dma_capture_frames(gc, GC570D_DMA_BURST_FRAMES,
 					GC570D_DMA_BURST_FRAMES);
-	return ret ? ret : count;
+	return ret ? (ssize_t)ret : (ssize_t)count;
 }
 
 const struct file_operations gc570d_dma_burst_fops = {
@@ -1704,7 +1687,7 @@ static ssize_t gc570d_dma_stress_write(struct file *file,
 
 	ret = gc570d_dma_capture_frames(gc, GC570D_DMA_STRESS_FRAMES,
 					GC570D_DMA_BURST_FRAMES);
-	return ret ? ret : count;
+	return ret ? (ssize_t)ret : (ssize_t)count;
 }
 
 const struct file_operations gc570d_dma_stress_fops = {

@@ -578,7 +578,7 @@ int hws_vfio_map_dma(struct hws_vfio_ctx *ctx, void *vaddr, size_t size, uint64_
 
 	if (ctx->nr_dma_regions >= HWS_VFIO_MAX_DMA_REGIONS) {
 		pr_err("Too many IOMMU DMA regions (max %u)",
-		       HWS_VFIO_MAX_DMA_REGIONS);
+		       (unsigned int)HWS_VFIO_MAX_DMA_REGIONS);
 		return -ENOSPC;
 	}
 

@@ -1805,7 +1805,6 @@ static int it6805_read_video_timing(void *bar0,
 	u8 reg43 = 0, reg98 = 0;
 	u8 high = 0, low = 0, sample = 0;
 	bool measure_rate = pclk_samples != 0;
-	bool latch_open = false;
 	int ret;
 
 	if (measure_rate && !g_reference_khz)
@@ -1862,7 +1861,6 @@ static int it6805_read_video_timing(void *bar0,
 		ret = it6805_update_bits(bar0, 0x9a, BIT(7), 0);
 		if (ret < 0)
 			return ret;
-		latch_open = true;
 		ret = it6805_read_reg(bar0, 0x9a, &high);
 		if (ret < 0)
 			return ret;
@@ -1879,14 +1877,7 @@ static int it6805_read_video_timing(void *bar0,
 		ret = it6805_update_bits(bar0, 0x9a, BIT(7), BIT(7));
 		if (ret < 0)
 			return ret;
-		latch_open = false;
 	}
-	if (latch_open) {
-		ret = it6805_update_bits(bar0, 0x9a, BIT(7), BIT(7));
-		if (ret < 0)
-			return ret;
-	}
-
 	ret = it6805_read_reg(bar0, 0x98, &reg98);
 	if (ret < 0)
 		return ret;

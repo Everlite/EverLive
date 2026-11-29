@@ -13,7 +13,6 @@ display and reused by future CLI tools.
 from __future__ import annotations
 
 import os
-import re
 import shutil
 import subprocess
 from dataclasses import dataclass
@@ -125,9 +124,18 @@ GC573_PROFILE = _profile(
     MODEL_GC573,
     "GC573 · Live Gamer 4K",
     (
-        CAP_VIDEO, CAP_AUDIO, CAP_PASSTHROUGH, CAP_EDID,
-        CAP_4K60, CAP_1440P120, CAP_1080P240, CAP_1080P60,
-        CAP_HDR, CAP_RGB_LED, CAP_BITSTREAM_AUDIO, CAP_FRAMEGEN,
+        CAP_VIDEO,
+        CAP_AUDIO,
+        CAP_PASSTHROUGH,
+        CAP_EDID,
+        CAP_4K60,
+        CAP_1440P120,
+        CAP_1080P240,
+        CAP_1080P60,
+        CAP_HDR,
+        CAP_RGB_LED,
+        CAP_BITSTREAM_AUDIO,
+        CAP_FRAMEGEN,
     ),
     1,
     ("/dev/video10",),
@@ -139,8 +147,14 @@ GC570D_PROFILE = _profile(
     MODEL_GC570D,
     "GC570D · Live Gamer DUO",
     (
-        CAP_VIDEO, CAP_AUDIO, CAP_PASSTHROUGH, CAP_EDID,
-        CAP_1080P60, CAP_DUAL_INPUT, CAP_RGB_LED, CAP_HARDWARE_SPLITTER,
+        CAP_VIDEO,
+        CAP_AUDIO,
+        CAP_PASSTHROUGH,
+        CAP_EDID,
+        CAP_1080P60,
+        CAP_DUAL_INPUT,
+        CAP_RGB_LED,
+        CAP_HARDWARE_SPLITTER,
     ),
     2,
     ("/dev/video10", "/dev/video11"),
@@ -164,9 +178,17 @@ GC553G2_PROFILE = _profile(
     MODEL_GC553G2,
     "GC553G2 · Live Gamer ULTRA 2.1",
     (
-        CAP_VIDEO, CAP_AUDIO, CAP_PASSTHROUGH, CAP_EDID,
-        CAP_4K60, CAP_4K120, CAP_1440P120, CAP_1080P240, CAP_1080P60,
-        CAP_HDR, CAP_RGB_LED,
+        CAP_VIDEO,
+        CAP_AUDIO,
+        CAP_PASSTHROUGH,
+        CAP_EDID,
+        CAP_4K60,
+        CAP_4K120,
+        CAP_1440P120,
+        CAP_1080P240,
+        CAP_1080P60,
+        CAP_HDR,
+        CAP_RGB_LED,
     ),
     1,
     (),
@@ -186,8 +208,9 @@ AVERMEDIA_VENDOR_ID = "0x1461"
 AVERMEDIA_DEVICE_IDS = frozenset({"0x0054", "0x0055"})
 GC570D_SUBSYSTEM_ID = "0x5700"
 # HWS UHD family (ACASIS VS2583 / AVMatrix VC12-4K), 4K60 HDMI model only.
-HWSUHD_PCI_IDS = frozenset({("0x8888", "0x8581"), ("0x8888", "0x85a1"),
-                            ("0x8888", "0x8591"), ("0x1f33", "0x8581")})
+HWSUHD_PCI_IDS = frozenset(
+    {("0x8888", "0x8581"), ("0x8888", "0x85a1"), ("0x8888", "0x8591"), ("0x1f33", "0x8581")}
+)
 HWSUHD_SUBSYSTEM_ID = "0x0007"
 
 PCI_DEVICES_DIR = "/sys/bus/pci/devices"
@@ -247,13 +270,15 @@ def detect_pci_cards(base: str = PCI_DEVICES_DIR) -> list:
             elif model != MODEL_HWSUHD and driver in ("open_gc573", "gc570d"):
                 mode = "kernel"
         subsystem = _read_text(os.path.join(dev, "subsystem_device")).lower()
-        cards.append({
-            "pci": entry,
-            "model": model,
-            "driver": driver,
-            "mode": mode,
-            "subsystem": subsystem or None,
-        })
+        cards.append(
+            {
+                "pci": entry,
+                "model": model,
+                "driver": driver,
+                "mode": mode,
+                "subsystem": subsystem or None,
+            }
+        )
     return cards
 
 
@@ -354,8 +379,7 @@ def detect_card_profile(force_model: Optional[str] = None) -> CardProfile:
     ctl = shutil.which("everlive-ctl")
     if ctl:
         try:
-            out = subprocess.run(
-                [ctl, "detect"], capture_output=True, text=True, timeout=1.5)
+            out = subprocess.run([ctl, "detect"], capture_output=True, text=True, timeout=1.5)
             if out.returncode == 0:
                 profile = _parse_ctl_detect(out.stdout)
                 if profile is not None:

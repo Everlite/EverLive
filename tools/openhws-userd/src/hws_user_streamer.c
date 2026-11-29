@@ -470,7 +470,8 @@ static void log_status(void)
 		       (unsigned long long)cs.frames, (unsigned long long)cs.dropped);
 	}
 	if (cs.audio_packets != last_audio_packets)
-		printf("[AUDIO] %d Hz %d ch 16-bit\n", HWS_AUDIO_RATE, HWS_AUDIO_CHANNELS);
+		printf("[AUDIO] %u Hz %u ch 16-bit\n", HWS_AUDIO_RATE,
+		       HWS_AUDIO_CHANNELS);
 	last_audio_packets = cs.audio_packets;
 	fflush(stdout);
 }

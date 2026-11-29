@@ -138,8 +138,10 @@ static void write_wav_header(FILE *f, uint32_t data_bytes)
 {
 	uint8_t h[44];
 
+	// NOLINTNEXTLINE(bugprone-not-null-terminated-result) -- P2-3 / #103: fixed-size binary WAV header.
 	memcpy(h, "RIFF", 4);
 	put_le32(h + 4, 36 + data_bytes);
+	// NOLINTNEXTLINE(bugprone-not-null-terminated-result) -- P2-3 / #103: fixed-size binary WAV header.
 	memcpy(h + 8, "WAVEfmt ", 8);
 	put_le32(h + 16, 16);
 	put_le16(h + 20, 1);
@@ -148,10 +150,13 @@ static void write_wav_header(FILE *f, uint32_t data_bytes)
 	put_le32(h + 28, HWS_AUDIO_RATE * HWS_AUDIO_CHANNELS * 2);
 	put_le16(h + 32, HWS_AUDIO_CHANNELS * 2);
 	put_le16(h + 34, 16);
+	// NOLINTNEXTLINE(bugprone-not-null-terminated-result) -- P2-3 / #103: fixed-size binary WAV header.
 	memcpy(h + 36, "data", 4);
 	put_le32(h + 40, data_bytes);
-	rewind(f);
-	fwrite(h, 1, sizeof(h), f);
+	if (fseek(f, 0, SEEK_SET) != 0 ||
+	    fwrite(h, 1, sizeof(h), f) != sizeof(h))
+		fprintf(stderr, "[HWS] WAV header write failed: %s\n",
+			strerror(errno));
 }
 
 struct probe_stats {
@@ -267,6 +272,9 @@ int main(int argc, char **argv)
 		ret = hws_user_start(&dev, audio);
 	if (ret < 0) {
 		fprintf(stderr, "[HWS] start failed: %s\n", strerror(-ret));
+		free(snap);
+		if (wav)
+			fclose(wav);
 		hws_user_close(&dev);
 		return 1;
 	}

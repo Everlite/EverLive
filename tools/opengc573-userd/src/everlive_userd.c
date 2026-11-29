@@ -130,10 +130,17 @@ static void hsv_to_rgb(uint32_t hue, uint8_t sat, uint8_t val,
 static void rainbow_tick(uint64_t elapsed_ms, uint32_t cycle_ms,
 			 uint8_t *r, uint8_t *g, uint8_t *b)
 {
-	uint32_t pos = cycle_ms ? (uint32_t)(elapsed_ms % cycle_ms) : 0U;
-	uint32_t hue = (uint32_t)(((uint64_t)pos * 1536U) / cycle_ms);
-	uint32_t half = cycle_ms / 2U;
-	uint32_t level, breath, val;
+	uint32_t pos, hue, half, level, breath, val;
+
+	/* P2-3 / #103: a zero cycle must not reach the divisions below. */
+	if (!cycle_ms) {
+		*r = *g = *b = 0;
+		return;
+	}
+
+	pos = (uint32_t)(elapsed_ms % cycle_ms);
+	hue = (uint32_t)(((uint64_t)pos * 1536U) / cycle_ms);
+	half = cycle_ms / 2U;
 
 	if (!half)
 		half = 1U;

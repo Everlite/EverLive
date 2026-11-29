@@ -628,11 +628,12 @@ void gc573_fg_write_toml(const struct gc573_fg_config *cfg,
 
 static void fg_env_append_token(const char *env_name, const char *token)
 {
-	const char *cur = getenv(env_name);
+	const char *cur;
 	size_t tlen;
 
 	if (!env_name || !token || !*token)
 		return;
+	cur = getenv(env_name);
 	tlen = strlen(token);
 	if (!cur || !*cur) {
 		setenv(env_name, token, 1);
@@ -657,6 +658,7 @@ static void fg_env_append_token(const char *env_name, const char *token)
 
 	if (!joined)
 		return;
+	// NOLINTNEXTLINE(bugprone-not-null-terminated-result) -- P2-3 / #103: joined is terminated below.
 	memcpy(joined, cur, clen);
 	joined[clen] = ':';
 	memcpy(joined + clen + 1, token, tlen + 1);
@@ -929,7 +931,7 @@ void gc573_fg_cadence_free(struct gc573_fg_cadence *cad)
 /* Choose the parity that carries the large (new-frame) transitions. */
 static void fg_cadence_relock(struct gc573_fg_cadence *cad)
 {
-	int want = cad->active_parity;
+	int want;
 
 	if (cad->even_mad_ema > cad->odd_mad_ema * GC573_FG_LOCK_RATIO +
 				       GC573_FG_LOCK_BIAS)

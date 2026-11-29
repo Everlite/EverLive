@@ -897,7 +897,7 @@ static void test_alternating_geometry_stress(void)
 	uint64_t now;
 
 	printf("[*] Frame store alternating-geometry stress (%llu s)...\n",
-	       (unsigned long long)(ALT_STRESS_NS / 1000000000ULL));
+	       ALT_STRESS_NS / 1000000000ULL);
 	make_name(name, sizeof(name), "altstress");
 	cfg.name = name;
 	cfg.pci_bdf = NULL;

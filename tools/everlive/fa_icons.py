@@ -14,8 +14,14 @@ import os
 try:
     from PySide6.QtCore import QRectF, QSize, Qt
     from PySide6.QtGui import (
-        QColor, QFont, QFontDatabase, QIcon, QPainter, QPixmap,
+        QColor,
+        QFont,
+        QFontDatabase,
+        QIcon,
+        QPainter,
+        QPixmap,
     )
+
     HAS_QT = True
 except ImportError:  # CI compiles the viewer without PySide6
     HAS_QT = False
@@ -199,15 +205,18 @@ def _render(name: str, color: str, size: int) -> QPixmap:
     # coordinates; Qt scales the result for HiDPI displays.
     painter.setFont(_icon_font(style, int(size * 0.86)))
     painter.setPen(QColor(color))
-    painter.drawText(
-        QRectF(0, 0, size, size), Qt.AlignCenter, glyph(name))
+    painter.drawText(QRectF(0, 0, size, size), Qt.AlignCenter, glyph(name))
     painter.end()
     return pixmap
 
 
-def icon(name: str, color: str = "#9AA0B0", size: int = 18,
-         active_color: str | None = None,
-         disabled_color: str = "#5A5F70") -> QIcon:
+def icon(
+    name: str,
+    color: str = "#9AA0B0",
+    size: int = 18,
+    active_color: str | None = None,
+    disabled_color: str = "#5A5F70",
+) -> QIcon:
     """Return a themed QIcon for a Font Awesome glyph name."""
     if not load_fonts():
         return QIcon()
@@ -220,8 +229,7 @@ def icon(name: str, color: str = "#9AA0B0", size: int = 18,
     result.addPixmap(active, QIcon.Active, QIcon.Off)
     result.addPixmap(active, QIcon.Active, QIcon.On)
     result.addPixmap(active, QIcon.Selected, QIcon.On)
-    result.addPixmap(
-        _render(name, disabled_color, size), QIcon.Disabled, QIcon.Off)
+    result.addPixmap(_render(name, disabled_color, size), QIcon.Disabled, QIcon.Off)
     return result
 
 

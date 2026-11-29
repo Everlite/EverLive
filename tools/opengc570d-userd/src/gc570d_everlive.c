@@ -2518,12 +2518,14 @@ static void *everlive_thread(void *arg)
 							snprintf(row1, sizeof(row1),
 								 "%s · %ux%u -> %ux%u @ %u FPS",
 								 shm_port_name(port), src_w, src_h,
-								 out_w, out_h, src_fps);
+								 (unsigned int)out_w,
+								 (unsigned int)out_h, src_fps);
 						else
 							snprintf(row1, sizeof(row1),
 								 "%s · %ux%u -> %ux%u",
 								 shm_port_name(port), src_w, src_h,
-								 out_w, out_h);
+								 (unsigned int)out_w,
+								 (unsigned int)out_h);
 					} else {
 						snprintf(row1, sizeof(row1),
 							 "%s · No signal",

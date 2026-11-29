@@ -7,6 +7,9 @@ CC ?= gcc
 AR ?= ar
 CFLAGS ?= -O2 -g -Wall -Wextra -Wno-unused-parameter
 override CFLAGS += -std=gnu11 -D_GNU_SOURCE -fPIC
+ifeq ($(STRICT),1)
+override CFLAGS += -Werror
+endif
 DEPFLAGS := -MMD -MP
 
 SOVERSION   := 0

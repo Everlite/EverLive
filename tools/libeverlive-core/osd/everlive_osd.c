@@ -589,19 +589,19 @@ int everlive_osd_init(void)
 		return -1;
 	}
 	if (!font_path(path, sizeof(path), dir, OSD_FONT_REGULAR) ||
-	    !(g_font_regular = TTF_OpenFont(path, 32))) {
+	    !(g_font_regular = TTF_OpenFont(path, 32))) { // NOLINT(bugprone-assignment-in-if-condition) -- P2-3 / #103: intentional.
 		fprintf(stderr, "[OSD] Cannot open %s/%s\n", dir,
 			OSD_FONT_REGULAR);
 		return -1;
 	}
 	if (!font_path(path, sizeof(path), dir, OSD_FONT_SEMIBOLD) ||
-	    !(g_font_semibold = TTF_OpenFont(path, 32))) {
+	    !(g_font_semibold = TTF_OpenFont(path, 32))) { // NOLINT(bugprone-assignment-in-if-condition) -- P2-3 / #103: intentional.
 		fprintf(stderr, "[OSD] Cannot open %s/%s\n", dir,
 			OSD_FONT_SEMIBOLD);
 		return -1;
 	}
 	if (!font_path(path, sizeof(path), dir, OSD_FONT_ICONS) ||
-	    !(g_font_icons = TTF_OpenFont(path, 32))) {
+	    !(g_font_icons = TTF_OpenFont(path, 32))) { // NOLINT(bugprone-assignment-in-if-condition) -- P2-3 / #103: intentional.
 		fprintf(stderr, "[OSD] Cannot open %s/%s\n", dir,
 			OSD_FONT_ICONS);
 		return -1;
@@ -880,9 +880,9 @@ bool everlive_osd_build_card(SDL_Renderer *renderer,
 	out->aspect_index = aspect_index;
 	out->scale_integer = scale_integer;
 
-	hover = snap ? (int)snap->hover_action : 0;
-	if (hover == (int)EVERLIVE_OSD_ACTION_INFO)
-		hover = (int)EVERLIVE_OSD_ACTION_NONE;
+	hover = snap ? snap->hover_action : 0;
+	if (hover == EVERLIVE_OSD_ACTION_INFO)
+		hover = EVERLIVE_OSD_ACTION_NONE;
 
 	snprintf(key, sizeof(key),
 		 "%s|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%.3f|%dx%d",

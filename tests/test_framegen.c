@@ -460,8 +460,8 @@ int main(void)
 			clock_gettime(CLOCK_MONOTONIC, &a);
 			ready = gc573_framegen_wait(fg, 20000);
 			clock_gettime(CLOCK_MONOTONIC, &b);
-			elapsed_ms = (long)((b.tv_sec - a.tv_sec) * 1000L +
-					    (b.tv_nsec - a.tv_nsec) / 1000000L);
+			elapsed_ms = (b.tv_sec - a.tv_sec) * 1000L +
+				     (b.tv_nsec - a.tv_nsec) / 1000000L;
 			check(!ready, "wait() returns false when idle", NULL);
 			check(elapsed_ms >= 15 && elapsed_ms < 500,
 			      "idle wait honours the ~20 ms timeout", NULL);
@@ -483,10 +483,9 @@ int main(void)
 					ready = gc573_framegen_wait(fg, 500000);
 					clock_gettime(CLOCK_MONOTONIC, &b);
 					pthread_join(producer, NULL);
-					elapsed_ms = (long)((b.tv_sec - a.tv_sec) *
-							    1000L +
-							    (b.tv_nsec - a.tv_nsec) /
-							    1000000L);
+					elapsed_ms = (b.tv_sec - a.tv_sec) * 1000L +
+						     (b.tv_nsec - a.tv_nsec) /
+							     1000000L;
 					check(ready && wp.sent,
 					      "wait() wakes on a producer frame", NULL);
 					check(elapsed_ms < 200,

@@ -553,7 +553,7 @@ static int gc570d_video_thread(void *data)
 		int poll_ms = gc570d_cfg.hdmi2_poll_ms > 0 ?
 			      gc570d_cfg.hdmi2_poll_ms : GC570D_HDMI2_DMA_POLL_MS;
 		for (dma_poll = 0;
-		     dma_poll < DIV_ROUND_UP(GC570D_HDMI2_DMA_TIMEOUT_MS,
+		     dma_poll < (unsigned int)DIV_ROUND_UP(GC570D_HDMI2_DMA_TIMEOUT_MS,
 						 poll_ms);
 		     dma_poll++) {
 			completed = wait_for_completion_timeout(
@@ -1379,7 +1379,6 @@ static bool gc570d_video0_claim_missed_dma(struct gc570d_dev *gc)
 	return true;
 }
 
-int gc570d_video0_switch_to_no_signal(struct gc570d_dev *gc);
 static int gc570d_video0_try_recover_live(struct gc570d_dev *gc,
 					   unsigned int *stable_polls);
 
@@ -1425,7 +1424,7 @@ static int gc570d_video0_thread(void *data)
 				dma_idle_polls = 0;
 				ret = 1;
 			} else if (++dma_idle_polls <
-				   DIV_ROUND_UP(GC570D_HDMI1_DMA_TIMEOUT_MS,
+				   (unsigned int)DIV_ROUND_UP(GC570D_HDMI1_DMA_TIMEOUT_MS,
 						poll_ms)) {
 				continue;
 			}

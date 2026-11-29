@@ -5,8 +5,14 @@
 # they exercise.
 
 CC ?= gcc
-CFLAGS ?= -O2 -g -Wall -Wextra -Wno-unused-parameter -Wno-sign-compare
-override CFLAGS += -std=gnu11 -D_GNU_SOURCE
+CFLAGS ?= -O2 -g
+# P2-3 / #103: test stubs and kernel-style callbacks intentionally leave
+# parameters unused, so keep this suppression repo-wide for the test binaries.
+WARN_CFLAGS := -Wall -Wextra -Wno-unused-parameter
+ifeq ($(STRICT),1)
+WARN_CFLAGS += -Werror
+endif
+override CFLAGS += $(WARN_CFLAGS) -std=gnu11 -D_GNU_SOURCE
 DEPFLAGS := -MMD -MP
 
 CORE_DIR   := ../tools/libeverlive-core
@@ -161,9 +167,12 @@ test_ipc: test_ipc.c $(CORE_LIB)
 # --- GC570D -------------------------------------------------------------
 # These two provide their own kernel-shim stubs, so they must compile the
 # engine modules directly and must NOT link the core archive.
+# P2-3 / #103: kernel-derived DUO sources use signed Linux types in unsigned
+# loop bounds; keep -Wno-sign-compare scoped to this test's compile line.
+test_edid: TEST_CFLAGS_EXTRA := -Wno-sign-compare
 test_edid: test_edid.c $(GC570D_SRC)/gc570d-receiver.c \
                         $(GC570D_SRC)/gc570d-splitter.c
-	$(CC) $(CFLAGS) $(INCLUDES) $(DEFS_GC570D) -o $@ $^
+	$(CC) $(CFLAGS) $(TEST_CFLAGS_EXTRA) $(INCLUDES) $(DEFS_GC570D) -o $@ $^
 
 test_config: test_config.c $(GC570D_SRC)/gc570d-config.c
 	$(CC) $(CFLAGS) $(INCLUDES) $(DEFS_GC570D) -o $@ $^

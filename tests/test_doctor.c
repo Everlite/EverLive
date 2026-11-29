@@ -33,6 +33,16 @@ static void mkdir_p(const char *path, mode_t mode)
 	(void)chmod(tmp, mode);
 }
 
+/* P2-3 / #103: join fixture paths with an explicit truncation check so
+ * -Wformat-truncation stays meaningful for production code. */
+static void join_path(char *dst, size_t size, const char *base,
+		      const char *suffix)
+{
+	int n = snprintf(dst, size, "%s%s", base, suffix);
+
+	assert(n > 0 && (size_t)n < size);
+}
+
 static void write_str(const char *path, const char *s)
 {
 	FILE *f = fopen(path, "w");
@@ -65,6 +75,7 @@ static void rm_rf(const char *path)
 	char cmd[PATH_MAX + 32];
 
 	snprintf(cmd, sizeof(cmd), "rm -rf -- '%s'", path);
+	// NOLINTNEXTLINE(bugprone-command-processor, cert-env33-c) -- P2-3 / #103: test fixture under mkdtemp, constant command.
 	(void)system(cmd);
 }
 
@@ -89,51 +100,51 @@ int main(void)
 	snprintf(run_dir, sizeof(run_dir), "%s/run", root);
 
 	/* 1. Build a completely healthy mocked environment */
-	snprintf(p, sizeof(p), "%s/kernel/iommu_groups/25", sys_root);
+	join_path(p, sizeof(p), sys_root, "/kernel/iommu_groups/25");
 	mkdir_p(p, 0755);
-	snprintf(p, sizeof(p), "%s/bus/pci/drivers/vfio-pci", sys_root);
+	join_path(p, sizeof(p), sys_root, "/bus/pci/drivers/vfio-pci");
 	mkdir_p(p, 0755);
-	snprintf(p, sizeof(p), "%s/module/v4l2loopback", sys_root);
+	join_path(p, sizeof(p), sys_root, "/module/v4l2loopback");
 	mkdir_p(p, 0755);
 
-	snprintf(p, sizeof(p), "%s/bus/pci/devices/0000:0a:00.0", sys_root);
+	join_path(p, sizeof(p), sys_root, "/bus/pci/devices/0000:0a:00.0");
 	mkdir_p(p, 0755);
-	snprintf(p, sizeof(p), "%s/bus/pci/devices/0000:0a:00.0/vendor", sys_root);
+	join_path(p, sizeof(p), sys_root, "/bus/pci/devices/0000:0a:00.0/vendor");
 	write_str(p, "0x1461\n");
-	snprintf(p, sizeof(p), "%s/bus/pci/devices/0000:0a:00.0/device", sys_root);
+	join_path(p, sizeof(p), sys_root, "/bus/pci/devices/0000:0a:00.0/device");
 	write_str(p, "0x0054\n");
-	snprintf(p, sizeof(p), "%s/bus/pci/devices/0000:0a:00.0/subsystem_device", sys_root);
+	join_path(p, sizeof(p), sys_root, "/bus/pci/devices/0000:0a:00.0/subsystem_device");
 	write_str(p, "0x0000\n");
 
-	snprintf(p, sizeof(p), "%s/bus/pci/devices/0000:0a:00.0/driver", sys_root);
-	snprintf(target, sizeof(target), "%s/bus/pci/drivers/vfio-pci", sys_root);
+	join_path(p, sizeof(p), sys_root, "/bus/pci/devices/0000:0a:00.0/driver");
+	join_path(target, sizeof(target), sys_root, "/bus/pci/drivers/vfio-pci");
 	assert(symlink(target, p) == 0);
 
-	snprintf(p, sizeof(p), "%s/bus/pci/devices/0000:0a:00.0/iommu_group", sys_root);
-	snprintf(target, sizeof(target), "%s/kernel/iommu_groups/25", sys_root);
+	join_path(p, sizeof(p), sys_root, "/bus/pci/devices/0000:0a:00.0/iommu_group");
+	join_path(target, sizeof(target), sys_root, "/kernel/iommu_groups/25");
 	assert(symlink(target, p) == 0);
 
-	snprintf(p, sizeof(p), "%s/vfio", dev_root);
+	join_path(p, sizeof(p), dev_root, "/vfio");
 	mkdir_p(p, 0755);
-	snprintf(p, sizeof(p), "%s/vfio/25", dev_root);
+	join_path(p, sizeof(p), dev_root, "/vfio/25");
 	{
 		int fd = open(p, O_CREAT | O_WRONLY | O_TRUNC, 0660);
 		assert(fd >= 0);
 		close(fd);
 		assert(chmod(p, 0660) == 0);
 	}
-	snprintf(p, sizeof(p), "%s/video10", dev_root);
+	join_path(p, sizeof(p), dev_root, "/video10");
 	make_exec(p);
 
 	mkdir_p(shm_root, 0755);
 	mkdir_p(bin_dir, 0755);
-	snprintf(p, sizeof(p), "%s/ffmpeg", bin_dir);
+	join_path(p, sizeof(p), bin_dir, "/ffmpeg");
 	make_exec(p);
-	snprintf(p, sizeof(p), "%s/wpctl", bin_dir);
+	join_path(p, sizeof(p), bin_dir, "/wpctl");
 	make_exec(p);
-	snprintf(p, sizeof(p), "%s/tools/opengc573-userd", app_dir);
+	join_path(p, sizeof(p), app_dir, "/tools/opengc573-userd");
 	mkdir_p(p, 0755);
-	snprintf(p, sizeof(p), "%s/tools/opengc573-userd/gc573_user_streamer", app_dir);
+	join_path(p, sizeof(p), app_dir, "/tools/opengc573-userd/gc573_user_streamer");
 	make_exec(p);
 	mkdir_p(run_dir, 0700);
 
@@ -155,11 +166,11 @@ int main(void)
 	assert(report.warns == 0);
 
 	/* 2. Test failures: unbound driver, missing video group, missing ffmpeg, bad shm */
-	snprintf(p, sizeof(p), "%s/bus/pci/devices/0000:0a:00.0/driver", sys_root);
+	join_path(p, sizeof(p), sys_root, "/bus/pci/devices/0000:0a:00.0/driver");
 	assert(unlink(p) == 0);
-	snprintf(p, sizeof(p), "%s/ffmpeg", bin_dir);
+	join_path(p, sizeof(p), bin_dir, "/ffmpeg");
 	assert(unlink(p) == 0);
-	snprintf(p, sizeof(p), "%s/gc573_v4l2_shm", shm_root);
+	join_path(p, sizeof(p), shm_root, "/gc573_v4l2_shm");
 	{
 		int fd = open(p, O_CREAT | O_WRONLY | O_TRUNC, 0644);
 		assert(fd >= 0);

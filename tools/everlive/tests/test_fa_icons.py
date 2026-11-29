@@ -18,8 +18,7 @@ VIEWER = Path(__file__).resolve().parents[1] / "everlive_viewer.py"
 
 class MappingTests(unittest.TestCase):
     def test_bundled_fonts_exist(self):
-        for filename in ("fa-solid-900.ttf", "fa-brands-400.ttf",
-                         "LICENSE.txt"):
+        for filename in ("fa-solid-900.ttf", "fa-brands-400.ttf", "LICENSE.txt"):
             path = os.path.join(fa_icons.FONT_DIR, filename)
             self.assertTrue(os.path.isfile(path), filename)
 
@@ -39,9 +38,7 @@ class MappingTests(unittest.TestCase):
 
     def test_viewer_icon_names_exist(self):
         text = VIEWER.read_text(encoding="utf-8")
-        used = set(re.findall(
-            r'(?:IconButton\(|set_icon\(|set_icon_name\()\s*"([^"]+)"',
-            text))
+        used = set(re.findall(r'(?:IconButton\(|set_icon\(|set_icon_name\()\s*"([^"]+)"', text))
         missing = sorted(used - set(fa_icons.ICONS))
         self.assertEqual(missing, [])
 
@@ -51,6 +48,7 @@ class RenderTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         from PySide6.QtWidgets import QApplication
+
         cls.app = QApplication.instance() or QApplication([])
         fa_icons.load_fonts()
 
@@ -58,27 +56,37 @@ class RenderTests(unittest.TestCase):
         self.assertTrue(fa_icons.available())
 
     def test_icons_render(self):
-        for name in ("play", "stop", "discord", "github", "help",
-                     "volume", "mute", "expand", "external",
-                     "maximize", "minimize", "chart-bar",
-                     "xmark", "keyboard"):
+        for name in (
+            "play",
+            "stop",
+            "discord",
+            "github",
+            "help",
+            "volume",
+            "mute",
+            "expand",
+            "external",
+            "maximize",
+            "minimize",
+            "chart-bar",
+            "xmark",
+            "keyboard",
+        ):
             icon = fa_icons.icon(name, "#E7EBF2", 18)
             self.assertFalse(icon.isNull(), name)
             self.assertFalse(icon.pixmap(18, 18).isNull(), name)
 
     def test_checked_state_uses_active_colour(self):
         from PySide6.QtGui import QIcon
-        icon = fa_icons.icon(
-            "camera", "#9AA0B0", 24, active_color="#FFFFFF")
+
+        icon = fa_icons.icon("camera", "#9AA0B0", 24, active_color="#FFFFFF")
         off = icon.pixmap(24, 24, QIcon.Normal, QIcon.Off).toImage()
         on = icon.pixmap(24, 24, QIcon.Normal, QIcon.On).toImage()
         self.assertNotEqual(off, on)
 
     def test_brand_and_solid_families(self):
-        self.assertEqual(fa_icons._FAMILIES.get("solid"),
-                         "Font Awesome 6 Free")
-        self.assertEqual(fa_icons._FAMILIES.get("brands"),
-                         "Font Awesome 6 Brands")
+        self.assertEqual(fa_icons._FAMILIES.get("solid"), "Font Awesome 6 Free")
+        self.assertEqual(fa_icons._FAMILIES.get("brands"), "Font Awesome 6 Brands")
 
 
 if __name__ == "__main__":

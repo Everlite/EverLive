@@ -27,6 +27,40 @@ SYSLIBDIR       ?= /usr/lib
 SYSDATADIR      ?= /usr/share
 SYSCONFDIR      ?= /etc
 
+# P2-3 / #103: static-analysis tooling.  Everything is overridable so
+# contributors can point at locally installed tools.
+JOBS            ?= $(shell nproc 2>/dev/null || echo 1)
+LINT_TMP        ?= .lint
+LINT_CC_GCC     ?= gcc
+LINT_CC_CLANG   ?= clang
+SCAN_BUILD      ?= $(or $(shell command -v scan-build 2>/dev/null),$(shell command -v scan-build-18 2>/dev/null),scan-build)
+CPPCHECK        ?= cppcheck
+CLANG_TIDY      ?= clang-tidy
+INTERCEPT_BUILD ?= $(or $(shell command -v intercept-build 2>/dev/null),$(shell command -v intercept-build-18 2>/dev/null),intercept-build)
+SHELLCHECK      ?= shellcheck
+RUFF            ?= ruff
+BANDIT          ?= bandit
+
+# P2-3 / #103: the tree uses GNU void-pointer arithmetic (allowed by -std=gnu11)
+# and the kernel-derived readl_poll_timeout() statement-expression macro, which
+# cppcheck cannot expand; that one file is covered by clang/gcc uninitialised
+# analysis instead.
+CPPCHECK_FLAGS := --enable=warning,performance,portability \
+	--error-exitcode=1 --inline-suppr --std=c11 --language=c \
+	--platform=unix64 --suppress=missingIncludeSystem \
+	--suppress=missingInclude --suppress=arithOperationsOnVoidPointer \
+	--suppress=uninitvar:tools/opengc570d-userd/src/gc570d-audio.c \
+	--quiet --template='{file}:{line}:{column}: {severity}:{id}: {message}'
+CPPCHECK_INCLUDES := -I tools/libeverlive-core -I tools/libeverlive-core/osd \
+	-I tools/libeverlive-core/v4l2 -I tools/opengc573-userd/src \
+	-I tools/opengc570d-userd/src -I tools/opengc570d-userd \
+	-I tools/openhws-userd/src -I tools/everlive
+CPPCHECK_PATHS := tools/libeverlive-core tools/opengc573-userd/src \
+	tools/opengc570d-userd/src tools/openhws-userd/src \
+	tools/everlive-cam/src tools/everlive/everlive_display.c \
+	tools/everlive/everlive_audio_probe.c tests \
+	-i tools/libeverlive-core/third_party
+
 CORE_DIR   := tools/libeverlive-core
 GC573_DIR  := tools/opengc573-userd
 GC570D_DIR := tools/opengc570d-userd
@@ -60,7 +94,7 @@ L := $(DESTDIR)$(EVERLIVE_LIBDIR)
 
 .PHONY: all core gc573 gc570d hwsuhd cam test check asan tsan clean \
 	install install-app install-system uninstall uninstall-app uninstall-system \
-	osd-theme
+	osd-theme lint lint-c lint-analyzer lint-tidy lint-shell lint-python
 
 all: core gc573 gc570d cam
 
@@ -90,6 +124,77 @@ osd-theme:
 	$(PYTHON) tools/everlive/gen_osd_theme.py
 
 check: test
+
+# ---------------------------------------------------------------------------
+# Static analysis (P2-3 / #103)
+# ---------------------------------------------------------------------------
+#
+# `make lint` is deterministic: each sub-target starts from a clean tree so a
+# stale object can never hide a diagnostic.  Temporary files live in
+# $(LINT_TMP) and are removed before they are regenerated.
+lint: lint-c lint-analyzer lint-tidy lint-shell lint-python
+
+# Strict -Wall -Wextra -Werror builds with both compilers, including the
+# opt-in HWS engine and the test binaries.
+lint-c:
+	+$(MAKE) clean
+	+$(MAKE) STRICT=1 CC=$(LINT_CC_GCC) -j$(JOBS)
+	+$(MAKE) STRICT=1 CC=$(LINT_CC_GCC) hwsuhd
+	+$(MAKE) -C $(TESTS_DIR) clean
+	+$(MAKE) -C $(TESTS_DIR) STRICT=1 CC=$(LINT_CC_GCC) -j$(JOBS)
+	+$(MAKE) clean
+	+$(MAKE) STRICT=1 CC=$(LINT_CC_CLANG) -j$(JOBS)
+	+$(MAKE) STRICT=1 CC=$(LINT_CC_CLANG) hwsuhd
+	+$(MAKE) -C $(TESTS_DIR) clean
+	+$(MAKE) -C $(TESTS_DIR) STRICT=1 CC=$(LINT_CC_CLANG) -j$(JOBS)
+	+$(MAKE) clean
+
+# clang static analyzer (default build + hwsuhd) followed by cppcheck.
+lint-analyzer:
+	@rm -rf $(LINT_TMP)/scan-build
+	@mkdir -p $(LINT_TMP)/scan-build
+	+$(MAKE) clean
+	$(SCAN_BUILD) --status-bugs -o $(LINT_TMP)/scan-build $(MAKE) -j$(JOBS)
+	+$(MAKE) clean
+	$(SCAN_BUILD) --status-bugs -o $(LINT_TMP)/scan-build $(MAKE) hwsuhd
+	+$(MAKE) clean
+	$(CPPCHECK) $(CPPCHECK_FLAGS) $(CPPCHECK_INCLUDES) $(CPPCHECK_PATHS)
+	@rm -rf $(LINT_TMP)/scan-build
+
+# clang-tidy over every non-third-party translation unit, using a compile
+# database produced by intercept-build for the default and hwsuhd builds.
+lint-tidy:
+	@mkdir -p $(LINT_TMP)/tests
+	@rm -f $(LINT_TMP)/compile_commands.json $(LINT_TMP)/tests/compile_commands.json
+	+$(MAKE) clean
+	$(INTERCEPT_BUILD) --cdb $(LINT_TMP)/compile_commands.json $(MAKE) -j$(JOBS)
+	+$(MAKE) clean
+	$(INTERCEPT_BUILD) --append --cdb $(LINT_TMP)/compile_commands.json $(MAKE) hwsuhd
+	$(PYTHON) tools/run_clang_tidy.py --compdb $(LINT_TMP)/compile_commands.json \
+		--clang-tidy $(CLANG_TIDY) --jobs $(JOBS)
+	+$(MAKE) clean
+	$(INTERCEPT_BUILD) --cdb $(LINT_TMP)/tests/compile_commands.json \
+		$(MAKE) -C $(TESTS_DIR) -j$(JOBS)
+	$(PYTHON) tools/run_clang_tidy.py \
+		--compdb $(LINT_TMP)/tests/compile_commands.json \
+		--clang-tidy $(CLANG_TIDY) --jobs $(JOBS) --only-prefix tests
+	@rm -f $(LINT_TMP)/compile_commands.json
+	@rm -rf $(LINT_TMP)/tests
+	+$(MAKE) clean
+
+# Tracked shell scripts plus the extensionless packaging/libexec helpers.
+lint-shell:
+	@set -e; \
+	files=$$(git ls-files '*.sh' ':!legacy/open_gc573-kernel/**'; \
+		ls packaging/libexec/*); \
+	$(SHELLCHECK) -x -S warning -f gcc $$files
+
+# Ruff (lint + formatting) and bandit with the reviewed baseline.
+lint-python:
+	$(RUFF) check tools
+	$(RUFF) format --check tools
+	$(BANDIT) -c pyproject.toml -r tools -b .bandit-baseline.json -q
+
 
 asan:
 	+$(MAKE) -C $(TESTS_DIR) asan

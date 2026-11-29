@@ -530,7 +530,7 @@ int gc573_vfio_map_dma(struct gc573_vfio_ctx *ctx, void *vaddr, size_t size, uin
 
 	if (ctx->nr_dma_regions >= GC573_VFIO_MAX_DMA_REGIONS) {
 		pr_err("Too many IOMMU DMA regions (max %u)",
-		       GC573_VFIO_MAX_DMA_REGIONS);
+		       (unsigned int)GC573_VFIO_MAX_DMA_REGIONS);
 		return -ENOSPC;
 	}
 

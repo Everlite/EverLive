@@ -73,7 +73,7 @@ static ssize_t gc570d_bridge_init_write(struct file *file,
 		ret = gc570d_bridge_init(gc);
 	mutex_unlock(&gc->capture_lock);
 	
-	return ret ? ret : count;
+	return ret ? (ssize_t)ret : (ssize_t)count;
 }
 
 static const struct file_operations gc570d_bridge_init_fops = {
@@ -166,7 +166,7 @@ static ssize_t gc570d_frontend_init_write(struct file *file,
 		ret = gc570d_frontend_init(gc);
 	mutex_unlock(&gc->capture_lock);
 	
-	return ret ? ret : count;
+	return ret ? (ssize_t)ret : (ssize_t)count;
 }
 
 static const struct file_operations gc570d_frontend_init_fops = {
@@ -208,7 +208,7 @@ static ssize_t gc570d_receiver_reset_write(struct file *file,
 		ret = gc570d_receiver_reset(gc);
 	mutex_unlock(&gc->capture_lock);
 	
-	return ret ? ret : count;
+	return ret ? (ssize_t)ret : (ssize_t)count;
 }
 
 static const struct file_operations gc570d_receiver_reset_fops = {
@@ -438,9 +438,7 @@ static void gc570d_hdmi1_auto_work(struct work_struct *work)
 		break;
 	}
 
-	if (!ret && gc->hdmi1_auto_phase != GC570D_HDMI1_AUTO_READY)
-		reschedule = true;
-	else if (ret)
+	if (ret || gc->hdmi1_auto_phase != GC570D_HDMI1_AUTO_READY)
 		reschedule = true;
 
 out_unlock:

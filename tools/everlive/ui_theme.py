@@ -11,8 +11,7 @@ from __future__ import annotations
 
 import os
 
-ASSET_DIR = os.path.join(
-    os.path.dirname(os.path.abspath(__file__)), "fonts").replace(os.sep, "/")
+ASSET_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fonts").replace(os.sep, "/")
 
 # ---------------------------------------------------------------------------
 # Palette (sampled from the Console Hub mockups)
@@ -95,8 +94,10 @@ INPUT_H = 36
 
 FONT_FAMILY = "Noto Sans"
 MONO_FAMILY = "Noto Sans Mono"
-FONT_STACK = ('"Noto Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", '
-              'Roboto, "Helvetica Neue", Arial, sans-serif')
+FONT_STACK = (
+    '"Noto Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", '
+    'Roboto, "Helvetica Neue", Arial, sans-serif'
+)
 MONO_STACK = '"Noto Sans Mono", "JetBrains Mono", "Consolas", monospace'
 
 _TEXT_FONTS_LOADED = False
@@ -122,10 +123,11 @@ def ensure_fonts() -> bool:
 
     loaded = False
     for filename in (
-            "NotoSans-Regular.ttf",
-            "NotoSans-SemiBold.ttf",
-            "NotoSans-ExtraBold.ttf",
-            "NotoSansMono-SemiBold.ttf"):
+        "NotoSans-Regular.ttf",
+        "NotoSans-SemiBold.ttf",
+        "NotoSans-ExtraBold.ttf",
+        "NotoSansMono-SemiBold.ttf",
+    ):
         path = os.path.join(ASSET_DIR, filename)
         if not os.path.isfile(path):
             continue
@@ -133,6 +135,7 @@ def ensure_fonts() -> bool:
             loaded = True
     _TEXT_FONTS_LOADED = loaded
     return loaded
+
 
 TOKENS = {
     "BG": BG,
@@ -881,5 +884,6 @@ def missing_tokens(stylesheet: str | None = None) -> list[str]:
     Used by the tests to catch a typo in a token name.
     """
     import re
+
     text = build_stylesheet() if stylesheet is None else stylesheet
     return sorted(set(re.findall(r"@[A-Z_]+@", text)))

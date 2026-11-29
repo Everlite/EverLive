@@ -16,8 +16,14 @@ CORE_DIR      := ../libeverlive-core
 CORE_LIB      := $(CORE_DIR)/libeverlive_core.a
 CORE_V4L2_DIR := $(CORE_DIR)/v4l2
 
-CFLAGS_BASE := $(CFLAGS) -O2 -g -Wall -Wextra -Wno-unused-parameter \
-	-Wno-sign-compare -std=gnu11 -D_GNU_SOURCE -I$(CORE_DIR)
+CFLAGS ?= -O2 -g
+# P2-3 / #103: callback and V4L2-style parameters are unused by design.
+WARN_CFLAGS := -Wall -Wextra -Wno-unused-parameter
+ifeq ($(STRICT),1)
+WARN_CFLAGS += -Werror
+endif
+
+CFLAGS_BASE := $(CFLAGS) $(WARN_CFLAGS) -std=gnu11 -D_GNU_SOURCE -I$(CORE_DIR)
 
 # MJPEG decoding is optional (YUYV and NV12 cameras work without it).
 AV_LIBS := $(shell $(PKG_CONFIG) --libs libavcodec libavutil libswscale 2>/dev/null)
@@ -42,8 +48,7 @@ libeverlive-cam-v4l2.so: src/everlive-cam-v4l2.c \
 		$(CORE_V4L2_DIR)/everlive_v4l2_preload.c \
 		$(CORE_DIR)/everlive_framestore.h \
 		$(CORE_LIB)
-	$(CC) -O2 -g -Wall -Wextra -Wno-unused-parameter \
-		-std=gnu11 -D_GNU_SOURCE -shared -fPIC -Wl,-Bsymbolic \
+	$(CC) $(CFLAGS_BASE) -shared -fPIC -Wl,-Bsymbolic \
 		-Isrc -I$(CORE_DIR) -I$(CORE_V4L2_DIR) \
 		-o $@ src/everlive-cam-v4l2.c \
 		$(CORE_V4L2_DIR)/everlive_v4l2_state.c \

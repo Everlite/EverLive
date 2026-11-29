@@ -553,7 +553,9 @@ int main(int argc, char **argv)
 			next_b.memory = V4L2_MEMORY_MMAP;
 		}
 
-		if (b.index < c.nbufs && !(b.flags & V4L2_BUF_FLAG_ERROR)) {
+		if (b.index < c.nbufs && c.bufs[b.index].start &&
+		    c.bufs[b.index].start != MAP_FAILED &&
+		    !(b.flags & V4L2_BUF_FLAG_ERROR)) {
 			const uint8_t *src = c.bufs[b.index].start;
 
 			if (c.fourcc == V4L2_PIX_FMT_YUYV) {

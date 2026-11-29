@@ -427,9 +427,9 @@ static void framestore_alarm(int sig)
 
 	(void)sig;
 	if (g_created_gc573)
-		shm_unlink(TEST_GC573_SHM);
+		shm_unlink(TEST_GC573_SHM); // NOLINT(bugprone-signal-handler, cert-msc54-cpp, cert-sig30-c) -- P2-3 / #103: timeout path, best-effort.
 	if (g_created_gc570d)
-		shm_unlink(TEST_GC570D_SHM);
+		shm_unlink(TEST_GC570D_SHM); // NOLINT(bugprone-signal-handler, cert-msc54-cpp, cert-sig30-c) -- P2-3 / #103: timeout path, best-effort.
 	(void)write(STDERR_FILENO, msg, sizeof(msg) - 1);
 	_exit(124);
 }

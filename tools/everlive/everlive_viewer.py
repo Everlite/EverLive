@@ -42,6 +42,7 @@ def _trusted_helper(path: str) -> bool:
         return False
     return os.access(path, os.X_OK)
 
+
 if os.environ.get("DISPLAY") and "--cli" not in sys.argv:
     os.environ.setdefault("QT_QPA_PLATFORM", "xcb")
 
@@ -50,30 +51,30 @@ try:
     import everlive_cam
     import everlive_multi
     import everlive_recorder
-    import fa_icons
     import service_manager
     import ui_theme
-    import ui_widgets
     from card_profile import detect_card_profile, identify_pci_card, CAP_EDID
-    from ui_widgets import (IconButton, SegmentedControl, StatusChip,
-                            ToggleRow)
-    from everlive_client import (EverLiveIpcClient, probe as ipc_probe,
-                                 paused_state as handoff_paused_state)
+    from ui_widgets import IconButton, SegmentedControl, StatusChip, ToggleRow
+    from everlive_client import (
+        EverLiveIpcClient,
+        probe as ipc_probe,
+        paused_state as handoff_paused_state,
+    )
 except ImportError:  # imported as a module from another working directory
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import app_integrations
     import everlive_cam
     import everlive_multi
     import everlive_recorder
-    import fa_icons
     import service_manager
     import ui_theme
-    import ui_widgets
     from card_profile import detect_card_profile, identify_pci_card, CAP_EDID
-    from ui_widgets import (IconButton, SegmentedControl, StatusChip,
-                            ToggleRow)
-    from everlive_client import (EverLiveIpcClient, probe as ipc_probe,
-                                 paused_state as handoff_paused_state)
+    from ui_widgets import IconButton, SegmentedControl, StatusChip, ToggleRow
+    from everlive_client import (
+        EverLiveIpcClient,
+        probe as ipc_probe,
+        paused_state as handoff_paused_state,
+    )
 
 __version__ = "2.0.2"
 
@@ -95,8 +96,12 @@ MODEL_NAMES = {
     MODEL_GC553G2: "GC553G2 • LIVE GAMER ULTRA 2.1",
 }
 # HWS UHD family (ACASIS VS2583): its own engine in tools/openhws-userd.
-HWSUHD_PCI_IDS = {("0x8888", "0x8581"), ("0x8888", "0x85a1"),
-                  ("0x8888", "0x8591"), ("0x1f33", "0x8581")}
+HWSUHD_PCI_IDS = {
+    ("0x8888", "0x8581"),
+    ("0x8888", "0x85a1"),
+    ("0x8888", "0x8591"),
+    ("0x1f33", "0x8581"),
+}
 HWSUHD_SUBSYSTEM_ID = "0x0007"
 
 try:
@@ -129,8 +134,13 @@ OSD_POSITION_OPTIONS = [
     ("Bottom", "bottom"),
 ]
 OSD_POSITION_ALIASES = {
-    "tr": "top", "tl": "top", "top-right": "top", "top-left": "top",
-    "br": "bottom", "bl": "bottom", "bottom-right": "bottom",
+    "tr": "top",
+    "tl": "top",
+    "top-right": "top",
+    "top-left": "top",
+    "br": "bottom",
+    "bl": "bottom",
+    "bottom-right": "bottom",
     "bottom-left": "bottom",
 }
 
@@ -138,6 +148,7 @@ OSD_POSITION_ALIASES = {
 def normalize_osd_position(pos: str) -> str:
     pos = OSD_POSITION_ALIASES.get(pos, pos)
     return pos if pos in OSD_POSITIONS else "top"
+
 
 SCALE_OPTIONS = [
     ("Aspect Fit (Bilinear)", "fit"),
@@ -233,8 +244,7 @@ def load_settings() -> dict:
         settings["aspect_ratio"] = "auto"
     if not isinstance(settings.get("osd_enabled"), bool):
         settings["osd_enabled"] = True
-    settings["osd_position"] = normalize_osd_position(
-        settings.get("osd_position"))
+    settings["osd_position"] = normalize_osd_position(settings.get("osd_position"))
     if not isinstance(settings.get("audio_tap"), bool):
         settings["audio_tap"] = False
     if not isinstance(settings.get("hdr_tonemap"), bool):
@@ -248,7 +258,16 @@ def load_settings() -> dict:
         settings["audio_channels"] = "auto"
     # lsfg-vk frame generation.  Migrate legacy 60to120/30to60 & shader-era keys.
     raw_fg = str(settings.get("framegen_mode", "off")).lower()
-    if "fg_dedup" not in data and raw_fg in ("30to60", "30to90", "30to120", "30", "ps5", "adaptive", "max", "maxhz"):
+    if "fg_dedup" not in data and raw_fg in (
+        "30to60",
+        "30to90",
+        "30to120",
+        "30",
+        "ps5",
+        "adaptive",
+        "max",
+        "maxhz",
+    ):
         settings["fg_dedup"] = True
     fg_mode = FRAMEGEN_ALIASES.get(raw_fg, raw_fg)
     if fg_mode not in FRAMEGEN_KEYS:
@@ -265,8 +284,7 @@ def load_settings() -> dict:
     if not isinstance(settings.get("fg_dedup"), bool):
         settings["fg_dedup"] = False
     try:
-        settings["fg_flow_scale"] = max(
-            0.5, min(1.0, float(settings.get("fg_flow_scale", 1.0))))
+        settings["fg_flow_scale"] = max(0.5, min(1.0, float(settings.get("fg_flow_scale", 1.0))))
     except (TypeError, ValueError):
         settings["fg_flow_scale"] = 1.0
     if not isinstance(settings.get("fg_perf_mode"), bool):
@@ -349,7 +367,7 @@ def _lsfg_dll_from_conf(path: str) -> str:
                 last = line.find('"', first + 1)
                 if last < 0:
                     continue
-                resolved = _resolve_lsfg_dll(line[first + 1:last])
+                resolved = _resolve_lsfg_dll(line[first + 1 : last])
                 if resolved:
                     return resolved
     except OSError:
@@ -383,9 +401,8 @@ def _lsfg_dll_from_libraryfolders(path: str) -> Tuple[str, bool]:
         last = body.find('"', first + 1)
         if last < 0:
             break
-        library = body[first + 1:last].replace("\\", "/")
-        game_dir = os.path.join(
-            library, "steamapps", "common", "Lossless Scaling")
+        library = body[first + 1 : last].replace("\\", "/")
+        game_dir = os.path.join(library, "steamapps", "common", "Lossless Scaling")
         candidate = os.path.join(game_dir, "lsfg-vk.dll")
         if os.path.isfile(candidate) and os.access(candidate, os.R_OK):
             return candidate, True
@@ -406,8 +423,7 @@ def probe_lsfg_vk() -> Dict[str, object]:
     """
     layer_dir = ""
     home = os.path.expanduser("~")
-    xdg_data = os.environ.get("XDG_DATA_HOME") or os.path.join(
-        home, ".local", "share")
+    xdg_data = os.environ.get("XDG_DATA_HOME") or os.path.join(home, ".local", "share")
     search = [
         "/usr/share/vulkan/implicit_layer.d",
         "/etc/vulkan/implicit_layer.d",
@@ -422,8 +438,7 @@ def probe_lsfg_vk() -> Dict[str, object]:
                 hit = "lsfg" in lower
                 if not hit:
                     try:
-                        with open(os.path.join(directory, name), "r",
-                                  errors="ignore") as f:
+                        with open(os.path.join(directory, name), "r", errors="ignore") as f:
                             body = f.read().lower()
                         hit = "lsfg" in body or "lossless" in body
                     except OSError:
@@ -439,15 +454,12 @@ def probe_lsfg_vk() -> Dict[str, object]:
     dll_path = _resolve_lsfg_dll(os.environ.get("LSFGVK_DLL_PATH") or "")
     legacy_dll_found = False
     if not dll_path:
-        xdg_cfg = os.environ.get("XDG_CONFIG_HOME") or os.path.join(
-            home, ".config")
-        dll_path = _lsfg_dll_from_conf(
-            os.path.join(xdg_cfg, "lsfg-vk", "conf.toml"))
+        xdg_cfg = os.environ.get("XDG_CONFIG_HOME") or os.path.join(home, ".config")
+        dll_path = _lsfg_dll_from_conf(os.path.join(xdg_cfg, "lsfg-vk", "conf.toml"))
     if not dll_path:
         for root in ("~/.local/share/Steam", "~/.steam/steam"):
             base = os.path.expanduser(root)
-            game_dir = os.path.join(
-                base, "steamapps", "common", "Lossless Scaling")
+            game_dir = os.path.join(base, "steamapps", "common", "Lossless Scaling")
             candidate = os.path.join(game_dir, "lsfg-vk.dll")
             if os.path.isfile(candidate) and os.access(candidate, os.R_OK):
                 dll_path = candidate
@@ -456,7 +468,8 @@ def probe_lsfg_vk() -> Dict[str, object]:
             if os.path.isfile(legacy) and os.access(legacy, os.R_OK):
                 legacy_dll_found = True
             dll_path, vdf_legacy = _lsfg_dll_from_libraryfolders(
-                os.path.join(base, "steamapps", "libraryfolders.vdf"))
+                os.path.join(base, "steamapps", "libraryfolders.vdf")
+            )
             if vdf_legacy:
                 legacy_dll_found = True
             if dll_path:
@@ -515,28 +528,32 @@ def detect_capture_cards() -> List[Dict[str, Optional[str]]]:
         except OSError:
             pass
         subsystem = _read_sysfs(os.path.join(dev, "subsystem_device")).lower()
-        cards.append({
-            "mode": mode,
-            "driver": driver,
-            "pci": os.path.basename(dev),
-            "subsystem": subsystem or None,
-            "model": model,
-        })
+        cards.append(
+            {
+                "mode": mode,
+                "driver": driver,
+                "pci": os.path.basename(dev),
+                "subsystem": subsystem or None,
+                "model": model,
+            }
+        )
     return cards
 
 
 def card_display_name(card: Dict[str, Optional[str]]) -> str:
     """Short selector label, e.g. "GC573 · 85:00.0"."""
-    short = {MODEL_GC573: "GC573", MODEL_GC570D: "GC570D",
-             MODEL_HWSUHD: "HWS UHD"}.get(card.get("model") or "", "Card")
+    short = {MODEL_GC573: "GC573", MODEL_GC570D: "GC570D", MODEL_HWSUHD: "HWS UHD"}.get(
+        card.get("model") or "", "Card"
+    )
     pci = card.get("pci") or ""
     if pci.startswith("0000:"):
         pci = pci[5:]
     return f"{short} · {pci}"
 
 
-def select_capture_card(cards: List[Dict[str, Optional[str]]]
-                        ) -> Optional[Dict[str, Optional[str]]]:
+def select_capture_card(
+    cards: List[Dict[str, Optional[str]]],
+) -> Optional[Dict[str, Optional[str]]]:
     """Pick the card this session uses.
 
     1. ``EVERLIVE_CARD_PCI`` (play.sh exports the card it prepared),
@@ -621,11 +638,14 @@ def _proc_running(name_prefix: str, any_user: bool = False) -> bool:
 
 
 def userd_dir(model: str = MODEL_GC573) -> str:
-    folder = ("opengc570d-userd" if model == MODEL_GC570D else
-              "openhws-userd" if model == MODEL_HWSUHD else "opengc573-userd")
-    return os.path.normpath(
-        os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                     "..", folder))
+    folder = (
+        "opengc570d-userd"
+        if model == MODEL_GC570D
+        else "openhws-userd"
+        if model == MODEL_HWSUHD
+        else "opengc573-userd"
+    )
+    return os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", folder))
 
 
 def userd_bin(name: str, model: str = MODEL_GC573) -> str:
@@ -643,18 +663,18 @@ def userd_bin(name: str, model: str = MODEL_GC573) -> str:
 
 def _stop_vfio_daemon(wait_s: float = 0.8):
     """Release BAR0/VFIO before the userspace streamer starts."""
-    for cmd in (["systemctl", "--user", "stop", "everlive-userd"],
-                ["pkill", "-x", "everlive_userd"],
-                ["pkill", "-x", "opengc570d-userd"]):
+    for cmd in (
+        ["systemctl", "--user", "stop", "everlive-userd"],
+        ["pkill", "-x", "everlive_userd"],
+        ["pkill", "-x", "opengc570d-userd"],
+    ):
         try:
-            subprocess.run(cmd, stdout=subprocess.DEVNULL,
-                           stderr=subprocess.DEVNULL)
+            subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except Exception:
             pass
     deadline = time.time() + wait_s
     while time.time() < deadline:
-        if not (_proc_running("everlive_userd") or
-                _proc_running("opengc570d-user")):
+        if not (_proc_running("everlive_userd") or _proc_running("opengc570d-user")):
             return
         time.sleep(0.05)
 
@@ -666,15 +686,14 @@ def _format_rec_dir_display(path: str) -> str:
     if raw == home:
         return "~"
     if raw.startswith(home + os.sep):
-        return "~" + raw[len(home):]
+        return "~" + raw[len(home) :]
     return raw
 
 
 def _vfio_streamer_running(any_user: bool = False) -> bool:
     # Both binaries are longer than 15 chars, so /proc/<pid>/comm is
     # truncated to "gc573_user_stre" or "opengc570d-user".
-    return (_proc_running("gc573_user_stre", any_user) or
-            _proc_running("opengc570d-user", any_user))
+    return _proc_running("gc573_user_stre", any_user) or _proc_running("opengc570d-user", any_user)
 
 
 def _duo_service_active() -> bool:
@@ -682,7 +701,10 @@ def _duo_service_active() -> bool:
     try:
         out = subprocess.check_output(
             ["systemctl", "--user", "is-active", "opengc570d-userd"],
-            text=True, stderr=subprocess.DEVNULL, timeout=2.0)
+            text=True,
+            stderr=subprocess.DEVNULL,
+            timeout=2.0,
+        )
     except Exception:
         return False
     return out.strip() == "active"
@@ -693,9 +715,12 @@ def _stop_duo_service() -> bool:
     if not _duo_service_active():
         return False
     try:
-        subprocess.run(["systemctl", "--user", "stop", "opengc570d-userd"],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                       timeout=10.0)
+        subprocess.run(
+            ["systemctl", "--user", "stop", "opengc570d-userd"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=10.0,
+        )
     except Exception:
         return False
     return True
@@ -703,9 +728,12 @@ def _stop_duo_service() -> bool:
 
 def _start_duo_service():
     try:
-        subprocess.run(["systemctl", "--user", "start", "opengc570d-userd"],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                       timeout=10.0)
+        subprocess.run(
+            ["systemctl", "--user", "start", "opengc570d-userd"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=10.0,
+        )
     except Exception:
         pass
 
@@ -719,6 +747,7 @@ def _raise_memlock_limit():
     """
     try:
         import resource
+
         soft, hard = resource.getrlimit(resource.RLIMIT_MEMLOCK)
         if soft != hard:
             try:
@@ -728,22 +757,67 @@ def _raise_memlock_limit():
     except Exception:
         pass
 
+
 # PySide6 is optional when run with --cli
 try:
     from PySide6.QtWidgets import (
-        QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
-        QGridLayout, QLabel, QPushButton, QComboBox, QCheckBox, QSlider, QFrame,
-        QGroupBox, QMessageBox, QStackedLayout, QSizePolicy, QFileDialog,
-        QSystemTrayIcon, QMenu, QDoubleSpinBox, QAbstractSpinBox,
-        QTabWidget, QStackedWidget, QScrollArea, QDialog, QTextEdit,
-        QGraphicsOpacityEffect
+        QApplication,
+        QMainWindow,
+        QWidget,
+        QVBoxLayout,
+        QHBoxLayout,
+        QGridLayout,
+        QLabel,
+        QPushButton,
+        QComboBox,
+        QCheckBox,
+        QSlider,
+        QFrame,
+        QGroupBox,
+        QMessageBox,
+        QSizePolicy,
+        QFileDialog,
+        QSystemTrayIcon,
+        QMenu,
+        QDoubleSpinBox,
+        QAbstractSpinBox,
+        QStackedWidget,
+        QScrollArea,
+        QDialog,
+        QTextEdit,
+        QGraphicsOpacityEffect,
     )
-    from PySide6.QtCore import Qt, QTimer, QThread, Signal, QEvent, QUrl, QSize, QRectF, QPointF, QProcess, QSocketNotifier
+    from PySide6.QtCore import (
+        Qt,
+        QTimer,
+        Signal,
+        QEvent,
+        QUrl,
+        QSize,
+        QRectF,
+        QPointF,
+        QProcess,
+        QSocketNotifier,
+    )
     from PySide6.QtGui import (
-        QGuiApplication, QFont, QIcon, QColor, QPalette, QKeySequence, QShortcut,
-        QDesktopServices, QPixmap, QPainter, QAction, QPen, QBrush,
-        QLinearGradient, QPainterPath, QImage, QRegion
+        QGuiApplication,
+        QFont,
+        QIcon,
+        QColor,
+        QKeySequence,
+        QShortcut,
+        QDesktopServices,
+        QPixmap,
+        QPainter,
+        QAction,
+        QPen,
+        QBrush,
+        QLinearGradient,
+        QPainterPath,
+        QImage,
+        QRegion,
     )
+
     HAS_QT = True
 except ImportError:
     HAS_QT = False
@@ -752,6 +826,7 @@ except ImportError:
 def find_gc573_vdev() -> str:
     """Auto-detects the V4L2 device node for open_gc573."""
     import glob
+
     # 1. Check open_gc573 driver binding in sysfs
     for cand in sorted(glob.glob("/sys/bus/pci/drivers/open_gc573/*/video4linux/video*")):
         vdev_name = os.path.basename(cand)
@@ -800,7 +875,10 @@ def find_gc573_adev() -> str:
         with open("/proc/asound/cards", "r") as f:
             for line in f:
                 low = line.lower()
-                if any(tok in low for tok in ("gc573", "live gamer 4k", "a4k", "gc553g2", "live gamer ultra")):
+                if any(
+                    tok in low
+                    for tok in ("gc573", "live gamer 4k", "a4k", "gc553g2", "live gamer ultra")
+                ):
                     m = re.search(r"^\s*(\d+)\s+\[([^\]]+)\]", line)
                     if m:
                         card_id = m.group(2).strip()
@@ -853,7 +931,10 @@ def find_pipewire_source_node() -> Optional[str]:
     # Secondary check via wpctl status if pw-dump didn't match directly
     try:
         import re
-        out = subprocess.check_output(["wpctl", "status"], stderr=subprocess.DEVNULL).decode("utf-8", errors="ignore")
+
+        out = subprocess.check_output(["wpctl", "status"], stderr=subprocess.DEVNULL).decode(
+            "utf-8", errors="ignore"
+        )
         in_sources = False
         for line in out.splitlines():
             if "Sources:" in line:
@@ -861,13 +942,23 @@ def find_pipewire_source_node() -> Optional[str]:
                 continue
             elif in_sources and ("Sinks:" in line or "Filters:" in line or "Streams:" in line):
                 break
-            if in_sources and ("live gamer 4k" in line.lower() or "gc573" in line.lower() or "a4k" in line.lower()) and "line" not in line.lower():
+            if (
+                in_sources
+                and (
+                    "live gamer 4k" in line.lower()
+                    or "gc573" in line.lower()
+                    or "a4k" in line.lower()
+                )
+                and "line" not in line.lower()
+            ):
                 m = re.search(r"^\s*[│\s*]*(\d+)\.", line)
                 if m:
                     wp_id = m.group(1)
                     # Resolve numeric wpctl ID to exact PipeWire node.name
                     try:
-                        insp = subprocess.check_output(["wpctl", "inspect", wp_id], text=True, stderr=subprocess.DEVNULL)
+                        insp = subprocess.check_output(
+                            ["wpctl", "inspect", wp_id], text=True, stderr=subprocess.DEVNULL
+                        )
                         for insp_line in insp.splitlines():
                             if "node.name" in insp_line and "=" in insp_line:
                                 actual_name = insp_line.split("=")[-1].strip().strip('"')
@@ -886,26 +977,26 @@ PRESETS = {
     "Auto (HDMI Signal)": None,
     "3840x2160 @ 144 FPS": {"width": 3840, "height": 2160, "fps": 144, "fmt": "MJPG"},
     "3840x2160 @ 120 FPS": {"width": 3840, "height": 2160, "fps": 120, "fmt": "MJPG"},
-    "3840x2160 @ 60 FPS":  {"width": 3840, "height": 2160, "fps": 60,  "fmt": "YUYV"},
-    "3840x2160 @ 30 FPS":  {"width": 3840, "height": 2160, "fps": 30,  "fmt": "YUYV"},
-    "3840x2160 @ 24 FPS":  {"width": 3840, "height": 2160, "fps": 24,  "fmt": "YUYV"},
+    "3840x2160 @ 60 FPS": {"width": 3840, "height": 2160, "fps": 60, "fmt": "YUYV"},
+    "3840x2160 @ 30 FPS": {"width": 3840, "height": 2160, "fps": 30, "fmt": "YUYV"},
+    "3840x2160 @ 24 FPS": {"width": 3840, "height": 2160, "fps": 24, "fmt": "YUYV"},
     "2880x2160 @ 60 FPS (4:3 4K)": {"width": 2880, "height": 2160, "fps": 60, "fmt": "YUYV"},
     "3840x1080 @ 120 FPS": {"width": 3840, "height": 1080, "fps": 120, "fmt": "YUYV"},
-    "3840x1080 @ 60 FPS":  {"width": 3840, "height": 1080, "fps": 60,  "fmt": "YUYV"},
+    "3840x1080 @ 60 FPS": {"width": 3840, "height": 1080, "fps": 60, "fmt": "YUYV"},
     "2560x1440 @ 144 FPS": {"width": 2560, "height": 1440, "fps": 144, "fmt": "YUYV"},
     "2560x1440 @ 120 FPS": {"width": 2560, "height": 1440, "fps": 120, "fmt": "YUYV"},
     "2560x1440 @ 100 FPS": {"width": 2560, "height": 1440, "fps": 100, "fmt": "YUYV"},
-    "2560x1440 @ 60 FPS":  {"width": 2560, "height": 1440, "fps": 60,  "fmt": "YUYV"},
+    "2560x1440 @ 60 FPS": {"width": 2560, "height": 1440, "fps": 60, "fmt": "YUYV"},
     "2560x1080 @ 144 FPS": {"width": 2560, "height": 1080, "fps": 144, "fmt": "YUYV"},
-    "2560x1080 @ 60 FPS":  {"width": 2560, "height": 1080, "fps": 60,  "fmt": "YUYV"},
+    "2560x1080 @ 60 FPS": {"width": 2560, "height": 1080, "fps": 60, "fmt": "YUYV"},
     "1920x1080 @ 240 FPS": {"width": 1920, "height": 1080, "fps": 240, "fmt": "YUYV"},
     "1920x1080 @ 180 FPS": {"width": 1920, "height": 1080, "fps": 180, "fmt": "YUYV"},
     "1920x1080 @ 144 FPS": {"width": 1920, "height": 1080, "fps": 144, "fmt": "YUYV"},
     "1920x1080 @ 120 FPS": {"width": 1920, "height": 1080, "fps": 120, "fmt": "YUYV"},
     "1920x1080 @ 100 FPS": {"width": 1920, "height": 1080, "fps": 100, "fmt": "YUYV"},
-    "1920x1080 @ 60 FPS":  {"width": 1920, "height": 1080, "fps": 60,  "fmt": "YUYV"},
-    "1920x1080 @ 50 FPS":  {"width": 1920, "height": 1080, "fps": 50,  "fmt": "YUYV"},
-    "1280x720 @ 60 FPS":   {"width": 1280, "height": 720,  "fps": 60,  "fmt": "YUYV"},
+    "1920x1080 @ 60 FPS": {"width": 1920, "height": 1080, "fps": 60, "fmt": "YUYV"},
+    "1920x1080 @ 50 FPS": {"width": 1920, "height": 1080, "fps": 50, "fmt": "YUYV"},
+    "1280x720 @ 60 FPS": {"width": 1280, "height": 720, "fps": 60, "fmt": "YUYV"},
     "720x480 @ 60 FPS (480p)": {"width": 720, "height": 480, "fps": 60, "fmt": "YUYV"},
     "720x576 @ 50 FPS (576p)": {"width": 720, "height": 576, "fps": 50, "fmt": "YUYV"},
     "1920x240 @ 60 FPS (240p CRT)": {"width": 1920, "height": 240, "fps": 60, "fmt": "YUYV"},
@@ -927,16 +1018,44 @@ LED_MODES = {
 }
 
 LED_NAME_MAP = {
-    "0": 0, "off": 0, "aus": 0, "dark": 0,
-    "1": 1, "blue": 1, "blau": 1,
-    "2": 2, "green": 2, "gruen": 2, "grün": 2,
-    "3": 3, "red": 3, "rot": 3,
-    "4": 4, "cyan": 4, "tuerkis": 4, "türkis": 4,
-    "5": 5, "magenta": 5, "lila": 5, "purple": 5,
-    "6": 6, "yellow": 6, "gelb": 6,
-    "7": 7, "white": 7, "weiss": 7, "weiß": 7,
-    "8": 8, "wave": 8, "welle": 8, "dream": 8, "softdream": 8,
-    "9": 9, "rainbow": 9, "cycle": 9, "regenbogen": 9,
+    "0": 0,
+    "off": 0,
+    "aus": 0,
+    "dark": 0,
+    "1": 1,
+    "blue": 1,
+    "blau": 1,
+    "2": 2,
+    "green": 2,
+    "gruen": 2,
+    "grün": 2,
+    "3": 3,
+    "red": 3,
+    "rot": 3,
+    "4": 4,
+    "cyan": 4,
+    "tuerkis": 4,
+    "türkis": 4,
+    "5": 5,
+    "magenta": 5,
+    "lila": 5,
+    "purple": 5,
+    "6": 6,
+    "yellow": 6,
+    "gelb": 6,
+    "7": 7,
+    "white": 7,
+    "weiss": 7,
+    "weiß": 7,
+    "8": 8,
+    "wave": 8,
+    "welle": 8,
+    "dream": 8,
+    "softdream": 8,
+    "9": 9,
+    "rainbow": 9,
+    "cycle": 9,
+    "regenbogen": 9,
 }
 
 # Hardware EDID profiles understood by gc573_user_streamer --edid.
@@ -1004,7 +1123,8 @@ def send_gc570d_ctl(*args: str) -> Optional[str]:
         return None
     try:
         return subprocess.check_output(
-            [ctl, *args], text=True, stderr=subprocess.DEVNULL, timeout=2.0)
+            [ctl, *args], text=True, stderr=subprocess.DEVNULL, timeout=2.0
+        )
     except Exception:
         return None
 
@@ -1057,8 +1177,9 @@ def set_vfio_led(mode: int) -> bool:
         args.extend(["--color", str(red), str(green), str(blue)])
 
     try:
-        subprocess.Popen(args, stdout=subprocess.DEVNULL,
-                         stderr=subprocess.DEVNULL, start_new_session=True)
+        subprocess.Popen(
+            args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True
+        )
     except Exception:
         return False
 
@@ -1095,6 +1216,7 @@ def create_led_icon(mode: int, size: int = 14):
 def find_led_sysfs_path() -> Optional[str]:
     """Locates the open_gc573 standard multicolor LED class or legacy sysfs led_mode attribute."""
     import glob
+
     led_class = "/sys/class/leds/gc573:rgb:status"
     if os.path.exists(led_class):
         return led_class
@@ -1180,6 +1302,7 @@ def write_led_mode(mode: int) -> bool:
 def find_hpd_pulse_sysfs_path() -> Optional[str]:
     """Locates the open_gc573 sysfs hpd_pulse attribute."""
     import glob
+
     candidates = glob.glob("/sys/bus/pci/drivers/open_gc573/*/hpd_pulse")
     if candidates and os.path.exists(candidates[0]):
         return candidates[0]
@@ -1207,14 +1330,18 @@ def _is_everlive_audio_line(line: str) -> bool:
     process binary instead.
     """
     low = line.lower()
-    if ("gc573_user_streamer" in low or "opengc570d-user" in low or
-            "hws_user_streamer" in low or
-            "sdl application" in low):
+    if (
+        "gc573_user_streamer" in low
+        or "opengc570d-user" in low
+        or "hws_user_streamer" in low
+        or "sdl application" in low
+    ):
         return True
     if "avermedia live gamer 4k pro" in low and "pro 1" not in low:
         return True
-    return (any(s in low for s in ("everlive", "everlive-audio", "gc573-audio"))
-            and "input." not in low)
+    return (
+        any(s in low for s in ("everlive", "everlive-audio", "gc573-audio")) and "input." not in low
+    )
 
 
 def _multiview_stream_ids() -> set:
@@ -1227,16 +1354,14 @@ def _multiview_stream_ids() -> set:
     """
     if not _MULTIVIEW_PIDS:
         return set()
-    return {st["id"] for st in everlive_multi.list_sink_inputs()
-            if st["pid"] in _MULTIVIEW_PIDS}
+    return {st["id"] for st in everlive_multi.list_sink_inputs() if st["pid"] in _MULTIVIEW_PIDS}
 
 
 def _wpctl_everlive_stream_ids() -> list:
     """PipeWire stream ids for EverLive playback, via wpctl."""
     ids = []
     try:
-        out = subprocess.check_output(["wpctl", "status"], text=True,
-                                      stderr=subprocess.DEVNULL)
+        out = subprocess.check_output(["wpctl", "status"], text=True, stderr=subprocess.DEVNULL)
     except Exception:
         return ids
 
@@ -1261,8 +1386,9 @@ def _pactl_everlive_sink_ids() -> list:
     """PulseAudio/PipeWire-pulse sink-input ids for EverLive playback."""
     ids = []
     try:
-        out = subprocess.check_output(["pactl", "list", "sink-inputs"],
-                                      text=True, stderr=subprocess.DEVNULL)
+        out = subprocess.check_output(
+            ["pactl", "list", "sink-inputs"], text=True, stderr=subprocess.DEVNULL
+        )
     except Exception:
         return ids
 
@@ -1296,15 +1422,21 @@ def set_audio_stream_unity():
     """
     try:
         for target in _wpctl_everlive_stream_ids():
-            subprocess.run(["wpctl", "set-volume", target, "1.00"],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.run(
+                ["wpctl", "set-volume", target, "1.00"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
     except Exception:
         pass
 
     try:
         for target in _pactl_everlive_sink_ids():
-            subprocess.run(["pactl", "set-sink-input-volume", target, "100%"],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.run(
+                ["pactl", "set-sink-input-volume", target, "100%"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
     except Exception:
         pass
 
@@ -1318,15 +1450,21 @@ def set_audio_volume(vol_pct: int):
     vol_float = vol_pct / 100.0
     try:
         for target in _wpctl_everlive_stream_ids():
-            subprocess.run(["wpctl", "set-volume", target, f"{vol_float:.2f}"],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.run(
+                ["wpctl", "set-volume", target, f"{vol_float:.2f}"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
     except Exception:
         pass
 
     try:
         for target in _pactl_everlive_sink_ids():
-            subprocess.run(["pactl", "set-sink-input-volume", target, f"{vol_pct}%"],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.run(
+                ["pactl", "set-sink-input-volume", target, f"{vol_pct}%"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
     except Exception:
         pass
 
@@ -1336,15 +1474,21 @@ def set_audio_mute(mute: bool):
     mute_arg = "1" if mute else "0"
     try:
         for target in _wpctl_everlive_stream_ids():
-            subprocess.run(["wpctl", "set-mute", target, mute_arg],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.run(
+                ["wpctl", "set-mute", target, mute_arg],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
     except Exception:
         pass
 
     try:
         for target in _pactl_everlive_sink_ids():
-            subprocess.run(["pactl", "set-sink-input-mute", target, mute_arg],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.run(
+                ["pactl", "set-sink-input-mute", target, mute_arg],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
     except Exception:
         pass
 
@@ -1353,8 +1497,8 @@ def default_sink_issue():
     """Return a hint when the default output is muted or at 0%, else None."""
     try:
         out = subprocess.check_output(
-            ["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"],
-            text=True, stderr=subprocess.DEVNULL).strip()
+            ["wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@"], text=True, stderr=subprocess.DEVNULL
+        ).strip()
         vol_m = re.search(r"Volume:\s*([0-9.]+)", out)
         if vol_m:
             if "MUTED" in out.upper():
@@ -1367,13 +1511,13 @@ def default_sink_issue():
 
     try:
         mute = subprocess.check_output(
-            ["pactl", "get-sink-mute", "@DEFAULT_SINK@"],
-            text=True, stderr=subprocess.DEVNULL)
+            ["pactl", "get-sink-mute", "@DEFAULT_SINK@"], text=True, stderr=subprocess.DEVNULL
+        )
         if "yes" in mute.lower():
             return "default audio sink is muted"
         vol = subprocess.check_output(
-            ["pactl", "get-sink-volume", "@DEFAULT_SINK@"],
-            text=True, stderr=subprocess.DEVNULL)
+            ["pactl", "get-sink-volume", "@DEFAULT_SINK@"], text=True, stderr=subprocess.DEVNULL
+        )
         vol_m = re.search(r"(\d+)%", vol)
         if vol_m and int(vol_m.group(1)) == 0:
             return "default audio sink is at 0%"
@@ -1384,8 +1528,14 @@ def default_sink_issue():
 
 class GameStreamer:
     """Manages low-latency video and audio child processes."""
-    def __init__(self, vdev: Optional[str] = None, adev: Optional[str] = None, force_mpv: bool = False,
-                 card: Optional[Dict[str, Optional[str]]] = None):
+
+    def __init__(
+        self,
+        vdev: Optional[str] = None,
+        adev: Optional[str] = None,
+        force_mpv: bool = False,
+        card: Optional[Dict[str, Optional[str]]] = None,
+    ):
         # ``card`` comes from detect_capture_cards() when the Hub's card
         # selector switches cards; otherwise the usual selection applies.
         self.hw_info = dict(card) if card else detect_gc573_driver()
@@ -1462,9 +1612,15 @@ class GameStreamer:
         saved_signal = load_settings().get("last_signal")
         self._vfio_signal = saved_signal if isinstance(saved_signal, dict) else None
 
-    def _update_vfio_signal(self, width: int, height: int, scan: str,
-                            rate_hz: int, rate_frac: int,
-                            chroma: Optional[str] = None):
+    def _update_vfio_signal(
+        self,
+        width: int,
+        height: int,
+        scan: str,
+        rate_hz: int,
+        rate_frac: int,
+        chroma: Optional[str] = None,
+    ):
         resolution = f"{width}x{height}{scan}"
         framerate = f"{rate_hz}.{rate_frac:02d} FPS"
         previous = self._vfio_signal or {}
@@ -1481,15 +1637,21 @@ class GameStreamer:
         self._vfio_signal = info
         self._vfio_live = not getattr(self, "_duo_no_signal", False)
 
-        if (previous.get("resolution") != resolution or
-                previous.get("framerate") != framerate or
-                previous.get("chroma") != chroma):
-            save_settings({"last_signal": {
-                "resolution": resolution,
-                "framerate": framerate,
-                "chroma": chroma,
-                "hdr": info["hdr"],
-            }})
+        if (
+            previous.get("resolution") != resolution
+            or previous.get("framerate") != framerate
+            or previous.get("chroma") != chroma
+        ):
+            save_settings(
+                {
+                    "last_signal": {
+                        "resolution": resolution,
+                        "framerate": framerate,
+                        "chroma": chroma,
+                        "hdr": info["hdr"],
+                    }
+                }
+            )
 
     @staticmethod
     def _friendly_chroma(raw: str) -> str:
@@ -1523,20 +1685,28 @@ class GameStreamer:
         # [VIDEO] Capturing 2560x1440p @ 120.00 Hz (VIP 120 Hz, RGB, pclk 483000 kHz) -> ...
         m = re.search(
             r"\[VIDEO\] Capturing (\d+)x(\d+)([ip]) @ (\d+)\.(\d+) Hz "
-            r"\([^,]+, ([^,]+), pclk\s*(\d+)?", line)
+            r"\([^,]+, ([^,]+), pclk\s*(\d+)?",
+            line,
+        )
         if m:
             if m.group(7):
                 self._vfio_metrics["pclk_khz"] = int(m.group(7))
             self._update_vfio_signal(
-                int(m.group(1)), int(m.group(2)), m.group(3),
-                int(m.group(4)), int(m.group(5)),
-                self._friendly_chroma(m.group(6)))
+                int(m.group(1)),
+                int(m.group(2)),
+                m.group(3),
+                int(m.group(4)),
+                int(m.group(5)),
+                self._friendly_chroma(m.group(6)),
+            )
             return
 
         # [STREAM] 2560x1440p @ 120.00 Hz -> 2560x1440 | FPS: 120.0 | Frames: ...
         m = re.search(
             r"\[STREAM\] (\d+)x(\d+)([ip]) @ (\d+)\.(\d+) Hz -> "
-            r"(\d+)x(\d+) \| FPS: ([0-9.]+)", line)
+            r"(\d+)x(\d+) \| FPS: ([0-9.]+)",
+            line,
+        )
         if m:
             fps = float(m.group(8))
             if fps > 0.5:
@@ -1554,17 +1724,19 @@ class GameStreamer:
             if m_age:
                 self._vfio_metrics["latency_ms"] = float(m_age.group(1))
             self._update_vfio_signal(
-                int(m.group(1)), int(m.group(2)), m.group(3),
-                int(m.group(4)), int(m.group(5)))
+                int(m.group(1)), int(m.group(2)), m.group(3), int(m.group(4)), int(m.group(5))
+            )
             return
 
         # Audio diagnostics; keep the last state for the status capsule and
         # the Audio Format label.
         m = re.search(r"\[AUDIO\] Decoding (.+?) -> Stereo", line)
         if m:
-            self._vfio_audio = {"state": "on",
-                                "detail": f"{m.group(1).strip()} -> Stereo",
-                                "kind": "bitstream"}
+            self._vfio_audio = {
+                "state": "on",
+                "detail": f"{m.group(1).strip()} -> Stereo",
+                "kind": "bitstream",
+            }
             return
         m = re.search(r"\[AUDIO\] Bitstream detected: (.+)", line)
         if m:
@@ -1573,35 +1745,37 @@ class GameStreamer:
             detail = m.group(1).strip()
             state = "detecting"
             if detail.endswith(", muted)"):
-                detail = detail[:-len(", muted)")] + ") (Muted)"
+                detail = detail[: -len(", muted)")] + ") (Muted)"
                 state = "muted"
-            self._vfio_audio = {"state": state,
-                                "detail": detail,
-                                "kind": "bitstream"}
+            self._vfio_audio = {"state": state, "detail": detail, "kind": "bitstream"}
             return
         m = re.search(r"\[AUDIO\] (.+?) \(muted\)", line)
         if m:
-            self._vfio_audio = {"state": "muted",
-                                "detail": f"{m.group(1).strip()} (Muted)",
-                                "kind": "bitstream"}
+            self._vfio_audio = {
+                "state": "muted",
+                "detail": f"{m.group(1).strip()} (Muted)",
+                "kind": "bitstream",
+            }
             return
         m = re.search(r"SDL audio: opened (\d+) Hz, (\d+) ch.*?, (\d+)-bit", line)
         if m:
-            self._vfio_audio = {"state": "on",
-                                "detail": f"{m.group(1)} Hz {m.group(2)} ch",
-                                "kind": "lpcm"}
+            self._vfio_audio = {
+                "state": "on",
+                "detail": f"{m.group(1)} Hz {m.group(2)} ch",
+                "kind": "lpcm",
+            }
             return
         m = re.search(r"SDL audio: playing (\d+) Hz, 2 ch, (\d+)-bit via (\S+)", line)
         if m:
-            self._vfio_audio = {"state": "on",
-                                "detail": f"{m.group(1)} Hz 2 ch",
-                                "kind": "lpcm"}
+            self._vfio_audio = {"state": "on", "detail": f"{m.group(1)} Hz 2 ch", "kind": "lpcm"}
             return
         m = re.search(r"\[AUDIO\] (\d+) Hz (\d+) ch (\d+)-bit", line)
         if m:
-            self._vfio_audio = {"state": "on",
-                                "detail": f"{m.group(1)} Hz {m.group(2)} ch",
-                                "kind": "lpcm"}
+            self._vfio_audio = {
+                "state": "on",
+                "detail": f"{m.group(1)} Hz {m.group(2)} ch",
+                "kind": "lpcm",
+            }
             self._vfio_metrics["audio_rate"] = int(m.group(1))
             self._vfio_metrics["audio_ch"] = int(m.group(2))
             self._vfio_metrics["audio_bits"] = int(m.group(3))
@@ -1625,9 +1799,11 @@ class GameStreamer:
             self._vfio_audio = {"state": "error", "detail": "", "kind": ""}
             return
 
-        if ("HDMI signal lost" in line or
-                "Signal vanished" in line or
-                "Waiting for HDMI signal" in line):
+        if (
+            "HDMI signal lost" in line
+            or "Signal vanished" in line
+            or "Waiting for HDMI signal" in line
+        ):
             self._vfio_live = False
             return
         if "EVERLIVE DUO" in line and "no signal" in line.lower():
@@ -1655,8 +1831,7 @@ class GameStreamer:
         self._read_vfio_log()
         sig = self._vfio_signal or {}
         live = bool(self.is_running and self._vfio_live and sig.get("resolution"))
-        has_cache = bool(sig.get("resolution") and
-                         sig.get("resolution") != "No Signal")
+        has_cache = bool(sig.get("resolution") and sig.get("resolution") != "No Signal")
 
         return {
             "locked": live,
@@ -1665,8 +1840,7 @@ class GameStreamer:
             "chroma": sig.get("chroma", ""),
             "hdr": sig.get("hdr", ""),
             "cached": (not live) and has_cache,
-            "starting": bool(self.is_running and not live and
-                             not self._vfio_saw_output),
+            "starting": bool(self.is_running and not live and not self._vfio_saw_output),
             "engine": "vfio",
         }
 
@@ -1710,7 +1884,7 @@ class GameStreamer:
             "resolution": "No Signal",
             "framerate": "",
             "pixelformat": "",
-            "audio": "8 Channels @ 48 kHz"
+            "audio": "8 Channels @ 48 kHz",
         }
         if not os.path.exists(self.vdev):
             info["resolution"] = f"{self.vdev} not found"
@@ -1719,9 +1893,10 @@ class GameStreamer:
         try:
             out = subprocess.check_output(
                 ["v4l2-ctl", "-d", self.vdev, "--query-dv-timings"],
-                stderr=subprocess.DEVNULL, timeout=1.0
+                stderr=subprocess.DEVNULL,
+                timeout=1.0,
             ).decode()
-            
+
             w_m = re.search(r"Active width:\s*(\d+)", out)
             h_m = re.search(r"Active height:\s*(\d+)", out)
             clk_m = re.search(r"Pixelclock:\s*(\d+)", out)
@@ -1769,7 +1944,8 @@ class GameStreamer:
         try:
             out = subprocess.check_output(
                 ["v4l2-ctl", "-d", self.vdev, "--get-fmt-video"],
-                stderr=subprocess.DEVNULL, timeout=0.8
+                stderr=subprocess.DEVNULL,
+                timeout=0.8,
             ).decode()
             if "BGR3" in out or "RGB4" in out:
                 return "RGB 4:4:4"
@@ -1792,7 +1968,8 @@ class GameStreamer:
         try:
             out = subprocess.check_output(
                 ["v4l2-ctl", "-d", self.vdev, "-C", "hdr_mode"],
-                stderr=subprocess.DEVNULL, timeout=0.8
+                stderr=subprocess.DEVNULL,
+                timeout=0.8,
             ).decode()
             for line in out.splitlines():
                 if "hdr_mode" in line and ":" in line:
@@ -1805,7 +1982,8 @@ class GameStreamer:
         try:
             fmt_out = subprocess.check_output(
                 ["v4l2-ctl", "-d", self.vdev, "--get-fmt-video"],
-                stderr=subprocess.DEVNULL, timeout=0.8
+                stderr=subprocess.DEVNULL,
+                timeout=0.8,
             ).decode()
             if "SMPTE 2084" in fmt_out or "P010" in fmt_out:
                 return "HDR10"
@@ -1825,7 +2003,8 @@ class GameStreamer:
         try:
             out = subprocess.check_output(
                 ["v4l2-ctl", "-d", self.vdev, "--get-dv-timings"],
-                stderr=subprocess.DEVNULL, timeout=0.5
+                stderr=subprocess.DEVNULL,
+                timeout=0.5,
             ).decode()
             w_m = re.search(r"Active width:\s*(\d+)", out)
             h_m = re.search(r"Active height:\s*(\d+)", out)
@@ -1857,7 +2036,8 @@ class GameStreamer:
         try:
             out = subprocess.check_output(
                 ["v4l2-ctl", "-d", self.vdev, "--get-fmt-video"],
-                stderr=subprocess.DEVNULL, timeout=0.5
+                stderr=subprocess.DEVNULL,
+                timeout=0.5,
             ).decode()
             m = re.search(r"Width/Height\s*:\s*(\d+)/(\d+)", out)
             il_m = re.search(r"Field\s*:\s*(Interlaced|Alternate|Top|Bottom)", out, re.IGNORECASE)
@@ -1887,7 +2067,9 @@ class GameStreamer:
         try:
             subprocess.run(
                 ["v4l2-ctl", "-d", self.vdev, "--set-dv-bt-timings", "query"],
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2.0
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=2.0,
             )
             return True
         except Exception:
@@ -1899,8 +2081,8 @@ class GameStreamer:
             return None
         try:
             return subprocess.check_output(
-                [self.ctl_bin, *args], text=True,
-                stderr=subprocess.DEVNULL, timeout=2.0)
+                [self.ctl_bin, *args], text=True, stderr=subprocess.DEVNULL, timeout=2.0
+            )
         except Exception:
             return None
 
@@ -1951,20 +2133,26 @@ class GameStreamer:
 
     def duo_edid_policy(self, bridge: bool) -> bool:
         """Select internal bridge EDID (True) or downstream copy (False)."""
-        node = ("splitter_windows_bridge_edid" if bridge
-                else "splitter_windows_edid_copy")
+        node = "splitter_windows_bridge_edid" if bridge else "splitter_windows_edid_copy"
         ipc = self._duo_ipc()
         if ipc is not None:
-            return ipc.request("edid.set",
-                               {"profile": "default" if bridge else "copy"})
+            return ipc.request("edid.set", {"profile": "default" if bridge else "copy"})
         return self.ctl("action", node, "1") is not None
 
-    def _start_vfio_duo(self, fullscreen: bool, vsync: bool,
-                        streamer_mode: bool, v4l2_device: Optional[str],
-                        headless: bool, aspect: Optional[str], osd: bool,
-                        osd_pos: str, scale: str,
-                        volume: float,
-                        parent_winid: Optional[int] = None) -> bool:
+    def _start_vfio_duo(
+        self,
+        fullscreen: bool,
+        vsync: bool,
+        streamer_mode: bool,
+        v4l2_device: Optional[str],
+        headless: bool,
+        aspect: Optional[str],
+        osd: bool,
+        osd_pos: str,
+        scale: str,
+        volume: float,
+        parent_winid: Optional[int] = None,
+    ) -> bool:
         """Launch the GC570D (Live Gamer DUO) userspace engine."""
         # The installed headless unit can outlive a previous session; stop it
         # before the ownership guard so the Hub can claim the card.
@@ -1973,11 +2161,12 @@ class GameStreamer:
             print("[*] Stopped opengc570d-userd.service to start the Hub session.")
 
         if _vfio_streamer_running():
-            print("[!] A userspace streamer is already running; refusing to start a second instance.")
+            print(
+                "[!] A userspace streamer is already running; refusing to start a second instance."
+            )
             return False
 
-        if not (os.path.isfile(self.streamer_bin) and
-                os.access(self.streamer_bin, os.X_OK)):
+        if not (os.path.isfile(self.streamer_bin) and os.access(self.streamer_bin, os.X_OK)):
             print(f"[!] Userspace streamer not found: {self.streamer_bin}")
             print("    Build it with: make -C tools/opengc570d-userd")
             return False
@@ -2057,8 +2246,8 @@ class GameStreamer:
 
         try:
             self.mpv_proc = subprocess.Popen(
-                cmd, stdout=log, stderr=subprocess.STDOUT,
-                env=env, start_new_session=True)
+                cmd, stdout=log, stderr=subprocess.STDOUT, env=env, start_new_session=True
+            )
         except Exception as e:
             print(f"[!] Failed to launch userspace streamer: {e}")
             self.headless = False
@@ -2108,46 +2297,57 @@ class GameStreamer:
             self.apply_duo_led(mode)
         return True
 
-    def _start_vfio(self, fullscreen: bool = False, vsync: bool = False,
-                    streamer_mode: bool = False,
-                    v4l2_device: Optional[str] = None,
-                    headless: bool = False,
-                    aspect: Optional[str] = None,
-                    osd: bool = True,
-                    osd_pos: str = "top",
-                    audio_tap: Optional[str] = None,
-                    hdr: bool = True,
-                    hdr_exposure: float = 0.0,
-                    scale: str = "fit",
-                    volume: float = 1.0,
-                    framegen: str = "off",
-                    fg_multiplier: int = 2,
-                    fg_backend: str = "lsfg",
-                    fg_dedup: bool = False,
-                    fg_flow_scale: float = 1.0,
-                    fg_perf_mode: bool = False,
-                    fg_low_latency: bool = True,
-                    parent_winid: Optional[int] = None) -> bool:
+    def _start_vfio(
+        self,
+        fullscreen: bool = False,
+        vsync: bool = False,
+        streamer_mode: bool = False,
+        v4l2_device: Optional[str] = None,
+        headless: bool = False,
+        aspect: Optional[str] = None,
+        osd: bool = True,
+        osd_pos: str = "top",
+        audio_tap: Optional[str] = None,
+        hdr: bool = True,
+        hdr_exposure: float = 0.0,
+        scale: str = "fit",
+        volume: float = 1.0,
+        framegen: str = "off",
+        fg_multiplier: int = 2,
+        fg_backend: str = "lsfg",
+        fg_dedup: bool = False,
+        fg_flow_scale: float = 1.0,
+        fg_perf_mode: bool = False,
+        fg_low_latency: bool = True,
+        parent_winid: Optional[int] = None,
+    ) -> bool:
         """Launch the blob-free userspace VFIO streamer directly."""
         if self.duo_mode:
             return self._start_vfio_duo(
-                fullscreen=fullscreen, vsync=vsync,
+                fullscreen=fullscreen,
+                vsync=vsync,
                 streamer_mode=streamer_mode,
-                v4l2_device=v4l2_device, headless=headless,
-                aspect=aspect, osd=osd, osd_pos=osd_pos,
-                scale=scale, volume=volume,
-                parent_winid=parent_winid)
+                v4l2_device=v4l2_device,
+                headless=headless,
+                aspect=aspect,
+                osd=osd,
+                osd_pos=osd_pos,
+                scale=scale,
+                volume=volume,
+                parent_winid=parent_winid,
+            )
 
         if _vfio_streamer_running() or (
-                self.model == MODEL_HWSUHD and _proc_running("hws_user_stream")):
-            print("[!] A userspace streamer is already running; refusing to start a second instance.")
+            self.model == MODEL_HWSUHD and _proc_running("hws_user_stream")
+        ):
+            print(
+                "[!] A userspace streamer is already running; refusing to start a second instance."
+            )
             return False
 
-        if not (os.path.isfile(self.streamer_bin) and
-                os.access(self.streamer_bin, os.X_OK)):
+        if not (os.path.isfile(self.streamer_bin) and os.access(self.streamer_bin, os.X_OK)):
             print(f"[!] Userspace streamer not found: {self.streamer_bin}")
-            print("    Build it with: make -C tools/"
-                  + os.path.basename(userd_dir(self.model)))
+            print("    Build it with: make -C tools/" + os.path.basename(userd_dir(self.model)))
             return False
 
         # everlive_userd holds the GC573's BAR0/VFIO in standby; release it
@@ -2227,23 +2427,25 @@ class GameStreamer:
         # lsfg-vk frame generation.  Passed in headless mode too: the engine
         # keeps LSFG idle while the window is closed and activates Vulkan +
         # LSFG as soon as mode.set("gaming") opens it, so a Studio -> Gaming
-        # switch needs no restart.  The V4L2 loopback keeps receiving the 
-        # raw capture path independently.  The GC570D engine has no 
+        # switch needs no restart.  The V4L2 loopback keeps receiving the
+        # raw capture path independently.  The GC570D engine has no
         # LSFG path; those flags stay on this GC573 command line only.
         if framegen not in FRAMEGEN_KEYS:
             framegen = FRAMEGEN_ALIASES.get(str(framegen).lower(), "off")
         if framegen in FRAMEGEN_KEYS and framegen != "off":
-            mult = max(2, min(4, int(framegen[0]))) if framegen[0].isdigit() else max(2, min(4, int(fg_multiplier)))
+            mult = (
+                max(2, min(4, int(framegen[0])))
+                if framegen[0].isdigit()
+                else max(2, min(4, int(fg_multiplier)))
+            )
             cli_fg = "30to60" if fg_dedup else "60to120"
             cmd.extend(["--framegen", cli_fg, "--fg-mult", str(mult)])
             if fg_dedup:
                 cmd.append("--fg-dedup")
         # Flow/perf/latency/backend are passed even in mode OFF so a later live toggle
         # (hotkey or IPC) starts from the Hub's saved values, not defaults.
-        cmd.extend(["--fg-backend",
-                    "native" if str(fg_backend).lower() == "native" else "lsfg"])
-        cmd.extend(["--fg-flow-scale",
-                    f"{max(0.5, min(1.0, float(fg_flow_scale))):.2f}"])
+        cmd.extend(["--fg-backend", "native" if str(fg_backend).lower() == "native" else "lsfg"])
+        cmd.extend(["--fg-flow-scale", f"{max(0.5, min(1.0, float(fg_flow_scale))):.2f}"])
         cmd.append("--fg-perf" if fg_perf_mode else "--no-fg-perf")
         cmd.append("--fg-low-latency" if fg_low_latency else "--no-fg-low-latency")
 
@@ -2285,8 +2487,8 @@ class GameStreamer:
 
         try:
             self.mpv_proc = subprocess.Popen(
-                cmd, stdout=log, stderr=subprocess.STDOUT,
-                env=env, start_new_session=True)
+                cmd, stdout=log, stderr=subprocess.STDOUT, env=env, start_new_session=True
+            )
         except Exception as e:
             print(f"[!] Failed to launch userspace streamer: {e}")
             self.headless = False
@@ -2330,34 +2532,63 @@ class GameStreamer:
             return False
         return True
 
-    def start(self, preset_name: str = "Auto (HDMI Signal)", fullscreen: bool = False, volume: float = 1.0, vsync: bool = False, streamer_mode: bool = False, v4l2_device: Optional[str] = None, headless: bool = False, aspect: Optional[str] = None, osd: bool = True, osd_pos: str = "top", audio_tap: Optional[str] = None, hdr: bool = True, hdr_exposure: float = 0.0, scale: str = "fit", framegen: str = "off", fg_multiplier: int = 2, fg_backend: str = "lsfg", fg_dedup: bool = False, fg_flow_scale: float = 1.0, fg_perf_mode: bool = False, fg_low_latency: bool = True, parent_winid: Optional[int] = None) -> bool:
+    def start(
+        self,
+        preset_name: str = "Auto (HDMI Signal)",
+        fullscreen: bool = False,
+        volume: float = 1.0,
+        vsync: bool = False,
+        streamer_mode: bool = False,
+        v4l2_device: Optional[str] = None,
+        headless: bool = False,
+        aspect: Optional[str] = None,
+        osd: bool = True,
+        osd_pos: str = "top",
+        audio_tap: Optional[str] = None,
+        hdr: bool = True,
+        hdr_exposure: float = 0.0,
+        scale: str = "fit",
+        framegen: str = "off",
+        fg_multiplier: int = 2,
+        fg_backend: str = "lsfg",
+        fg_dedup: bool = False,
+        fg_flow_scale: float = 1.0,
+        fg_perf_mode: bool = False,
+        fg_low_latency: bool = True,
+        parent_winid: Optional[int] = None,
+    ) -> bool:
         if self.is_running:
             return True
 
         if self.vfio_mode:
             if preset_name != "Auto (HDMI Signal)":
-                print("[*] VFIO mode: the input mode comes from the HDMI "
-                      "source and the selected EDID profile.")
-            return self._start_vfio(fullscreen=fullscreen, vsync=vsync,
-                                    streamer_mode=streamer_mode,
-                                    v4l2_device=v4l2_device,
-                                    headless=headless,
-                                    aspect=aspect,
-                                    osd=osd,
-                                    osd_pos=osd_pos,
-                                    audio_tap=audio_tap,
-                                    hdr=hdr,
-                                    hdr_exposure=hdr_exposure,
-                                    scale=scale,
-                                    volume=volume,
-                                    framegen=framegen,
-                                    fg_multiplier=fg_multiplier,
-                                    fg_backend=fg_backend,
-                                    fg_dedup=fg_dedup,
-                                    fg_flow_scale=fg_flow_scale,
-                                    fg_perf_mode=fg_perf_mode,
-                                    fg_low_latency=fg_low_latency,
-                                    parent_winid=parent_winid)
+                print(
+                    "[*] VFIO mode: the input mode comes from the HDMI "
+                    "source and the selected EDID profile."
+                )
+            return self._start_vfio(
+                fullscreen=fullscreen,
+                vsync=vsync,
+                streamer_mode=streamer_mode,
+                v4l2_device=v4l2_device,
+                headless=headless,
+                aspect=aspect,
+                osd=osd,
+                osd_pos=osd_pos,
+                audio_tap=audio_tap,
+                hdr=hdr,
+                hdr_exposure=hdr_exposure,
+                scale=scale,
+                volume=volume,
+                framegen=framegen,
+                fg_multiplier=fg_multiplier,
+                fg_backend=fg_backend,
+                fg_dedup=fg_dedup,
+                fg_flow_scale=fg_flow_scale,
+                fg_perf_mode=fg_perf_mode,
+                fg_low_latency=fg_low_latency,
+                parent_winid=parent_winid,
+            )
 
         if headless:
             print("[!] Headless/Studio mode requires the userspace VFIO engine.")
@@ -2382,15 +2613,16 @@ class GameStreamer:
             fmt = "MJPG" if (self.uvc_mode and fps >= 100) else preset["fmt"]
             # Apply fixed preset to V4L2 device
             v4l2_args = [
-                "v4l2-ctl", "-d", self.vdev,
+                "v4l2-ctl",
+                "-d",
+                self.vdev,
                 f"--set-fmt-video=width={width},height={height},pixelformat={fmt}",
             ]
             if self.uvc_mode and fps:
                 v4l2_args.append(f"--set-parm={fps}")
             try:
                 subprocess.run(
-                    v4l2_args,
-                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=1.0
+                    v4l2_args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=1.0
                 )
             except Exception as e:
                 print(f"[*] Note while setting format: {e}")
@@ -2402,11 +2634,15 @@ class GameStreamer:
                 native_bin = os.path.join(script_dir, "everlive_display")
                 if not os.path.isfile(native_bin):
                     native_bin = os.path.join(script_dir, "gc573_display")
-                if self.force_mpv or not (os.path.isfile(native_bin) and os.access(native_bin, os.X_OK)):
+                if self.force_mpv or not (
+                    os.path.isfile(native_bin) and os.access(native_bin, os.X_OK)
+                ):
                     try:
                         subprocess.run(
                             ["v4l2-ctl", "-d", self.vdev, "--set-dv-bt-timings", "query"],
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=1.0
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL,
+                            timeout=1.0,
                         )
                     except Exception:
                         pass
@@ -2418,8 +2654,12 @@ class GameStreamer:
         if not os.path.isfile(native_bin):
             native_bin = os.path.join(script_dir, "gc573_display")
 
-        if (not self.uvc_mode and not self.force_mpv
-                and os.path.isfile(native_bin) and os.access(native_bin, os.X_OK)):
+        if (
+            not self.uvc_mode
+            and not self.force_mpv
+            and os.path.isfile(native_bin)
+            and os.access(native_bin, os.X_OK)
+        ):
             cmd = [native_bin, "-d", self.vdev, "-a", self.adev]
             if self.pw_node:
                 cmd.extend(["--pw-node", self.pw_node])
@@ -2430,7 +2670,9 @@ class GameStreamer:
             if streamer_mode:
                 cmd.append("--streamer-mode")
             cmd.extend(["-v", f"{volume:.2f}"])
-            print(f"[*] Starting native EverLive Direct-Renderer (Pure Native Wayland): {' '.join(cmd)}")
+            print(
+                f"[*] Starting native EverLive Direct-Renderer (Pure Native Wayland): {' '.join(cmd)}"
+            )
             try:
                 self.mpv_proc = subprocess.Popen(cmd, start_new_session=True)
                 self.is_running = True
@@ -2440,9 +2682,7 @@ class GameStreamer:
 
         # Fallback: optimized mpv command with zero-delay low-latency profile
         mpv_title = (
-            "EverLive - Live Gamer ULTRA 2.1"
-            if self.uvc_mode
-            else "EverLive - Live Gamer 4K"
+            "EverLive - Live Gamer ULTRA 2.1" if self.uvc_mode else "EverLive - Live Gamer 4K"
         )
         mpv_cmd = [
             "mpv",
@@ -2486,11 +2726,19 @@ class GameStreamer:
         # detect HDR directly from V4L2 metadata and inject the exact tone-mapping pipeline.
         hdr_type = self.hdr_label()
         if hdr_type == "HDR10":
-            mpv_cmd.append("--vf=setparams=range=limited:color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc")
-            print("[*] HDR10 (PQ BT.2020) signal detected: Auto-configured mpv GPU tone-mapping (zero CPU delay)")
+            mpv_cmd.append(
+                "--vf=setparams=range=limited:color_primaries=bt2020:color_trc=smpte2084:colorspace=bt2020nc"
+            )
+            print(
+                "[*] HDR10 (PQ BT.2020) signal detected: Auto-configured mpv GPU tone-mapping (zero CPU delay)"
+            )
         elif hdr_type == "HLG":
-            mpv_cmd.append("--vf=setparams=range=limited:color_primaries=bt2020:color_trc=arib-std-b67:colorspace=bt2020nc")
-            print("[*] HLG (BT.2020) signal detected: Auto-configured mpv HLG GPU tone-mapping (zero CPU delay)")
+            mpv_cmd.append(
+                "--vf=setparams=range=limited:color_primaries=bt2020:color_trc=arib-std-b67:colorspace=bt2020nc"
+            )
+            print(
+                "[*] HLG (BT.2020) signal detected: Auto-configured mpv HLG GPU tone-mapping (zero CPU delay)"
+            )
 
         # Anamorphic 3840x1080 scaling:
         # 3840x1080 is an anamorphic half-vertical 4K120 signal (e.g. RetroTINK 4K Pro)
@@ -2498,7 +2746,9 @@ class GameStreamer:
         active_fmt, _ = self.get_active_format()
         if active_fmt and "3840x1080" in active_fmt:
             mpv_cmd.append("--video-aspect-override=16:9")
-            print("[*] Anamorphic 3840x1080 signal detected: Auto-configured 16:9 aspect ratio (2x vertical stretch) in mpv")
+            print(
+                "[*] Anamorphic 3840x1080 signal detected: Auto-configured 16:9 aspect ratio (2x vertical stretch) in mpv"
+            )
 
         if self.uvc_mode and not shutil.which("mpv"):
             self.last_error = (
@@ -2516,11 +2766,11 @@ class GameStreamer:
                 try:
                     mpv_pid = self.mpv_proc.pid if self.mpv_proc else os.getpid()
                     props = (
-                        "{ application.name = \"EverLive\" application.icon-name = \"everlive\" "
-                        "application.id = \"everlive\" application.process.binary = \"everlive\" "
+                        '{ application.name = "EverLive" application.icon-name = "everlive" '
+                        'application.id = "everlive" application.process.binary = "everlive" '
                         f"application.process.id = {mpv_pid} "
-                        "node.name = \"everlive-audio\" node.description = \"EverLive Game Audio\" "
-                        "media.name = \"HDMI Game Audio\" media.role = \"Game\" }"
+                        'node.name = "everlive-audio" node.description = "EverLive Game Audio" '
+                        'media.name = "HDMI Game Audio" media.role = "Game" }'
                     )
                     audio_env = dict(os.environ)
                     audio_env["PIPEWIRE_PROPS"] = (
@@ -2531,20 +2781,36 @@ class GameStreamer:
                         self.pwplay_proc = subprocess.Popen(
                             [
                                 "pw-loopback",
-                                "-i", f'{{ target.object = "{self.pw_node}" resample.disable = false }}',
-                                "-l", "60",
-                                "-o", f"{{ node.virtual = false resample.disable = false resample.quality = 4 {props[1:-1]} }}",
+                                "-i",
+                                f'{{ target.object = "{self.pw_node}" resample.disable = false }}',
+                                "-l",
+                                "60",
+                                "-o",
+                                f"{{ node.virtual = false resample.disable = false resample.quality = 4 {props[1:-1]} }}",
                             ],
                             env=audio_env,
                             stderr=subprocess.DEVNULL,
                             start_new_session=True,
                         )
                     else:
-                        plug_adev = f"plughw:{self.adev[3:]}" if self.adev.startswith("hw:") else self.adev
+                        plug_adev = (
+                            f"plughw:{self.adev[3:]}" if self.adev.startswith("hw:") else self.adev
+                        )
                         arecord_cmd = [
-                            "arecord", "-D", self.adev, "-t", "wav", "-f", "S16_LE",
-                            "-c", "2", "-r", "48000", "--period-time=20000",
-                            "--buffer-time=80000", "-q",
+                            "arecord",
+                            "-D",
+                            self.adev,
+                            "-t",
+                            "wav",
+                            "-f",
+                            "S16_LE",
+                            "-c",
+                            "2",
+                            "-r",
+                            "48000",
+                            "--period-time=20000",
+                            "--buffer-time=80000",
+                            "-q",
                         ]
                         arecord_proc = subprocess.Popen(
                             arecord_cmd,
@@ -2672,10 +2938,13 @@ class GameStreamer:
 
 
 if HAS_QT:
+
     class VeyraPerfOrb(QWidget):
         """Veyra-style circular ring gauge (ProPerfOrb) with neon glow."""
-        def __init__(self, label: str, size: int = 50,
-                     custom_color: Optional[str] = None, parent=None):
+
+        def __init__(
+            self, label: str, size: int = 50, custom_color: Optional[str] = None, parent=None
+        ):
             super().__init__(parent)
             self.orb_label = label
             self.orb_size = size
@@ -2685,8 +2954,7 @@ if HAS_QT:
             self.value_text = "—"
             self.setFixedSize(max(size + 6, 56), size + 18)
 
-        def set_state(self, fraction: float, value_text: str,
-                      known: bool = True, tip: str = ""):
+        def set_state(self, fraction: float, value_text: str, known: bool = True, tip: str = ""):
             self.fraction = max(0.0, min(1.0, float(fraction)))
             self.value_text = value_text
             self.known = bool(known)
@@ -2755,9 +3023,9 @@ if HAS_QT:
             lbl_rect = QRectF(0, s + 1.0, self.width(), 16.0)
             p.drawText(lbl_rect, Qt.AlignHCenter | Qt.AlignTop, self.orb_label)
 
-
     class VeyraMetricBar(QWidget):
         """Veyra-style stage/resource row with gradient pill bar and monospace value."""
+
         def __init__(self, label: str, c_start: str, c_end: str, parent=None):
             super().__init__(parent)
             self.label_text = label
@@ -2768,8 +3036,7 @@ if HAS_QT:
             self.known = False
             self.setFixedHeight(24)
 
-        def set_metric(self, fraction: float, value_text: str,
-                       known: bool = True, tip: str = ""):
+        def set_metric(self, fraction: float, value_text: str, known: bool = True, tip: str = ""):
             self.fraction = max(0.0, min(1.0, float(fraction)))
             self.value_text = value_text
             self.known = bool(known)
@@ -2790,8 +3057,7 @@ if HAS_QT:
             lbl_font.setPixelSize(13)
             p.setFont(lbl_font)
             p.setPen(QColor("#ACA5C0"))
-            p.drawText(QRectF(0, 0, lbl_w, h),
-                       Qt.AlignLeft | Qt.AlignVCenter, self.label_text)
+            p.drawText(QRectF(0, 0, lbl_w, h), Qt.AlignLeft | Qt.AlignVCenter, self.label_text)
 
             # Middle progress bar
             bar_x = lbl_w + 6.0
@@ -2823,12 +3089,13 @@ if HAS_QT:
             val_font.setBold(True)
             p.setFont(val_font)
             p.setPen(QColor("#F7F4FC") if self.known else QColor("#6E6882"))
-            p.drawText(QRectF(w - val_w, 0, val_w, h),
-                       Qt.AlignRight | Qt.AlignVCenter, self.value_text)
-
+            p.drawText(
+                QRectF(w - val_w, 0, val_w, h), Qt.AlignRight | Qt.AlignVCenter, self.value_text
+            )
 
     class VeyraSparkline(QWidget):
         """Veyra-style live FPS/cadence sparkline with gradient fill under curve."""
+
         def __init__(self, parent=None):
             super().__init__(parent)
             self.points = []
@@ -2836,8 +3103,7 @@ if HAS_QT:
             self.accent_hex = "#5ED4B2"
             self.setFixedHeight(28)
 
-        def push_sample(self, val: float, target: float = 60.0,
-                        accent_hex: str = "#5ED4B2"):
+        def push_sample(self, val: float, target: float = 60.0, accent_hex: str = "#5ED4B2"):
             self.target_fps = max(1.0, float(target))
             self.accent_hex = accent_hex
             self.points.append(max(0.0, float(val)))
@@ -2905,9 +3171,9 @@ if HAS_QT:
             p.setPen(curve_pen)
             p.drawPath(line_path)
 
-
     class VeyraStatusLight(QWidget):
         """Veyra ProStatusLight: glowing colored bar + right-aligned status summary."""
+
         def __init__(self, parent=None):
             super().__init__(parent)
             self.level = "idle"
@@ -2964,12 +3230,13 @@ if HAS_QT:
             p.drawRoundedRect(bar_rect, 2.0, 2.0)
 
             p.setPen(tone if self.level != "idle" else QColor("#9E97B0"))
-            p.drawText(QRectF(bar_w + 8.0, 0, w - bar_w - 8.0, h),
-                       Qt.AlignRight | Qt.AlignVCenter, elided)
-
+            p.drawText(
+                QRectF(bar_w + 8.0, 0, w - bar_w - 8.0, h), Qt.AlignRight | Qt.AlignVCenter, elided
+            )
 
     class NoSignalCanvas(QWidget):
         """Full-stage replica of EverLive's gc573_user_nosignal.c standby screen."""
+
         def __init__(self, parent=None):
             super().__init__(parent)
             self._title = "NO HDMI SIGNAL"
@@ -2977,8 +3244,9 @@ if HAS_QT:
             self._footer = "EVERLIVE  |  USERSPACE VFIO ENGINE"
             self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
 
-        def set_messages(self, title: str, subtitle: str,
-                         footer: str = "EVERLIVE  |  USERSPACE VFIO ENGINE"):
+        def set_messages(
+            self, title: str, subtitle: str, footer: str = "EVERLIVE  |  USERSPACE VFIO ENGINE"
+        ):
             if (self._title, self._subtitle, self._footer) != (title, subtitle, footer):
                 self._title = title
                 self._subtitle = subtitle
@@ -2999,6 +3267,7 @@ if HAS_QT:
             # Background + subtle radial cyan glow + vignette (matches gc573_user_nosignal.c)
             p.fillRect(self.rect(), QColor(8, 11, 18))
             from PySide6.QtGui import QRadialGradient
+
             grad = QRadialGradient(cx, h * 0.48, max(w, h) * 0.52)
             grad.setColorAt(0.0, QColor(30, 120, 150, 26))
             grad.setColorAt(0.55, QColor(14, 24, 38, 12))
@@ -3037,8 +3306,7 @@ if HAS_QT:
             bar_w = 56.0 * s
             bar_h = max(2.0, 2.5 * s)
             bar_y = mark_y + 26.0 * s
-            p.fillRect(QRectF(cx - bar_w * 0.5, bar_y, bar_w, bar_h),
-                       QColor(34, 211, 238, 140))
+            p.fillRect(QRectF(cx - bar_w * 0.5, bar_y, bar_w, bar_h), QColor(34, 211, 238, 140))
 
             # Center monitor icon with stand + red diagonal slash
             icon_w = min(0.42 * w, 340.0 * s)
@@ -3056,8 +3324,10 @@ if HAS_QT:
             stand_h = 18.0 * s
             p.setPen(QPen(QColor(56, 189, 248, 192), stroke * 0.9, Qt.SolidLine, Qt.RoundCap))
             p.drawLine(QPointF(cx, stand_top), QPointF(cx, stand_top + stand_h))
-            p.drawLine(QPointF(cx - icon_w * 0.16, stand_top + stand_h),
-                       QPointF(cx + icon_w * 0.16, stand_top + stand_h))
+            p.drawLine(
+                QPointF(cx - icon_w * 0.16, stand_top + stand_h),
+                QPointF(cx + icon_w * 0.16, stand_top + stand_h),
+            )
 
             p1 = QPointF(cx - icon_w * 0.36, icon_cy - icon_h * 0.32)
             p2 = QPointF(cx + icon_w * 0.36, icon_cy + icon_h * 0.32)
@@ -3087,7 +3357,9 @@ if HAS_QT:
             foot_font.setLetterSpacing(QFont.AbsoluteSpacing, max(1.0, 2.0 * s))
             p.setFont(foot_font)
             p.setPen(QColor(51, 65, 85, 230))
-            p.drawText(QRectF(0, h - 38.0 * s, w, 22 * s), Qt.AlignHCenter | Qt.AlignTop, self._footer)
+            p.drawText(
+                QRectF(0, h - 38.0 * s, w, 22 * s), Qt.AlignHCenter | Qt.AlignTop, self._footer
+            )
 
     class CameraLauncherDialog(QDialog):
         """Create reversible per-app desktop shortcuts with LD_PRELOAD."""
@@ -3107,22 +3379,24 @@ if HAS_QT:
             root.setSpacing(10)
 
             title = QLabel("Launch apps with the EverLive camera")
-            title.setStyleSheet(
-                f"color: {ui_theme.TEXT}; font-size: 16px; font-weight: 700;")
+            title.setStyleSheet(f"color: {ui_theme.TEXT}; font-size: 16px; font-weight: 700;")
             root.addWidget(title)
 
             nodes = ", ".join(profile.preload_nodes) or "no nodes"
             desc = QLabel(
                 "Creates separate application-menu shortcuts that set "
                 f"LD_PRELOAD for one app. Exposed nodes: {nodes}. "
-                "Session-wide LD_PRELOAD is never set.")
+                "Session-wide LD_PRELOAD is never set."
+            )
             desc.setWordWrap(True)
             desc.setObjectName("fieldLabel")
             root.addWidget(desc)
 
             lib_label = QLabel(
-                f"Library: {self.library}" if self.library
-                else "Preload library not found. Install EverLive first.")
+                f"Library: {self.library}"
+                if self.library
+                else "Preload library not found. Install EverLive first."
+            )
             lib_label.setObjectName("fieldLabel")
             lib_label.setWordWrap(True)
             root.addWidget(lib_label)
@@ -3152,7 +3426,8 @@ if HAS_QT:
             self.btn_create_all = QPushButton("Create All Shortcuts")
             self.btn_create_all.setToolTip(
                 "Create an EverLive camera launcher for every supported "
-                "native app. Existing shortcuts are left untouched.")
+                "native app. Existing shortcuts are left untouched."
+            )
             self.btn_create_all.clicked.connect(self._create_all)
             self.btn_create_all.setEnabled(bool(self.library))
             footer.addWidget(self.btn_create_all)
@@ -3177,7 +3452,8 @@ if HAS_QT:
             if not apps:
                 empty = QLabel(
                     "No supported apps detected. Install OBS Studio, Discord, "
-                    "Chrome/Chromium/Brave, Firefox or Zoom, then refresh.")
+                    "Chrome/Chromium/Brave, Firefox or Zoom, then refresh."
+                )
                 empty.setWordWrap(True)
                 empty.setObjectName("fieldLabel")
                 self.body_layout.addWidget(empty)
@@ -3193,21 +3469,25 @@ if HAS_QT:
 
                 text = QVBoxLayout()
                 name = QLabel(f"{app.name}  ·  {app.badge}")
-                name.setStyleSheet(
-                    f"color: {ui_theme.TEXT}; font-weight: 600;")
+                name.setStyleSheet(f"color: {ui_theme.TEXT}; font-weight: 600;")
                 text.addWidget(name)
                 state = QLabel(
-                    "Shortcut installed" if app_integrations.launcher_exists(app)
-                    else ("Sandboxed — use v4l2loopback" if app.sandboxed
-                          else "No EverLive shortcut"))
+                    "Shortcut installed"
+                    if app_integrations.launcher_exists(app)
+                    else (
+                        "Sandboxed — use v4l2loopback" if app.sandboxed else "No EverLive shortcut"
+                    )
+                )
                 state.setObjectName("fieldLabel")
                 text.addWidget(state)
-                if ("chrome" in app.desktop_id.lower() or
-                        "chromium" in app.desktop_id.lower() or
-                        "brave" in app.desktop_id.lower()):
+                if (
+                    "chrome" in app.desktop_id.lower()
+                    or "chromium" in app.desktop_id.lower()
+                    or "brave" in app.desktop_id.lower()
+                ):
                     warn = QLabel(
-                        "Experimental: Chromium's renderer sandbox may block "
-                        "the virtual camera.")
+                        "Experimental: Chromium's renderer sandbox may block the virtual camera."
+                    )
                     warn.setObjectName("fieldLabel")
                     warn.setStyleSheet(f"color: {ui_theme.WARN};")
                     warn.setWordWrap(True)
@@ -3216,21 +3496,18 @@ if HAS_QT:
 
                 if not app.sandboxed:
                     btn_create = QPushButton(
-                        "Create" if not app_integrations.launcher_exists(app)
-                        else "Recreate")
-                    btn_create.clicked.connect(
-                        lambda _=False, a=app: self._create(a))
+                        "Create" if not app_integrations.launcher_exists(app) else "Recreate"
+                    )
+                    btn_create.clicked.connect(lambda _=False, a=app: self._create(a))
                     lay.addWidget(btn_create)
 
                     btn_remove = QPushButton("Remove")
                     btn_remove.setEnabled(app_integrations.launcher_exists(app))
-                    btn_remove.clicked.connect(
-                        lambda _=False, a=app: self._remove(a))
+                    btn_remove.clicked.connect(lambda _=False, a=app: self._remove(a))
                     lay.addWidget(btn_remove)
 
                     btn_copy = QPushButton("Copy Command")
-                    btn_copy.clicked.connect(
-                        lambda _=False, a=app: self._copy(a))
+                    btn_copy.clicked.connect(lambda _=False, a=app: self._copy(a))
                     lay.addWidget(btn_copy)
                 else:
                     warn = QLabel("LD_PRELOAD cannot cross this sandbox.")
@@ -3263,8 +3540,8 @@ if HAS_QT:
                 return
             results = app_integrations.install_launchers(self.library)
             created = sum(
-                1 for _app, ok, message in results
-                if ok and message.startswith("Created"))
+                1 for _app, ok, message in results if ok and message.startswith("Created")
+            )
             failed = sum(1 for _app, ok, _message in results if not ok)
             if created:
                 message = f"Created {created} camera shortcut(s)."
@@ -3272,9 +3549,7 @@ if HAS_QT:
                     message += f" {failed} app(s) could not be configured."
                 self._notify(message)
             elif failed:
-                self._notify(
-                    f"No shortcuts created; {failed} app(s) could not be "
-                    "configured.")
+                self._notify(f"No shortcuts created; {failed} app(s) could not be configured.")
             else:
                 self._notify("All supported apps already have shortcuts.")
             self._populate()
@@ -3288,8 +3563,7 @@ if HAS_QT:
             if not self.library:
                 self._notify("Preload library not found.")
                 return
-            QApplication.clipboard().setText(
-                app_integrations.launch_command(app, self.library))
+            QApplication.clipboard().setText(app_integrations.launch_command(app, self.library))
             self._notify("Launch command copied to the clipboard.")
 
         def _test_camera(self):
@@ -3300,8 +3574,7 @@ if HAS_QT:
             box = QMessageBox(self)
             box.setWindowTitle("EverLive Camera Test")
             box.setIcon(QMessageBox.Information if ok else QMessageBox.Warning)
-            box.setText(
-                f"{node}: {'opened successfully' if ok else 'could not be opened'}")
+            box.setText(f"{node}: {'opened successfully' if ok else 'could not be opened'}")
             box.setDetailedText(output[:4000])
             box.exec()
 
@@ -3310,8 +3583,7 @@ if HAS_QT:
             parent = self.parent()
             if parent is not None and hasattr(parent, "_set_vfio_notice"):
                 try:
-                    parent._set_vfio_notice(
-                        "App Camera", message, seconds=5.0)
+                    parent._set_vfio_notice("App Camera", message, seconds=5.0)
                 except Exception:
                     pass
 
@@ -3345,8 +3617,8 @@ if HAS_QT:
             self.detach()
             self._stream = stream
             self._thread = threading.Thread(
-                target=self._reader, args=(stream, width, height),
-                name="pip-preview", daemon=True)
+                target=self._reader, args=(stream, width, height), name="pip-preview", daemon=True
+            )
             self._thread.start()
 
         def detach(self):
@@ -3385,8 +3657,7 @@ if HAS_QT:
                 return
             data, width, height = payload
             self._image_buf = data
-            self._image = QImage(data, width, height, width * 3,
-                                 QImage.Format_RGB888).copy()
+            self._image = QImage(data, width, height, width * 3, QImage.Format_RGB888).copy()
             self.frames += 1
             self.update()
 
@@ -3410,8 +3681,7 @@ if HAS_QT:
         listenToggled = Signal(str, bool)
         volumeChanged = Signal(str, int)
 
-        def __init__(self, card: Dict[str, Optional[str]], parent=None,
-                     volume: int = 100):
+        def __init__(self, card: Dict[str, Optional[str]], parent=None, volume: int = 100):
             super().__init__(parent)
             self.pci = str(card.get("pci") or "")
             self.setObjectName("multiviewTile")
@@ -3419,7 +3689,8 @@ if HAS_QT:
                 "QFrame#multiviewTile {"
                 f" background-color: {ui_theme.VIDEO_BG};"
                 f" border: 1px solid {ui_theme.BORDER};"
-                f" border-radius: {ui_theme.SEGMENT_RADIUS_CSS}; }}")
+                f" border-radius: {ui_theme.SEGMENT_RADIUS_CSS}; }}"
+            )
             lay = QVBoxLayout(self)
             lay.setContentsMargins(1, 1, 1, 1)
             lay.setSpacing(0)
@@ -3432,19 +3703,25 @@ if HAS_QT:
             self.lbl_name = QLabel(card_display_name(card), bar)
             self.lbl_name.setStyleSheet(
                 f"color: {ui_theme.TEXT}; font-size: 11.5px; font-weight: 700;"
-                " letter-spacing: 0.4px;")
+                " letter-spacing: 0.4px;"
+            )
             bar_lay.addWidget(self.lbl_name)
             self.lbl_state = QLabel("Starting…", bar)
-            self.lbl_state.setStyleSheet(
-                f"color: {ui_theme.TEXT_MUTED}; font-size: 11px;")
+            self.lbl_state.setStyleSheet(f"color: {ui_theme.TEXT_MUTED}; font-size: 11px;")
             bar_lay.addWidget(self.lbl_state, 1)
             self.lbl_rec = QLabel("", bar)
             self.lbl_rec.setStyleSheet(
-                f"color: {ui_theme.DANGER}; font-size: 11px; font-weight: 700;")
+                f"color: {ui_theme.DANGER}; font-size: 11px; font-weight: 700;"
+            )
             bar_lay.addWidget(self.lbl_rec)
             self.btn_listen = IconButton(
-                "mute", "Listen to this card (its recording always has sound)",
-                bar, checkable=True, size=26, icon_size=13)
+                "mute",
+                "Listen to this card (its recording always has sound)",
+                bar,
+                checkable=True,
+                size=26,
+                icon_size=13,
+            )
             self.btn_listen.toggled.connect(self._on_listen)
             bar_lay.addWidget(self.btn_listen)
             # Local listening level only; the recording keeps the card's
@@ -3454,13 +3731,13 @@ if HAS_QT:
             self.slider_vol.setFixedWidth(96)
             self.slider_vol.setValue(max(0, min(150, int(volume))))
             self.slider_vol.setToolTip(
-                "Listening volume for this card (recordings are not affected)")
+                "Listening volume for this card (recordings are not affected)"
+            )
             self.slider_vol.valueChanged.connect(self._on_volume)
             bar_lay.addWidget(self.slider_vol)
             self.lbl_vol = QLabel(f"{self.slider_vol.value()}%", bar)
             self.lbl_vol.setFixedWidth(38)
-            self.lbl_vol.setStyleSheet(
-                f"color: {ui_theme.TEXT_MUTED}; font-size: 11px;")
+            self.lbl_vol.setStyleSheet(f"color: {ui_theme.TEXT_MUTED}; font-size: 11px;")
             bar_lay.addWidget(self.lbl_vol)
             lay.addWidget(bar)
 
@@ -3468,8 +3745,7 @@ if HAS_QT:
             self.host.setAttribute(Qt.WA_NativeWindow, True)
             self.host.setAttribute(Qt.WA_DontCreateNativeAncestors, True)
             self.host.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-            self.host.setStyleSheet(
-                f"background-color: {ui_theme.VIDEO_BG};")
+            self.host.setStyleSheet(f"background-color: {ui_theme.VIDEO_BG};")
             lay.addWidget(self.host, 1)
             _ = self.host.winId()
 
@@ -3497,8 +3773,14 @@ if HAS_QT:
                 self.lbl_rec.setText(rec)
 
     class MainWindow(QMainWindow):
-        def __init__(self, streamer: GameStreamer, vsync: bool = True, streamer_mode: bool = False,
-                     headless_start: bool = False, v4l2_device: Optional[str] = None):
+        def __init__(
+            self,
+            streamer: GameStreamer,
+            vsync: bool = True,
+            streamer_mode: bool = False,
+            headless_start: bool = False,
+            v4l2_device: Optional[str] = None,
+        ):
             super().__init__()
             self.setFocusPolicy(Qt.StrongFocus)
             self.streamer = streamer
@@ -3559,7 +3841,8 @@ if HAS_QT:
                     # node through the tooltip instead of a phantom widget.
                     self.chk_v4l2.setToolTip(
                         f"Virtual camera output to {v4l2_device} "
-                        "(custom path from the command line).")
+                        "(custom path from the command line)."
+                    )
 
             # Multiview (extra cards in stage tiles).
             self._mv_runner = None
@@ -3610,7 +3893,9 @@ if HAS_QT:
             # Check if autostart or headless start is requested
             if headless_start:
                 QTimer.singleShot(250, self.start_studio)
-            elif self.saved_cfg.get("autostart", False) or getattr(streamer, "_cli_autostart", False):
+            elif self.saved_cfg.get("autostart", False) or getattr(
+                streamer, "_cli_autostart", False
+            ):
                 QTimer.singleShot(250, self.start_gaming_screen)
 
             QTimer.singleShot(300, self, self._ipc_try_attach)
@@ -3621,7 +3906,8 @@ if HAS_QT:
             self.ui_mode = (
                 "advanced"
                 if str(self.saved_cfg.get("ui_mode", "simple")) == "advanced"
-                else "simple")
+                else "simple"
+            )
             self.resize(1440, 860)
             self.setMinimumSize(1180, 720)
 
@@ -3657,8 +3943,7 @@ if HAS_QT:
 
             if os.path.isfile(icon_path):
                 lbl_icon = QLabel()
-                pix = QPixmap(icon_path).scaled(
-                    26, 26, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+                pix = QPixmap(icon_path).scaled(26, 26, Qt.KeepAspectRatio, Qt.SmoothTransformation)
                 lbl_icon.setPixmap(pix)
                 lbl_icon.setFixedSize(26, 26)
                 top_bar.addWidget(lbl_icon, 0, Qt.AlignVCenter)
@@ -3680,8 +3965,7 @@ if HAS_QT:
                 or bool(getattr(self.streamer, "hw_info", {}).get("usb_port"))
             )
             if card_detected:
-                self._card_full_label = MODEL_NAMES.get(
-                    self.model, MODEL_NAMES[MODEL_GC573])
+                self._card_full_label = MODEL_NAMES.get(self.model, MODEL_NAMES[MODEL_GC573])
                 if self.model == MODEL_GC570D:
                     self._card_short_label = "GC570D • DUO"
                 elif self.model == MODEL_HWSUHD:
@@ -3708,8 +3992,8 @@ if HAS_QT:
             self.lbl_card_title.setToolTip("Status: Standby")
             if not card_detected:
                 self.lbl_card_title.setStyleSheet(
-                    "color: #FF6B7A; font-size: 12.5px; font-weight: 800; "
-                    "letter-spacing: 0.6px;")
+                    "color: #FF6B7A; font-size: 12.5px; font-weight: 800; letter-spacing: 0.6px;"
+                )
             source_layout.addWidget(self.lbl_card_title, 0, Qt.AlignVCenter)
 
             # Card selector: only when more than one supported card exists.
@@ -3721,15 +4005,14 @@ if HAS_QT:
                 for card in self._capture_cards:
                     self.combo_card.addItem(card_display_name(card), card["pci"])
                     if card["pci"] == current_pci:
-                        self.combo_card.setCurrentIndex(
-                            self.combo_card.count() - 1)
+                        self.combo_card.setCurrentIndex(self.combo_card.count() - 1)
                 self.combo_card.setFixedHeight(ui_theme.CONTROL_H)
                 self.combo_card.setMinimumWidth(150)
                 self.combo_card.setToolTip(
                     "Capture card used by the Console Hub. Switching restarts "
-                    "the Hub on the selected card and remembers the choice.")
-                self.combo_card.currentIndexChanged.connect(
-                    self.on_card_changed)
+                    "the Hub on the selected card and remembers the choice."
+                )
+                self.combo_card.currentIndexChanged.connect(self.on_card_changed)
                 source_layout.addWidget(self.combo_card, 0, Qt.AlignVCenter)
 
                 # Multiview: every other card in its own tile on the stage.
@@ -3737,9 +4020,11 @@ if HAS_QT:
                     "table-cells-large",
                     "Multiview: show the other capture cards beside this one. "
                     "Record then records every card.",
-                    checkable=True, size=ui_theme.CONTROL_H, icon_size=15)
-                self.btn_multiview.setChecked(
-                    bool(load_settings().get("multiview", False)))
+                    checkable=True,
+                    size=ui_theme.CONTROL_H,
+                    icon_size=15,
+                )
+                self.btn_multiview.setChecked(bool(load_settings().get("multiview", False)))
                 self.btn_multiview.toggled.connect(self.on_multiview_toggled)
                 source_layout.addWidget(self.btn_multiview, 0, Qt.AlignVCenter)
 
@@ -3749,17 +4034,15 @@ if HAS_QT:
             self.combo_duo_input.setObjectName("sourceInputCombo")
             self.combo_duo_input.addItem("HDMI 1", 0)
             self.combo_duo_input.addItem("HDMI 2", 1)
-            self.combo_duo_input.setCurrentIndex(
-                1 if saved_input == 1 else 0)
+            self.combo_duo_input.setCurrentIndex(1 if saved_input == 1 else 0)
             self.combo_duo_input.setFixedHeight(ui_theme.CONTROL_H)
             self.combo_duo_input.setMinimumWidth(108)
             self.combo_duo_input.setToolTip(
                 "Select which Live Gamer DUO HDMI input is shown in the "
-                "gaming window and primary capture stream.")
-            self.combo_duo_input.currentIndexChanged.connect(
-                self.on_duo_input_changed)
-            source_layout.addWidget(
-                self.combo_duo_input, 0, Qt.AlignVCenter)
+                "gaming window and primary capture stream."
+            )
+            self.combo_duo_input.currentIndexChanged.connect(self.on_duo_input_changed)
+            source_layout.addWidget(self.combo_duo_input, 0, Qt.AlignVCenter)
 
             top_bar.addWidget(self.source_group, 0, Qt.AlignVCenter)
 
@@ -3780,8 +4063,13 @@ if HAS_QT:
             action_layout.setSpacing(0)
 
             self.btn_launch = IconButton(
-                "play", "Start Gaming", size=ui_theme.CONTROL_H,
-                icon_size=16, color="#FFFFFF", active_color="#FFFFFF")
+                "play",
+                "Start Gaming",
+                size=ui_theme.CONTROL_H,
+                icon_size=16,
+                color="#FFFFFF",
+                active_color="#FFFFFF",
+            )
             self.btn_launch.setObjectName("actionStart")
             self.btn_launch.clicked.connect(self.toggle_stream)
             action_layout.addWidget(self.btn_launch)
@@ -3789,16 +4077,20 @@ if HAS_QT:
             self.btn_studio = IconButton(
                 "tower-broadcast",
                 "Start Studio / Headless (OBS)",
-                size=ui_theme.CONTROL_H, icon_size=16)
+                size=ui_theme.CONTROL_H,
+                icon_size=16,
+            )
             self.btn_studio.setObjectName("actionButton")
             self.btn_studio.setToolTip(
                 "Runs the userspace engine headless and publishes native video & audio "
-                "to PipeWire, Userspace SHM (libgc570d-v4l2.so), and optional V4L2 for OBS/Discord.")
+                "to PipeWire, Userspace SHM (libgc570d-v4l2.so), and optional V4L2 for OBS/Discord."
+            )
             self.btn_studio.clicked.connect(self.toggle_studio)
             if not self.vfio_mode:
                 self.btn_studio.setEnabled(False)
                 self.btn_studio.setToolTip(
-                    "Studio / headless mode requires the userspace VFIO engine.")
+                    "Studio / headless mode requires the userspace VFIO engine."
+                )
             action_layout.addWidget(self.btn_studio)
 
             # Picture-in-picture overlay over the main card's picture.
@@ -3807,17 +4099,25 @@ if HAS_QT:
                 "Picture-in-picture overlay: shows a webcam or 2nd capture source in a corner "
                 "of the picture and adds it to recordings. Settings: Capture "
                 "→ Picture-in-Picture.",
-                checkable=True, size=ui_theme.CONTROL_H, icon_size=15)
+                checkable=True,
+                size=ui_theme.CONTROL_H,
+                icon_size=15,
+            )
             self.btn_pip.setObjectName("actionButton")
             self.btn_pip.setChecked(
-                bool(everlive_cam.normalize_settings(load_settings())["pip_enabled"]))
+                bool(everlive_cam.normalize_settings(load_settings())["pip_enabled"])
+            )
             self.btn_pip.toggled.connect(self.on_pip_toggled)
             action_layout.addWidget(self.btn_pip)
 
             self.btn_record = IconButton(
-                "record", "Start Video Recording (Ctrl+R)",
-                size=ui_theme.CONTROL_H, icon_size=15,
-                color=ui_theme.DANGER, active_color=ui_theme.ON_ACCENT)
+                "record",
+                "Start Video Recording (Ctrl+R)",
+                size=ui_theme.CONTROL_H,
+                icon_size=15,
+                color=ui_theme.DANGER,
+                active_color=ui_theme.ON_ACCENT,
+            )
             self.btn_record.setObjectName("actionRecord")
             self.btn_record.setProperty("recording", False)
             self.btn_record.clicked.connect(self.toggle_recording)
@@ -3826,9 +4126,11 @@ if HAS_QT:
             self.btn_resync = IconButton(
                 "rotate",
                 "Restart the userspace VFIO engine. HDMI hot-switching is automatic."
-                if self.vfio_mode else
-                "Trigger hardware HDMI handshake (HPD pulse) - also key 'H' in window",
-                size=ui_theme.CONTROL_H, icon_size=16)
+                if self.vfio_mode
+                else "Trigger hardware HDMI handshake (HPD pulse) - also key 'H' in window",
+                size=ui_theme.CONTROL_H,
+                icon_size=16,
+            )
             self.btn_resync.setObjectName("actionButton")
             self.btn_resync.clicked.connect(self.force_resync)
             action_layout.addWidget(self.btn_resync)
@@ -3841,41 +4143,45 @@ if HAS_QT:
             self.combo_ui_mode = QComboBox()
             self.combo_ui_mode.addItem("Simple", "simple")
             self.combo_ui_mode.addItem("Advanced", "advanced")
-            saved_mode = ("advanced"
-                          if str(self.saved_cfg.get("ui_mode", "simple"))
-                          == "advanced" else "simple")
-            self.combo_ui_mode.setCurrentIndex(
-                self.combo_ui_mode.findData(saved_mode))
+            saved_mode = (
+                "advanced"
+                if str(self.saved_cfg.get("ui_mode", "simple")) == "advanced"
+                else "simple"
+            )
+            self.combo_ui_mode.setCurrentIndex(self.combo_ui_mode.findData(saved_mode))
             self.combo_ui_mode.setFixedHeight(ui_theme.CONTROL_H)
             self.combo_ui_mode.setMinimumWidth(124)
             self.combo_ui_mode.setToolTip(
                 "Simple hides the inspector and telemetry deck. Advanced "
-                "exposes the full control surface.")
-            self.combo_ui_mode.currentIndexChanged.connect(
-                self.on_ui_mode_changed)
+                "exposes the full control surface."
+            )
+            self.combo_ui_mode.currentIndexChanged.connect(self.on_ui_mode_changed)
             top_bar.addWidget(self.combo_ui_mode, 0, Qt.AlignVCenter)
 
             top_bar.addSpacing(4)
 
             self.btn_discord = IconButton(
-                "discord", "Join the EverLive Discord community",
-                size=ui_theme.CONTROL_H, icon_size=18)
+                "discord",
+                "Join the EverLive Discord community",
+                size=ui_theme.CONTROL_H,
+                icon_size=18,
+            )
             self.btn_discord.clicked.connect(
-                lambda: QDesktopServices.openUrl(
-                    QUrl("https://discord.com/invite/D2XFhkPMmc")))
+                lambda: QDesktopServices.openUrl(QUrl("https://discord.com/invite/D2XFhkPMmc"))
+            )
             top_bar.addWidget(self.btn_discord, 0, Qt.AlignVCenter)
 
             self.btn_github = IconButton(
-                "github", "EverLive on GitHub",
-                size=ui_theme.CONTROL_H, icon_size=18)
+                "github", "EverLive on GitHub", size=ui_theme.CONTROL_H, icon_size=18
+            )
             self.btn_github.clicked.connect(
-                lambda: QDesktopServices.openUrl(
-                    QUrl("https://github.com/everlite/everlive")))
+                lambda: QDesktopServices.openUrl(QUrl("https://github.com/everlite/everlive"))
+            )
             top_bar.addWidget(self.btn_github, 0, Qt.AlignVCenter)
 
             self.btn_help = IconButton(
-                "help", "Help and keyboard shortcuts",
-                size=ui_theme.CONTROL_H, icon_size=18)
+                "help", "Help and keyboard shortcuts", size=ui_theme.CONTROL_H, icon_size=18
+            )
             self.btn_help.clicked.connect(self.on_help_clicked)
             top_bar.addWidget(self.btn_help, 0, Qt.AlignVCenter)
 
@@ -3924,8 +4230,7 @@ if HAS_QT:
             self.video_host.setAttribute(Qt.WA_NativeWindow, True)
             self.video_host.setAttribute(Qt.WA_DontCreateNativeAncestors, True)
             self.video_host.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-            self.video_host.setStyleSheet(
-                f"background-color: {ui_theme.VIDEO_BG};")
+            self.video_host.setStyleSheet(f"background-color: {ui_theme.VIDEO_BG};")
             self.video_host.installEventFilter(self)
 
             # Rounded-corner mask for the native video surface.  The engine's
@@ -3935,12 +4240,9 @@ if HAS_QT:
             self.video_corner_overlay = QWidget(self.stage_grid_host)
             self.video_corner_overlay.setObjectName("videoCornerOverlay")
             self.video_corner_overlay.setAttribute(Qt.WA_NativeWindow, True)
-            self.video_corner_overlay.setAttribute(
-                Qt.WA_DontCreateNativeAncestors, True)
-            self.video_corner_overlay.setAttribute(
-                Qt.WA_TransparentForMouseEvents, True)
-            self.video_corner_overlay.setStyleSheet(
-                f"background-color: {ui_theme.SURFACE};")
+            self.video_corner_overlay.setAttribute(Qt.WA_DontCreateNativeAncestors, True)
+            self.video_corner_overlay.setAttribute(Qt.WA_TransparentForMouseEvents, True)
+            self.video_corner_overlay.setStyleSheet(f"background-color: {ui_theme.SURFACE};")
             self.video_corner_overlay.hide()
 
             # Webcam preview: a native sibling raised above video_host (and
@@ -3970,8 +4272,7 @@ if HAS_QT:
             remote_title.setObjectName("remoteTitle")
             remote_title.setAlignment(Qt.AlignCenter)
             remote_lay.addWidget(remote_title)
-            remote_sub = QLabel(
-                "Click below or press 'T' to dock video here.")
+            remote_sub = QLabel("Click below or press 'T' to dock video here.")
             remote_sub.setObjectName("hintText")
             remote_sub.setWordWrap(True)
             remote_sub.setAlignment(Qt.AlignCenter)
@@ -3989,7 +4290,6 @@ if HAS_QT:
 
             # Force creation of the native X11 window handle early
             _ = self.video_host.winId()
-
 
             # The audio transport moved into the full-width bottom bar, so the
             # video card is now a clean, uninterrupted stage.
@@ -4032,7 +4332,8 @@ if HAS_QT:
             self.lbl_sig_tag = QLabel("● STANDBY")
             self.lbl_sig_tag.setStyleSheet(
                 "color: #9AA0B0; background: transparent; border: none; "
-                "padding: 0px; font-size: 11px; font-weight: 700;")
+                "padding: 0px; font-size: 11px; font-weight: 700;"
+            )
             s1_top.addWidget(self.lbl_sig_tag, 0, Qt.AlignVCenter)
             self.lbl_hero_signal = QLabel("Ready for Gaming")
             self.lbl_hero_signal.setObjectName("heroSignal")
@@ -4046,8 +4347,7 @@ if HAS_QT:
             s1_sub.setVerticalSpacing(2)
             self.lbl_kv_color = QLabel("YUV 4:2:2 · SDR")
             self.lbl_kv_color.setObjectName("kvKey")
-            self.lbl_kv_pclk = QLabel(
-                f"EDID: {self._edid_profile_label()}")
+            self.lbl_kv_pclk = QLabel(f"EDID: {self._edid_profile_label()}")
             self.lbl_kv_pclk.setObjectName("kvKey")
             self.lbl_kv_route = QLabel("SHM (/dev/video63)")
             self.lbl_kv_route.setObjectName("kvKey")
@@ -4059,8 +4359,7 @@ if HAS_QT:
             self.lbl_hero_meta = QLabel("", self.telemetry_strip)
             self.lbl_hero_meta.setObjectName("heroMeta")
             self.lbl_hero_meta.setVisible(False)
-            self.lbl_kv_audio = QLabel(
-                "No HDMI Audio", self.telemetry_strip)
+            self.lbl_kv_audio = QLabel("No HDMI Audio", self.telemetry_strip)
             self.lbl_kv_audio.setObjectName("kvKey")
             self.lbl_kv_audio.setVisible(False)
 
@@ -4086,11 +4385,9 @@ if HAS_QT:
             fps_row.addWidget(self.lbl_fps_unit, 0, Qt.AlignBaseline)
             self.lbl_drops_counter = QLabel("0 drops · 0 underrun")
             self.lbl_drops_counter.setStyleSheet(
-                f"color: #ACA5C0; font-family: {ui_theme.MONO_STACK}; "
-                "font-size: 13px;")
-            fps_row.addWidget(
-                self.lbl_drops_counter, 1,
-                Qt.AlignRight | Qt.AlignBaseline)
+                f"color: #ACA5C0; font-family: {ui_theme.MONO_STACK}; font-size: 13px;"
+            )
+            fps_row.addWidget(self.lbl_drops_counter, 1, Qt.AlignRight | Qt.AlignBaseline)
             seg2.addLayout(fps_row)
 
             self.fps_sparkline = VeyraSparkline()
@@ -4104,31 +4401,28 @@ if HAS_QT:
             seg3.setSpacing(5)
             self.bar_dma = VeyraMetricBar("PCIe DMA", "#38BDF8", "#BB96F3")
             self.bar_latency = VeyraMetricBar("Latency", "#5ED4B2", "#38BDF8")
-            self.bar_vram = VeyraMetricBar(
-                "VRAM", "#BB96F3", "#F287A7", self.telemetry_strip)
+            self.bar_vram = VeyraMetricBar("VRAM", "#BB96F3", "#F287A7", self.telemetry_strip)
             self.bar_vram.setVisible(False)
-            self.bar_cpu = VeyraMetricBar(
-                "CPU", "#F0B17B", "#EF6FA3", self.telemetry_strip)
+            self.bar_cpu = VeyraMetricBar("CPU", "#F0B17B", "#EF6FA3", self.telemetry_strip)
             self.bar_cpu.setVisible(False)
             seg3.addWidget(self.bar_dma)
             seg3.addWidget(self.bar_latency)
 
             self.lbl_budget_note = QLabel("Budget 16.7 ms / frame")
             self.lbl_budget_note.setStyleSheet(
-                f"color: #94A3B8; font-family: {ui_theme.MONO_STACK}; "
-                "font-size: 13px;")
+                f"color: #94A3B8; font-family: {ui_theme.MONO_STACK}; font-size: 13px;"
+            )
             seg3.addWidget(self.lbl_budget_note)
 
             self.lbl_fg_status = QLabel("VRAM: — / — GB")
             self.lbl_fg_status.setObjectName("telemetryMeta")
             seg3.addWidget(self.lbl_fg_status)
 
-            self.lbl_tele_pipeline = QLabel(
-                "— ms Latency · 0.0 FPS", self.telemetry_strip)
+            self.lbl_tele_pipeline = QLabel("— ms Latency · 0.0 FPS", self.telemetry_strip)
             self.lbl_tele_pipeline.setVisible(False)
             self.lbl_tele_routing = QLabel(
-                "DMA: 0 MB/s · Drops: 0 · Underruns: 0",
-                self.telemetry_strip)
+                "DMA: 0 MB/s · Drops: 0 · Underruns: 0", self.telemetry_strip
+            )
             self.lbl_tele_routing.setVisible(False)
             tele_row.addLayout(seg3, 9)
             tele_row.addWidget(_vsep())
@@ -4145,8 +4439,7 @@ if HAS_QT:
             orbs_row.addWidget(self.orb_cpu)
             tele_row.addLayout(orbs_row, 0)
 
-            self.lbl_tele_cadence = QLabel(
-                "CPU: —% · GPU: —%", self.telemetry_strip)
+            self.lbl_tele_cadence = QLabel("CPU: —% · GPU: —%", self.telemetry_strip)
             self.lbl_tele_cadence.setVisible(False)
             deck_layout.addLayout(tele_row)
             stage_col.addWidget(self.telemetry_strip, 0)
@@ -4161,7 +4454,9 @@ if HAS_QT:
             dock_layout.setContentsMargins(0, 0, 0, 0)
             dock_layout.setSpacing(12)
 
-            def _section(title: str, dot_color: str = "#F287A7", right_widget: Optional[QWidget] = None):
+            def _section(
+                title: str, dot_color: str = "#F287A7", right_widget: Optional[QWidget] = None
+            ):
                 frame = QFrame()
                 frame.setObjectName("cardFrame")
                 lay = QVBoxLayout(frame)
@@ -4209,11 +4504,9 @@ if HAS_QT:
             def _shrinkable(combo):
                 """Let a combo follow the inspector width instead of its
                 longest item, which otherwise overflows the card."""
-                combo.setSizeAdjustPolicy(
-                    QComboBox.AdjustToMinimumContentsLengthWithIcon)
+                combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
                 combo.setMinimumContentsLength(8)
-                combo.setSizePolicy(
-                    QSizePolicy.Ignored, QSizePolicy.Fixed)
+                combo.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
                 combo.setMinimumWidth(0)
                 combo.setFixedHeight(ui_theme.INPUT_H)
                 return combo
@@ -4241,15 +4534,15 @@ if HAS_QT:
                 # window; it must stay enabled-parented for state mirroring.
                 checkbox.setParent(self)
                 checkbox.hide()
-                row = ToggleRow(
-                    text or checkbox.text(), hint, checkbox=checkbox)
+                row = ToggleRow(text or checkbox.text(), hint, checkbox=checkbox)
                 self._toggle_rows[checkbox] = row
                 return row
 
             self.inspector_tabbar = SegmentedControl(
                 [("Video && Audio", 0), ("Capture", 1), ("System", 2)],
                 button_height=36,
-                object_name="inspectorTabbar")
+                object_name="inspectorTabbar",
+            )
             self.inspector_tabbar.setFixedHeight(ui_theme.CONTROL_H)
             dock_layout.addWidget(self.inspector_tabbar)
 
@@ -4264,8 +4557,7 @@ if HAS_QT:
             self.inspector_tabs.addWidget(tab_video)
             self.inspector_tabs.addWidget(tab_rec)
             self.inspector_tabs.addWidget(tab_app)
-            self.inspector_tabbar.currentIndexChanged.connect(
-                self.inspector_tabs.setCurrentIndex)
+            self.inspector_tabbar.currentIndexChanged.connect(self.inspector_tabs.setCurrentIndex)
             # --- Pinned EDID & Handshake footer (always visible) ---
             card_edid, grid_edid = _section("EDID & HANDSHAKE", "#38BDF8")
             card_edid.setObjectName("edidCard")
@@ -4290,10 +4582,8 @@ if HAS_QT:
             btn_bridge.setObjectName("btnGhost")
             btn_bridge.setCursor(Qt.PointingHandCursor)
             btn_bridge.setFixedHeight(ui_theme.BUTTON_H)
-            btn_bridge.setToolTip(
-                "Advertise the internal 4K60 bridge EDID to HDMI IN 1.")
-            btn_bridge.clicked.connect(
-                lambda: self._duo_edid_action(True))
+            btn_bridge.setToolTip("Advertise the internal 4K60 bridge EDID to HDMI IN 1.")
+            btn_bridge.clicked.connect(lambda: self._duo_edid_action(True))
             grid_edid.addWidget(btn_bridge, 1, 0)
             self.btn_edid_bridge = btn_bridge
 
@@ -4301,10 +4591,8 @@ if HAS_QT:
             btn_copy.setObjectName("btnGhost")
             btn_copy.setCursor(Qt.PointingHandCursor)
             btn_copy.setFixedHeight(ui_theme.BUTTON_H)
-            btn_copy.setToolTip(
-                "Copy the EDID of the display/AVR connected to HDMI OUT.")
-            btn_copy.clicked.connect(
-                lambda: self._duo_edid_action(False))
+            btn_copy.setToolTip("Copy the EDID of the display/AVR connected to HDMI OUT.")
+            btn_copy.clicked.connect(lambda: self._duo_edid_action(False))
             grid_edid.addWidget(btn_copy, 1, 1)
             self.btn_edid_copy = btn_copy
 
@@ -4329,8 +4617,7 @@ if HAS_QT:
             self.combo_presets = _shrinkable(QComboBox())
             if self.vfio_mode:
                 for text, key in EDID_PROFILES:
-                    display = ("Default (4K60 / 1440p120)"
-                               if key == "default" else text)
+                    display = "Default (4K60 / 1440p120)" if key == "default" else text
                     self.combo_presets.addItem(display, key)
                 saved_profile = self.saved_cfg.get("edid_profile", "default")
                 custom_path = self.saved_cfg.get("edid_custom_path", "")
@@ -4339,7 +4626,8 @@ if HAS_QT:
                         idx = self.combo_presets.findData("custom")
                         if idx >= 0:
                             self.combo_presets.setItemText(
-                                idx, f"Custom: {os.path.basename(custom_path)}")
+                                idx, f"Custom: {os.path.basename(custom_path)}"
+                            )
                     else:
                         saved_profile = "default"
                 idx = self.combo_presets.findData(saved_profile)
@@ -4349,7 +4637,8 @@ if HAS_QT:
                     "256-byte EDID advertised to the console. Every profile "
                     "supports L-PCM, Dolby Digital (AC-3) and DTS 5.1; "
                     "compressed audio is decoded automatically. "
-                    "Applies live over IPC when the engine is running.")
+                    "Applies live over IPC when the engine is running."
+                )
                 self.combo_presets.setToolTip(self._presets_tooltip)
             else:
                 self.combo_presets.addItems(list(PRESETS.keys()))
@@ -4357,8 +4646,8 @@ if HAS_QT:
                     self.combo_presets.setCurrentText(self.saved_cfg["preset"])
             self.combo_presets.activated.connect(self.on_preset_changed)
             self._presets_field = _stacked_field(
-                "EDID Profile" if self.vfio_mode else "Format / Preset",
-                self.combo_presets)
+                "EDID Profile" if self.vfio_mode else "Format / Preset", self.combo_presets
+            )
             grid_video.addWidget(self._presets_field, 0, 0, 1, 2)
             self._update_edid_port_label()
 
@@ -4371,13 +4660,21 @@ if HAS_QT:
                 self.combo_aspect.setCurrentIndex(idx)
             self.combo_aspect.setToolTip(
                 "Forwarded as --aspect to gc573_user_streamer unless "
-                "'Auto (Native HDMI)' is selected.")
+                "'Auto (Native HDMI)' is selected."
+            )
             self.combo_aspect.currentIndexChanged.connect(self.on_aspect_changed)
-            grid_video.addWidget(_stacked_field(
-                "Aspect Ratio", self.combo_aspect,
-                "Overrides SDL2 presentation. Auto follows the native HDMI "
-                "timing; 16:9 fixes anamorphic RetroTINK/OSSC modes."),
-                1, 0, 1, 2)
+            grid_video.addWidget(
+                _stacked_field(
+                    "Aspect Ratio",
+                    self.combo_aspect,
+                    "Overrides SDL2 presentation. Auto follows the native HDMI "
+                    "timing; 16:9 fixes anamorphic RetroTINK/OSSC modes.",
+                ),
+                1,
+                0,
+                1,
+                2,
+            )
 
             self.combo_scale = _shrinkable(QComboBox())
             for text, key in SCALE_OPTIONS:
@@ -4388,20 +4685,29 @@ if HAS_QT:
                 self.combo_scale.setCurrentIndex(scale_idx)
             self.combo_scale.setToolTip(
                 "Forwarded as --scale. Applies live over IPC while the "
-                "engine runs. Hotkey 'L' in the gaming window cycles it.")
+                "engine runs. Hotkey 'L' in the gaming window cycles it."
+            )
             self.combo_scale.currentIndexChanged.connect(self.on_scale_changed)
-            grid_video.addWidget(_stacked_field(
-                "Scaling Mode", self.combo_scale,
-                "Integer Scale picks the largest whole multiple of the "
-                "source (crisp pixels for retro/720p). Falls back to Aspect "
-                "Fit when the monitor is smaller or the content is anamorphic."),
-                2, 0, 1, 2)
+            grid_video.addWidget(
+                _stacked_field(
+                    "Scaling Mode",
+                    self.combo_scale,
+                    "Integer Scale picks the largest whole multiple of the "
+                    "source (crisp pixels for retro/720p). Falls back to Aspect "
+                    "Fit when the monitor is smaller or the content is anamorphic.",
+                ),
+                2,
+                0,
+                1,
+                2,
+            )
 
             self.chk_hdr = QCheckBox("HDR → SDR Tonemapping")
             self.chk_hdr.setChecked(bool(self.saved_cfg.get("hdr_tonemap", True)))
             self.chk_hdr.setToolTip(
                 "Maps BT.2020 PQ/HLG signals to BT.709 SDR for both the "
-                "gaming window and OBS (Hotkey: H).")
+                "gaming window and OBS (Hotkey: H)."
+            )
             self.chk_hdr.toggled.connect(self.on_hdr_toggled)
             grid_video.addWidget(_toggle(self.chk_hdr), 3, 0, 1, 2)
 
@@ -4412,22 +4718,19 @@ if HAS_QT:
             self.spin_hdr_exposure.setRange(-2.0, 2.0)
             self.spin_hdr_exposure.setSingleStep(0.1)
             self.spin_hdr_exposure.setDecimals(1)
-            self.spin_hdr_exposure.setValue(
-                float(self.saved_cfg.get("hdr_exposure", 0.0)))
+            self.spin_hdr_exposure.setValue(float(self.saved_cfg.get("hdr_exposure", 0.0)))
             self.spin_hdr_exposure.setEnabled(self.chk_hdr.isChecked())
-            self.spin_hdr_exposure.valueChanged.connect(
-                self.on_hdr_exposure_changed)
+            self.spin_hdr_exposure.valueChanged.connect(self.on_hdr_exposure_changed)
 
             self.slider_hdr_exposure = QSlider(Qt.Horizontal)
             self.slider_hdr_exposure.setRange(-20, 20)
-            self.slider_hdr_exposure.setValue(
-                int(round(self.spin_hdr_exposure.value() * 10)))
+            self.slider_hdr_exposure.setValue(int(round(self.spin_hdr_exposure.value() * 10)))
             self.slider_hdr_exposure.setEnabled(self.chk_hdr.isChecked())
             self.slider_hdr_exposure.setToolTip(
-                "Linear exposure bias for the tonemapper (-2.0 .. +2.0 EV).")
+                "Linear exposure bias for the tonemapper (-2.0 .. +2.0 EV)."
+            )
 
-            self.lbl_hdr_exposure = QLabel(
-                f"{self.spin_hdr_exposure.value():+.1f} EV")
+            self.lbl_hdr_exposure = QLabel(f"{self.spin_hdr_exposure.value():+.1f} EV")
             self.lbl_hdr_exposure.setObjectName("numericValue")
             self.lbl_hdr_exposure.setFixedWidth(54)
             self.lbl_hdr_exposure.setAlignment(Qt.AlignCenter)
@@ -4437,8 +4740,7 @@ if HAS_QT:
             self.btn_hdr_exp_reset.setFixedHeight(ui_theme.BUTTON_H)
             self.btn_hdr_exp_reset.setEnabled(self.chk_hdr.isChecked())
             self.btn_hdr_exp_reset.setToolTip("Reset exposure bias to 0.0 EV")
-            self.btn_hdr_exp_reset.clicked.connect(
-                lambda: self.spin_hdr_exposure.setValue(0.0))
+            self.btn_hdr_exp_reset.clicked.connect(lambda: self.spin_hdr_exposure.setValue(0.0))
 
             exposure_box = QWidget()
             exposure_lay = QVBoxLayout(exposure_box)
@@ -4447,15 +4749,16 @@ if HAS_QT:
             exposure_head = QHBoxLayout()
             exposure_head.setContentsMargins(0, 0, 0, 0)
             exposure_head.setSpacing(8)
-            exposure_head.addWidget(_field(
-                "Exposure Bias",
-                "Linear exposure bias for the tonemapper (-2.0 .. +2.0 EV)."))
+            exposure_head.addWidget(
+                _field(
+                    "Exposure Bias", "Linear exposure bias for the tonemapper (-2.0 .. +2.0 EV)."
+                )
+            )
             exposure_head.addStretch(1)
             exposure_head.addWidget(self.lbl_hdr_exposure)
             exposure_lay.addLayout(exposure_head)
             exposure_lay.addWidget(self.slider_hdr_exposure)
-            self.btn_hdr_exp_reset.setSizePolicy(
-                QSizePolicy.Expanding, QSizePolicy.Fixed)
+            self.btn_hdr_exp_reset.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
             exposure_lay.addWidget(self.btn_hdr_exp_reset)
 
             def _on_exposure_slider(value: int):
@@ -4485,7 +4788,9 @@ if HAS_QT:
             self.btn_fg_recheck = IconButton(
                 "rotate",
                 "Re-scan for the lsfg-vk Vulkan layer and lsfg-vk.dll",
-                size=24, icon_size=12)
+                size=24,
+                icon_size=12,
+            )
             self.btn_fg_recheck.setStyleSheet(
                 "QPushButton#iconButton {"
                 " min-height: 22px; min-width: 22px;"
@@ -4494,35 +4799,40 @@ if HAS_QT:
                 "}"
                 "QPushButton#iconButton:hover {"
                 " background-color: #262A3C; border-color: #3A3E54;"
-                "}")
+                "}"
+            )
             self.btn_fg_recheck.clicked.connect(self.on_fg_recheck)
             fg_hr_lay.addWidget(self.btn_fg_recheck, 0, Qt.AlignVCenter)
 
-            card_fg, grid_fg = _section(
-                "FRAME GENERATION", "#BB96F3", fg_head_right)
+            card_fg, grid_fg = _section("FRAME GENERATION", "#BB96F3", fg_head_right)
             grid_fg.setColumnStretch(0, 1)
 
             lbl_fg_exp = QLabel("EXPERIMENTAL")
             lbl_fg_exp.setObjectName("fieldLabel")
             lbl_fg_exp.setStyleSheet(
                 "color: #BB96F3; font-size: 11px; font-weight: 700;"
-                " letter-spacing: 0.6px; margin-top: 0px; margin-bottom: 4px;")
+                " letter-spacing: 0.6px; margin-top: 0px; margin-bottom: 4px;"
+            )
             card_fg.layout().insertWidget(1, lbl_fg_exp)
 
             self.combo_fg_backend = _shrinkable(QComboBox())
             for text, key in FRAMEGEN_BACKEND_OPTIONS:
                 self.combo_fg_backend.addItem(text, key)
-            be_idx = self.combo_fg_backend.findData(
-                self.saved_cfg.get("fg_backend", "lsfg"))
+            be_idx = self.combo_fg_backend.findData(self.saved_cfg.get("fg_backend", "lsfg"))
             if be_idx >= 0:
                 self.combo_fg_backend.setCurrentIndex(be_idx)
-            self.combo_fg_backend.currentIndexChanged.connect(
-                self.on_fg_backend_changed)
-            grid_fg.addWidget(_stacked_field(
-                "Engine", self.combo_fg_backend,
-                "LSFG-VK uses Lossless Scaling's Vulkan layer for 2x/3x/4x "
-                "frame generation."),
-                0, 0, 1, 2)
+            self.combo_fg_backend.currentIndexChanged.connect(self.on_fg_backend_changed)
+            grid_fg.addWidget(
+                _stacked_field(
+                    "Engine",
+                    self.combo_fg_backend,
+                    "LSFG-VK uses Lossless Scaling's Vulkan layer for 2x/3x/4x frame generation.",
+                ),
+                0,
+                0,
+                1,
+                2,
+            )
 
             self._fg_ready_ok = False
             self._refresh_fg_readiness()
@@ -4530,20 +4840,26 @@ if HAS_QT:
             self.combo_framegen = _shrinkable(QComboBox())
             for text, key in FRAMEGEN_OPTIONS:
                 self.combo_framegen.addItem(text, key)
-            fg_idx = self.combo_framegen.findData(
-                self.saved_cfg.get("framegen_mode", "off"))
+            fg_idx = self.combo_framegen.findData(self.saved_cfg.get("framegen_mode", "off"))
             if fg_idx >= 0:
                 self.combo_framegen.setCurrentIndex(fg_idx)
             self.combo_framegen.setToolTip(
                 "Forwarded as --framegen / --fg-mult. Applies live over IPC while the "
-                "engine runs (hotkey 'g' cycles it).")
-            self.combo_framegen.currentIndexChanged.connect(
-                self.on_framegen_changed)
-            grid_fg.addWidget(_stacked_field(
-                "Multiplier", self.combo_framegen,
-                "Frame generation multiplier (Off / 2× / 3× / 4×). Enable '30 FPS Dedup' "
-                "below when a console outputs a 30 FPS game in a 60 Hz HDMI container."),
-                1, 0, 1, 2)
+                "engine runs (hotkey 'g' cycles it)."
+            )
+            self.combo_framegen.currentIndexChanged.connect(self.on_framegen_changed)
+            grid_fg.addWidget(
+                _stacked_field(
+                    "Multiplier",
+                    self.combo_framegen,
+                    "Frame generation multiplier (Off / 2× / 3× / 4×). Enable '30 FPS Dedup' "
+                    "below when a console outputs a 30 FPS game in a 60 Hz HDMI container.",
+                ),
+                1,
+                0,
+                1,
+                2,
+            )
 
             h_flow = QHBoxLayout()
             h_flow.setContentsMargins(0, 0, 0, 0)
@@ -4551,12 +4867,12 @@ if HAS_QT:
             self.slider_flow = QSlider(Qt.Horizontal)
             self.slider_flow.setMinimumHeight(20)
             self.slider_flow.setRange(50, 100)
-            self.slider_flow.setValue(int(round(
-                float(self.saved_cfg.get("fg_flow_scale", 1.0)) * 100)))
+            self.slider_flow.setValue(
+                int(round(float(self.saved_cfg.get("fg_flow_scale", 1.0)) * 100))
+            )
             self.slider_flow.setToolTip("LSFGVK_FLOW_SCALE: 50% to 100%.")
             self.slider_flow.valueChanged.connect(self.on_flow_scale_changed)
-            self.slider_flow.sliderReleased.connect(
-                lambda: save_settings(self._framegen_config()))
+            self.slider_flow.sliderReleased.connect(lambda: save_settings(self._framegen_config()))
             h_flow.addWidget(self.slider_flow, 1)
 
             self.lbl_flow = QLabel(f"{self.slider_flow.value()}%")
@@ -4568,37 +4884,40 @@ if HAS_QT:
             flow_lay = QVBoxLayout(flow_box)
             flow_lay.setContentsMargins(0, 0, 0, 0)
             flow_lay.setSpacing(6)
-            flow_lay.addWidget(_field(
-                "Flow Scale",
-                "Optical-flow resolution used by LSFG. 100% is full quality; "
-                "50-70% is recommended for 4K captures."))
+            flow_lay.addWidget(
+                _field(
+                    "Flow Scale",
+                    "Optical-flow resolution used by LSFG. 100% is full quality; "
+                    "50-70% is recommended for 4K captures.",
+                )
+            )
             flow_lay.addLayout(h_flow)
             grid_fg.addWidget(flow_box, 2, 0, 1, 2)
 
             self.chk_fg_dedup = QCheckBox("30 FPS Dedup (PS5 / PS4)")
-            self.chk_fg_dedup.setChecked(
-                bool(self.saved_cfg.get("fg_dedup", False)))
+            self.chk_fg_dedup.setChecked(bool(self.saved_cfg.get("fg_dedup", False)))
             self.chk_fg_dedup.setToolTip(
                 "Phase-locked 2:1 HDMI deduplicator for 30 FPS console games "
-                "wrapped in a 60 Hz signal (e.g. 30→60/90/120 FPS).")
+                "wrapped in a 60 Hz signal (e.g. 30→60/90/120 FPS)."
+            )
             self.chk_fg_dedup.toggled.connect(self.on_fg_dedup_toggled)
             grid_fg.addWidget(_toggle(self.chk_fg_dedup), 3, 0, 1, 2)
 
             self.chk_fg_perf = QCheckBox("Performance Mode (LSFG)")
-            self.chk_fg_perf.setChecked(
-                bool(self.saved_cfg.get("fg_perf_mode", False)))
+            self.chk_fg_perf.setChecked(bool(self.saved_cfg.get("fg_perf_mode", False)))
             self.chk_fg_perf.setToolTip(
                 "LSFGVK_PERFORMANCE_MODE: less GPU load, at the cost of "
-                "interpolation quality (disable for cleaner 3×/4×).")
+                "interpolation quality (disable for cleaner 3×/4×)."
+            )
             self.chk_fg_perf.toggled.connect(self.on_fg_perf_toggled)
             grid_fg.addWidget(_toggle(self.chk_fg_perf), 4, 0, 1, 2)
 
             self.chk_fg_ll = QCheckBox("Low-Latency Swapchain (2×)")
-            self.chk_fg_ll.setChecked(
-                bool(self.saved_cfg.get("fg_low_latency", True)))
+            self.chk_fg_ll.setChecked(bool(self.saved_cfg.get("fg_low_latency", True)))
             self.chk_fg_ll.setToolTip(
                 "Sets LSFGVK_PRESERVE_SWAPCHAIN_IMAGE_COUNT=1 at 2× so lsfg-vk "
-                "keeps minimal queue depth. Automatically relaxed at 3×/4×.")
+                "keeps minimal queue depth. Automatically relaxed at 3×/4×."
+            )
             self.chk_fg_ll.toggled.connect(self.on_fg_low_latency_toggled)
             grid_fg.addWidget(_toggle(self.chk_fg_ll), 5, 0, 1, 2)
             self._sync_fg_backend_controls()
@@ -4621,21 +4940,30 @@ if HAS_QT:
             saved_layout = str(self.saved_cfg.get("audio_channels", "auto"))
             idx = self.combo_audio_channels.findData(saved_layout)
             self.combo_audio_channels.setCurrentIndex(idx if idx >= 0 else 0)
-            self.combo_audio_channels.currentIndexChanged.connect(
-                self.on_audio_channels_changed)
+            self.combo_audio_channels.currentIndexChanged.connect(self.on_audio_channels_changed)
             if self.duo_mode:
                 self.combo_audio_channels.setEnabled(False)
                 self.combo_audio_channels.setToolTip(
-                    "The Live Gamer DUO engine publishes stereo only.")
+                    "The Live Gamer DUO engine publishes stereo only."
+                )
             elif self.uvc_mode:
                 self.combo_audio_channels.setEnabled(False)
                 self.combo_audio_channels.setToolTip(
-                    "USB/UVC audio routing follows the system PipeWire/ALSA device.")
-            grid_audio.addWidget(_stacked_field(
-                "Audio Layout", self.combo_audio_channels,
-                "Playback channel layout. Auto follows the HDMI source; "
-                "5.1/7.1 fall back to an ITU-R BS.775 stereo downmix when "
-                "the audio sink cannot open them."), 0, 0, 1, 2)
+                    "USB/UVC audio routing follows the system PipeWire/ALSA device."
+                )
+            grid_audio.addWidget(
+                _stacked_field(
+                    "Audio Layout",
+                    self.combo_audio_channels,
+                    "Playback channel layout. Auto follows the HDMI source; "
+                    "5.1/7.1 fall back to an ITU-R BS.775 stereo downmix when "
+                    "the audio sink cannot open them.",
+                ),
+                0,
+                0,
+                1,
+                2,
+            )
             lay_video.addWidget(card_audio)
 
             # --- On-Screen Overlay Card (grouped cleanly!) ---
@@ -4645,7 +4973,8 @@ if HAS_QT:
             self.chk_osd = QCheckBox("Show On-Screen Stats")
             self.chk_osd.setToolTip(
                 "Live resolution, FPS and audio format drawn by the engine "
-                "itself (Hotkeys: Tab / O toggle, P cycles corner).")
+                "itself (Hotkeys: Tab / O toggle, P cycles corner)."
+            )
             self.chk_osd.setChecked(bool(self.saved_cfg.get("osd_enabled", True)))
             self.chk_osd.toggled.connect(self.on_osd_changed)
             grid_osd.addWidget(_toggle(self.chk_osd), 0, 0, 1, 2)
@@ -4659,12 +4988,15 @@ if HAS_QT:
                 self.combo_osd_pos.setCurrentIndex(pos_idx)
             self.combo_osd_pos.setToolTip(
                 "Top or bottom edge for the stats HUD and Quick Navigation "
-                "bar. Forwarded as --osd-pos.")
+                "bar. Forwarded as --osd-pos."
+            )
             self.combo_osd_pos.setEnabled(self.chk_osd.isChecked())
             self.combo_osd_pos.currentIndexChanged.connect(self.on_osd_pos_changed)
             self.osd_pos_field = _stacked_field(
-                "OSD Position", self.combo_osd_pos,
-                "Top or bottom screen edge for the OSD bar (Hotkey: P).")
+                "OSD Position",
+                self.combo_osd_pos,
+                "Top or bottom screen edge for the OSD bar (Hotkey: P).",
+            )
             self.osd_pos_effect = QGraphicsOpacityEffect(self.osd_pos_field)
             self.osd_pos_effect.setOpacity(1.0)
             self.osd_pos_field.setGraphicsEffect(self.osd_pos_effect)
@@ -4676,40 +5008,41 @@ if HAS_QT:
                 self.chk_osd.blockSignals(False)
                 self.chk_osd.setEnabled(False)
                 self.chk_osd.setToolTip(
-                    "Built-in engine stats OSD is available on VFIO PCIe cards.")
+                    "Built-in engine stats OSD is available on VFIO PCIe cards."
+                )
                 self.combo_osd_pos.setEnabled(False)
                 self.combo_osd_pos.setToolTip(
-                    "Built-in engine stats OSD is available on VFIO PCIe cards.")
+                    "Built-in engine stats OSD is available on VFIO PCIe cards."
+                )
 
             self.chk_quicknav = QCheckBox("Quick Navigation Bar (Auto-Hide)")
             self.chk_quicknav.setToolTip(
                 "Auto-wakes the interactive control bar (HDMI, aspect, "
                 "scaling, volume, mute) on mouse movement; it auto-hides "
                 "after 3s. Alt+Z toggles it, and a hidden bar stays hidden "
-                "until Alt+Z.")
-            self.chk_quicknav.setChecked(
-                bool(self.saved_cfg.get("quicknav_enabled", True)))
+                "until Alt+Z."
+            )
+            self.chk_quicknav.setChecked(bool(self.saved_cfg.get("quicknav_enabled", True)))
             self.chk_quicknav.toggled.connect(self.on_quicknav_changed)
             grid_osd.addWidget(_toggle(self.chk_quicknav), 2, 0, 1, 2)
 
             self.chk_quicknav_fs = QCheckBox("Quick Navigation: Fullscreen Only")
             self.chk_quicknav_fs.setToolTip(
                 "Only auto-wake the Quick Navigation bar in fullscreen mode. "
-                "Alt+Z still forces it in windowed mode.")
-            self.chk_quicknav_fs.setChecked(
-                bool(self.saved_cfg.get("quicknav_fs_only", False)))
+                "Alt+Z still forces it in windowed mode."
+            )
+            self.chk_quicknav_fs.setChecked(bool(self.saved_cfg.get("quicknav_fs_only", False)))
             self.chk_quicknav_fs.setEnabled(self.chk_quicknav.isChecked())
             self.chk_quicknav_fs.toggled.connect(self.on_quicknav_fs_changed)
             grid_osd.addWidget(_toggle(self.chk_quicknav_fs), 3, 0, 1, 2)
 
             self.chk_streamer = QCheckBox("Clean Feed (Hide All Overlays)")
             self.chk_streamer.setToolTip(
-                "Hides mouse cursor, HUD and overlays for clean recordings.")
+                "Hides mouse cursor, HUD and overlays for clean recordings."
+            )
             self.chk_streamer.setChecked(self.saved_cfg.get("streamer_mode", False))
-            self.chk_streamer.toggled.connect(
-                lambda val: save_settings({"streamer_mode": val}))
-            self.chk_streamer.toggled.connect(
-                lambda _val: self._update_osd_controls())
+            self.chk_streamer.toggled.connect(lambda val: save_settings({"streamer_mode": val}))
+            self.chk_streamer.toggled.connect(lambda _val: self._update_osd_controls())
             grid_osd.addWidget(_toggle(self.chk_streamer), 4, 0, 1, 2)
             lay_video.addWidget(card_osd)
             lay_video.addStretch(1)
@@ -4718,8 +5051,7 @@ if HAS_QT:
             # --- Video Recording Card ---
             self.lbl_rec_status = QLabel("Standby")
             self.lbl_rec_status.setObjectName("fieldLabel")
-            card_rec, grid_rec = _section(
-                "VIDEO RECORDING", "#FF6B7A", self.lbl_rec_status)
+            card_rec, grid_rec = _section("VIDEO RECORDING", "#FF6B7A", self.lbl_rec_status)
             grid_rec.setColumnStretch(0, 2)
             grid_rec.setColumnStretch(1, 1)
 
@@ -4740,95 +5072,97 @@ if HAS_QT:
                 screen_hz = 0.0
             for text, key in everlive_recorder.fps_options_for_refresh(screen_hz):
                 self.combo_rec_fps.addItem(text, key)
-            rfps_idx = self.combo_rec_fps.findData(
-                self.saved_cfg.get("rec_fps", "auto"))
+            rfps_idx = self.combo_rec_fps.findData(self.saved_cfg.get("rec_fps", "auto"))
             if rfps_idx >= 0:
                 self.combo_rec_fps.setCurrentIndex(rfps_idx)
             self.combo_rec_fps.setToolTip(
-                "Target output frame rate (filtered to your display's refresh rate).")
+                "Target output frame rate (filtered to your display's refresh rate)."
+            )
             self.combo_rec_fps.currentIndexChanged.connect(
-                lambda *_: save_settings(
-                    {"rec_fps": self.combo_rec_fps.currentData() or "auto"}))
-            grid_rec.addWidget(_stacked_field(
-                "Frame Rate", self.combo_rec_fps), 0, 0)
+                lambda *_: save_settings({"rec_fps": self.combo_rec_fps.currentData() or "auto"})
+            )
+            grid_rec.addWidget(_stacked_field("Frame Rate", self.combo_rec_fps), 0, 0)
 
             self.combo_rec_format = _shrinkable(QComboBox())
             for text, key in everlive_recorder.REC_FORMAT_OPTIONS:
                 self.combo_rec_format.addItem(text, key)
-            rfmt_idx = self.combo_rec_format.findData(
-                self.saved_cfg.get("rec_format", "mkv"))
+            rfmt_idx = self.combo_rec_format.findData(self.saved_cfg.get("rec_format", "mkv"))
             if rfmt_idx >= 0:
                 self.combo_rec_format.setCurrentIndex(rfmt_idx)
             self.combo_rec_format.setToolTip(
-                "MKV survives unexpected power loss; MP4 enables faststart.")
+                "MKV survives unexpected power loss; MP4 enables faststart."
+            )
             self.combo_rec_format.currentIndexChanged.connect(
                 lambda *_: save_settings(
-                    {"rec_format": self.combo_rec_format.currentData() or "mkv"}))
-            grid_rec.addWidget(_stacked_field(
-                "Format", self.combo_rec_format), 0, 1)
+                    {"rec_format": self.combo_rec_format.currentData() or "mkv"}
+                )
+            )
+            grid_rec.addWidget(_stacked_field("Format", self.combo_rec_format), 0, 1)
 
             self.combo_rec_source = _shrinkable(QComboBox())
             for text, key in everlive_recorder.REC_SOURCE_OPTIONS:
                 self.combo_rec_source.addItem(text, key)
-            rsrc_idx = self.combo_rec_source.findData(
-                self.saved_cfg.get("rec_source", "auto"))
+            rsrc_idx = self.combo_rec_source.findData(self.saved_cfg.get("rec_source", "auto"))
             if rsrc_idx >= 0:
                 self.combo_rec_source.setCurrentIndex(rsrc_idx)
             self.combo_rec_source.setToolTip(
                 "Direct Hardware (SHM) records clean HDMI without OSD; "
-                "Gaming Viewport records rendered post-FrameGen output (120-240 FPS).")
+                "Gaming Viewport records rendered post-FrameGen output (120-240 FPS)."
+            )
             self.combo_rec_source.currentIndexChanged.connect(
                 lambda *_: save_settings(
-                    {"rec_source": self.combo_rec_source.currentData() or "auto"}))
-            grid_rec.addWidget(_stacked_field(
-                "Capture Source", self.combo_rec_source), 1, 0, 1, 2)
+                    {"rec_source": self.combo_rec_source.currentData() or "auto"}
+                )
+            )
+            grid_rec.addWidget(_stacked_field("Capture Source", self.combo_rec_source), 1, 0, 1, 2)
 
             self.combo_rec_encoder = _shrinkable(QComboBox())
             for text, key in everlive_recorder.REC_ENCODER_OPTIONS:
                 self.combo_rec_encoder.addItem(text, key)
-            renc_idx = self.combo_rec_encoder.findData(
-                self.saved_cfg.get("rec_encoder", "auto"))
+            renc_idx = self.combo_rec_encoder.findData(self.saved_cfg.get("rec_encoder", "auto"))
             if renc_idx >= 0:
                 self.combo_rec_encoder.setCurrentIndex(renc_idx)
             self.combo_rec_encoder.setToolTip(
                 "Video encoder backend. Auto prefers GPU hardware (NVENC / VAAPI) "
-                "with CPU fallback.")
+                "with CPU fallback."
+            )
             self.combo_rec_encoder.currentIndexChanged.connect(
                 lambda *_: save_settings(
-                    {"rec_encoder": self.combo_rec_encoder.currentData() or "auto"}))
-            grid_rec.addWidget(_stacked_field(
-                "Encoder", self.combo_rec_encoder), 2, 0, 1, 2)
+                    {"rec_encoder": self.combo_rec_encoder.currentData() or "auto"}
+                )
+            )
+            grid_rec.addWidget(_stacked_field("Encoder", self.combo_rec_encoder), 2, 0, 1, 2)
 
             self.combo_rec_audio = _shrinkable(QComboBox())
             for text, key in everlive_recorder.REC_AUDIO_OPTIONS:
                 self.combo_rec_audio.addItem(text, key)
-            raud_idx = self.combo_rec_audio.findData(
-                self.saved_cfg.get("rec_audio", "everlive"))
+            raud_idx = self.combo_rec_audio.findData(self.saved_cfg.get("rec_audio", "everlive"))
             if raud_idx >= 0:
                 self.combo_rec_audio.setCurrentIndex(raud_idx)
             self.combo_rec_audio.setToolTip(
                 "Choose whether recordings capture only isolated EverLive HDMI "
-                "audio (no Discord/desktop sounds), full desktop audio, or mute audio.")
+                "audio (no Discord/desktop sounds), full desktop audio, or mute audio."
+            )
             self.combo_rec_audio.currentIndexChanged.connect(
                 lambda *_: save_settings(
-                    {"rec_audio": self.combo_rec_audio.currentData() or "everlive"}))
-            grid_rec.addWidget(_stacked_field(
-                "Audio Track", self.combo_rec_audio), 3, 0, 1, 2)
+                    {"rec_audio": self.combo_rec_audio.currentData() or "everlive"}
+                )
+            )
+            grid_rec.addWidget(_stacked_field("Audio Track", self.combo_rec_audio), 3, 0, 1, 2)
 
             self.combo_rec_quality = _shrinkable(QComboBox())
             for text, key in everlive_recorder.REC_QUALITY_OPTIONS:
                 self.combo_rec_quality.addItem(text, key)
-            rqual_idx = self.combo_rec_quality.findData(
-                self.saved_cfg.get("rec_quality", "high"))
+            rqual_idx = self.combo_rec_quality.findData(self.saved_cfg.get("rec_quality", "high"))
             if rqual_idx >= 0:
                 self.combo_rec_quality.setCurrentIndex(rqual_idx)
-            self.combo_rec_quality.setToolTip(
-                "Constant quantizer / CRF quality target.")
+            self.combo_rec_quality.setToolTip("Constant quantizer / CRF quality target.")
             self.combo_rec_quality.currentIndexChanged.connect(
                 lambda *_: save_settings(
-                    {"rec_quality": self.combo_rec_quality.currentData() or "high"}))
-            grid_rec.addWidget(_stacked_field(
-                "Quality", self.combo_rec_quality), 4, 0, 1, 2)
+                    {"rec_quality": self.combo_rec_quality.currentData() or "high"}
+                )
+            )
+            grid_rec.addWidget(_stacked_field("Quality", self.combo_rec_quality), 4, 0, 1, 2)
 
             rec_dir_box = QWidget()
             rec_dir_lay = QHBoxLayout(rec_dir_box)
@@ -4841,12 +5175,12 @@ if HAS_QT:
             rec_dir_frame_lay.setContentsMargins(10, 0, 10, 0)
             rec_dir_val = (
                 self.saved_cfg.get("rec_dir", "").strip()
-                or everlive_recorder.default_recording_dir())
+                or everlive_recorder.default_recording_dir()
+            )
             self.edit_rec_dir = QLabel(_format_rec_dir_display(rec_dir_val))
             self.edit_rec_dir.setObjectName("fieldLabel")
             self.edit_rec_dir.setToolTip(rec_dir_val)
-            self.edit_rec_dir.setSizePolicy(
-                QSizePolicy.Ignored, QSizePolicy.Preferred)
+            self.edit_rec_dir.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
             rec_dir_frame_lay.addWidget(self.edit_rec_dir, 1)
             rec_dir_lay.addWidget(rec_dir_frame, 1)
 
@@ -4859,13 +5193,12 @@ if HAS_QT:
             rec_dir_lay.addWidget(btn_rec_browse, 0)
 
             btn_rec_open = IconButton(
-                "folder", "Open recordings folder",
-                size=ui_theme.BUTTON_H, icon_size=15)
+                "folder", "Open recordings folder", size=ui_theme.BUTTON_H, icon_size=15
+            )
             btn_rec_open.clicked.connect(self._open_recording_dir)
             rec_dir_lay.addWidget(btn_rec_open, 0)
 
-            grid_rec.addWidget(_stacked_field(
-                "Output Folder", rec_dir_box), 5, 0, 1, 2)
+            grid_rec.addWidget(_stacked_field("Output Folder", rec_dir_box), 5, 0, 1, 2)
 
             lay_rec.addWidget(card_rec)
 
@@ -4880,7 +5213,8 @@ if HAS_QT:
             self.chk_pip.setToolTip(
                 "Shows a webcam or 2nd capture source in a corner of the main card's picture "
                 "and adds it to recordings. OBS can use it too: "
-                f"LD_PRELOAD={everlive_cam.CAM_PRELOAD}, {everlive_cam.CAM_NODE}.")
+                f"LD_PRELOAD={everlive_cam.CAM_PRELOAD}, {everlive_cam.CAM_NODE}."
+            )
             self.chk_pip.setChecked(bool(pip_cfg["pip_enabled"]))
             self.chk_pip.toggled.connect(self.on_pip_toggled)
             grid_pip.addWidget(_toggle(self.chk_pip), 0, 0, 1, 2)
@@ -4891,16 +5225,15 @@ if HAS_QT:
                 self.combo_pip_device.addItem(f"{name} ({path})", path)
             dev_idx = self.combo_pip_device.findData(pip_cfg["pip_device"])
             if dev_idx < 0 and pip_cfg["pip_device"]:
-                self.combo_pip_device.addItem(
-                    pip_cfg["pip_device"], pip_cfg["pip_device"])
+                self.combo_pip_device.addItem(pip_cfg["pip_device"], pip_cfg["pip_device"])
                 dev_idx = self.combo_pip_device.count() - 1
             self.combo_pip_device.setCurrentIndex(max(0, dev_idx))
             self.combo_pip_device.currentIndexChanged.connect(
                 lambda *_: self._pip_setting_changed(
-                    {"pip_device": self.combo_pip_device.currentData() or ""},
-                    restart=True))
-            grid_pip.addWidget(_stacked_field(
-                "Overlay Source", self.combo_pip_device), 1, 0, 1, 2)
+                    {"pip_device": self.combo_pip_device.currentData() or ""}, restart=True
+                )
+            )
+            grid_pip.addWidget(_stacked_field("Overlay Source", self.combo_pip_device), 1, 0, 1, 2)
 
             self.combo_pip_mode = _shrinkable(QComboBox())
             for text, key in everlive_cam.PIP_MODE_OPTIONS:
@@ -4909,45 +5242,45 @@ if HAS_QT:
             self.combo_pip_mode.setCurrentIndex(max(0, mode_idx))
             self.combo_pip_mode.setToolTip(
                 "Overlay capture mode. 720p is plenty for a corner overlay; "
-                "60 FPS halves the capture frame delay.")
+                "60 FPS halves the capture frame delay."
+            )
             self.combo_pip_mode.currentIndexChanged.connect(
                 lambda *_: self._pip_setting_changed(
-                    {"pip_mode": self.combo_pip_mode.currentData()},
-                    restart=True))
-            grid_pip.addWidget(_stacked_field(
-                "Mode", self.combo_pip_mode), 2, 0, 1, 2)
+                    {"pip_mode": self.combo_pip_mode.currentData()}, restart=True
+                )
+            )
+            grid_pip.addWidget(_stacked_field("Mode", self.combo_pip_mode), 2, 0, 1, 2)
 
             self.combo_pip_corner = _shrinkable(QComboBox())
             for text, key in everlive_cam.PIP_CORNER_OPTIONS:
                 self.combo_pip_corner.addItem(text, key)
             self.combo_pip_corner.setCurrentIndex(
-                max(0, self.combo_pip_corner.findData(pip_cfg["pip_corner"])))
+                max(0, self.combo_pip_corner.findData(pip_cfg["pip_corner"]))
+            )
             self.combo_pip_corner.currentIndexChanged.connect(
                 lambda *_: self._pip_setting_changed(
-                    {"pip_corner": self.combo_pip_corner.currentData()}))
-            grid_pip.addWidget(_stacked_field(
-                "Corner", self.combo_pip_corner), 3, 0)
+                    {"pip_corner": self.combo_pip_corner.currentData()}
+                )
+            )
+            grid_pip.addWidget(_stacked_field("Corner", self.combo_pip_corner), 3, 0)
 
             self.combo_pip_size = _shrinkable(QComboBox())
             for text, key in everlive_cam.PIP_SIZE_OPTIONS:
                 self.combo_pip_size.addItem(text, key)
             size_idx = self.combo_pip_size.findData(pip_cfg["pip_size"])
-            self.combo_pip_size.setCurrentIndex(
-                size_idx if size_idx >= 0 else 1)
+            self.combo_pip_size.setCurrentIndex(size_idx if size_idx >= 0 else 1)
             self.combo_pip_size.currentIndexChanged.connect(
                 lambda *_: self._pip_setting_changed(
-                    {"pip_size": self.combo_pip_size.currentData()}))
-            grid_pip.addWidget(_stacked_field(
-                "Size", self.combo_pip_size), 3, 1)
+                    {"pip_size": self.combo_pip_size.currentData()}
+                )
+            )
+            grid_pip.addWidget(_stacked_field("Size", self.combo_pip_size), 3, 1)
 
             if not self._cam.available:
-                for w in (self.chk_pip, self.combo_pip_device,
-                          self.combo_pip_mode, self.btn_pip):
+                for w in (self.chk_pip, self.combo_pip_device, self.combo_pip_mode, self.btn_pip):
                     w.setEnabled(False)
-                self.chk_pip.setToolTip(
-                    "PiP overlay bridge not built: run 'make cam'.")
-                self.btn_pip.setToolTip(
-                    "PiP overlay bridge not built: run 'make cam'.")
+                self.chk_pip.setToolTip("PiP overlay bridge not built: run 'make cam'.")
+                self.btn_pip.setToolTip("PiP overlay bridge not built: run 'make cam'.")
 
             lay_rec.addWidget(card_pip)
 
@@ -4955,7 +5288,8 @@ if HAS_QT:
             self.lbl_cam_ctrl_status = QLabel("")
             self.lbl_cam_ctrl_status.setObjectName("fieldLabel")
             card_cam_ctrl, grid_cam_ctrl = _section(
-                "DEVICE CONTROLS", "#F472B6", self.lbl_cam_ctrl_status)
+                "DEVICE CONTROLS", "#F472B6", self.lbl_cam_ctrl_status
+            )
             grid_cam_ctrl.setColumnStretch(0, 1)
             grid_cam_ctrl.setColumnStretch(1, 1)
             self._card_cam_ctrl = card_cam_ctrl
@@ -4967,14 +5301,16 @@ if HAS_QT:
             self.btn_cam_reset.setObjectName("btnGhost")
             self.btn_cam_reset.setFixedHeight(ui_theme.BUTTON_H)
             self.btn_cam_reset.setCursor(Qt.PointingHandCursor)
-            self.btn_cam_reset.setToolTip(
-                "Reset all hardware settings to factory defaults")
+            self.btn_cam_reset.setToolTip("Reset all hardware settings to factory defaults")
             self.btn_cam_reset.clicked.connect(self._reset_camera_controls)
             cam_ctrl_bar.addWidget(self.btn_cam_reset, 1)
 
             self.btn_cam_refresh = IconButton(
-                "rotate", "Reload hardware controls from device",
-                size=ui_theme.BUTTON_H, icon_size=15)
+                "rotate",
+                "Reload hardware controls from device",
+                size=ui_theme.BUTTON_H,
+                icon_size=15,
+            )
             self.btn_cam_refresh.clicked.connect(self._refresh_camera_controls)
             cam_ctrl_bar.addWidget(self.btn_cam_refresh, 0)
             grid_cam_ctrl.addLayout(cam_ctrl_bar, 0, 0, 1, 2)
@@ -4999,10 +5335,10 @@ if HAS_QT:
             self.chk_audio_tap.setToolTip(
                 "Publishes the mixed HDMI audio (L-PCM and decoded AC-3/DTS) "
                 f"to the PipeWire sink '{AUDIO_TAP_NODE}'. In OBS add "
-                "'Monitor of EverLive Capture Audio' as its own audio source.")
+                "'Monitor of EverLive Capture Audio' as its own audio source."
+            )
             self.chk_audio_tap.setChecked(bool(self.saved_cfg.get("audio_tap", False)))
-            self.chk_audio_tap.toggled.connect(
-                lambda val: save_settings({"audio_tap": val}))
+            self.chk_audio_tap.toggled.connect(lambda val: save_settings({"audio_tap": val}))
             if not self.vfio_mode:
                 self.chk_audio_tap.setChecked(False)
                 self.chk_audio_tap.setEnabled(False)
@@ -5010,23 +5346,28 @@ if HAS_QT:
 
             has_loopback_node = os.path.exists(V4L2_DEFAULT_DEVICE)
             self.chk_v4l2 = QCheckBox("Legacy V4L2 Loopback")
-            self.chk_v4l2.setChecked(bool(self.saved_cfg.get("v4l2_loopback", False) and has_loopback_node))
+            self.chk_v4l2.setChecked(
+                bool(self.saved_cfg.get("v4l2_loopback", False) and has_loopback_node)
+            )
             self.chk_v4l2.toggled.connect(self.on_v4l2_toggled)
             if self.vfio_mode:
                 if has_loopback_node:
                     self.chk_v4l2.setToolTip(
                         "Optional system-wide v4l2loopback node (/dev/video10) for OBS/Discord/browsers. "
-                        "Module-free PipeWire & SHM (libgc573-v4l2.so) are always active.")
+                        "Module-free PipeWire & SHM (libgc573-v4l2.so) are always active."
+                    )
                 else:
                     self.chk_v4l2.setEnabled(False)
                     self.chk_v4l2.setToolTip(
                         f"{V4L2_DEFAULT_DEVICE} is not loaded (module-free mode). "
-                        "Use PipeWire capture or LD_PRELOAD=libgc573-v4l2.so for OBS/Discord.")
+                        "Use PipeWire capture or LD_PRELOAD=libgc573-v4l2.so for OBS/Discord."
+                    )
             else:
                 self.chk_v4l2.setChecked(False)
                 self.chk_v4l2.setEnabled(False)
                 self.chk_v4l2.setToolTip(
-                    "Virtual camera output requires the userspace VFIO engine.")
+                    "Virtual camera output requires the userspace VFIO engine."
+                )
             row_v4l2 = _toggle(self.chk_v4l2)
             v4l2_row = QHBoxLayout()
             v4l2_row.setContentsMargins(0, 0, 0, 0)
@@ -5037,7 +5378,8 @@ if HAS_QT:
             lbl_v4l2_obsolete.setFixedHeight(18)
             lbl_v4l2_obsolete.setToolTip(
                 "PipeWire and the LD_PRELOAD shim cover OBS, Discord and "
-                "browsers without a kernel module.")
+                "browsers without a kernel module."
+            )
             v4l2_row.addWidget(lbl_v4l2_obsolete, 0, Qt.AlignVCenter)
             grid_obs.addLayout(v4l2_row, 1, 0)
             note = QLabel()
@@ -5047,9 +5389,9 @@ if HAS_QT:
                 "GC553G2 exposes a native USB UVC camera — add its "
                 "/dev/videoX device directly in OBS / Discord (no "
                 "v4l2loopback or LD_PRELOAD needed)."
-                if self.uvc_mode else
-                "PipeWire video & DMA-BUF Zero-Copy are always active "
-                "without kernel modules.")
+                if self.uvc_mode
+                else "PipeWire video & DMA-BUF Zero-Copy are always active without kernel modules."
+            )
             grid_obs.addWidget(note, 2, 0)
             lay_rec.addWidget(card_obs)
             lay_rec.addStretch(1)
@@ -5076,7 +5418,11 @@ if HAS_QT:
                 idx = self.combo_led.findData(led_mode)
                 if idx >= 0:
                     self.combo_led.setCurrentIndex(idx)
-                will_autostart = self._headless_start or self.saved_cfg.get("autostart", False) or getattr(self.streamer, "_cli_autostart", False)
+                will_autostart = (
+                    self._headless_start
+                    or self.saved_cfg.get("autostart", False)
+                    or getattr(self.streamer, "_cli_autostart", False)
+                )
                 if isinstance(saved_led, int) and 0 <= saved_led <= 9 and not will_autostart:
                     if self.duo_mode:
                         if _vfio_streamer_running():
@@ -5100,8 +5446,7 @@ if HAS_QT:
                     else:
                         self.combo_led.setEnabled(False)
             self.combo_led.currentIndexChanged.connect(self.on_led_changed)
-            grid_hw.addWidget(_stacked_field(
-                "Card RGB LED", self.combo_led), 0, 0, 1, 2)
+            grid_hw.addWidget(_stacked_field("Card RGB LED", self.combo_led), 0, 0, 1, 2)
             if self.uvc_mode:
                 card_hw.setVisible(False)
             lay_app.addWidget(card_hw)
@@ -5110,7 +5455,9 @@ if HAS_QT:
                 card_uvc, grid_uvc = _section("GC553G2 · USB / HDMI 2.1", "#38BDF8")
                 grid_uvc.setColumnStretch(0, 1)
 
-                self.lbl_gc553_status = QLabel("USB UVC (07ca:2553) · Click Refresh for AT/HDMI status")
+                self.lbl_gc553_status = QLabel(
+                    "USB UVC (07ca:2553) · Click Refresh for AT/HDMI status"
+                )
                 self.lbl_gc553_status.setObjectName("hintText")
                 self.lbl_gc553_status.setWordWrap(True)
                 grid_uvc.addWidget(self.lbl_gc553_status, 0, 0, 1, 2)
@@ -5128,7 +5475,8 @@ if HAS_QT:
                 self.btn_gc553_144.setObjectName("btnGhost")
                 self.btn_gc553_144.setFixedHeight(ui_theme.BUTTON_H)
                 self.btn_gc553_144.setToolTip(
-                    "Switches GC553G2 USB descriptor index to expose 4K120/144 MJPEG modes.")
+                    "Switches GC553G2 USB descriptor index to expose 4K120/144 MJPEG modes."
+                )
                 self.btn_gc553_144.clicked.connect(self._on_gc553_enable_high_fps)
                 btn_uvc_row.addWidget(self.btn_gc553_144)
 
@@ -5136,24 +5484,29 @@ if HAS_QT:
                 self.btn_gc553_60.setObjectName("btnGhost")
                 self.btn_gc553_60.setFixedHeight(ui_theme.BUTTON_H)
                 self.btn_gc553_60.setToolTip(
-                    "Restores GC553G2 default USB descriptor index 0 (60 Hz).")
+                    "Restores GC553G2 default USB descriptor index 0 (60 Hz)."
+                )
                 self.btn_gc553_60.clicked.connect(self._on_gc553_restore_60hz)
                 btn_uvc_row.addWidget(self.btn_gc553_60)
                 grid_uvc.addLayout(btn_uvc_row, 1, 0, 1, 2)
 
                 self.combo_gc553_preset = _shrinkable(QComboBox())
-                for label, key in [("HDMI 2.1 (4K144)", "2.1-144"), ("HDMI 2.1 (4K120)", "2.1-120"), ("HDMI 2.0", "2.0")]:
+                for label, key in [
+                    ("HDMI 2.1 (4K144)", "2.1-144"),
+                    ("HDMI 2.1 (4K120)", "2.1-120"),
+                    ("HDMI 2.0", "2.0"),
+                ]:
                     self.combo_gc553_preset.addItem(label, key)
                 self.combo_gc553_preset.activated.connect(self._on_gc553_hdmi_preset)
-                grid_uvc.addWidget(_stacked_field(
-                    "HDMI Preset", self.combo_gc553_preset), 2, 0, 1, 2)
+                grid_uvc.addWidget(
+                    _stacked_field("HDMI Preset", self.combo_gc553_preset), 2, 0, 1, 2
+                )
 
                 self.combo_gc553_edid = _shrinkable(QComboBox())
                 for label, key in [("Merge", "merge"), ("Copy", "copy"), ("Internal", "internal")]:
                     self.combo_gc553_edid.addItem(label, key)
                 self.combo_gc553_edid.activated.connect(self._on_gc553_edid_mode)
-                grid_uvc.addWidget(_stacked_field(
-                    "EDID Mode", self.combo_gc553_edid), 3, 0, 1, 2)
+                grid_uvc.addWidget(_stacked_field("EDID Mode", self.combo_gc553_edid), 3, 0, 1, 2)
 
                 self.chk_gc553_hdcp = QCheckBox("HDCP Detection")
                 self.chk_gc553_hdcp.toggled.connect(self._on_gc553_hdcp)
@@ -5173,8 +5526,9 @@ if HAS_QT:
                 ]:
                     self.combo_gc553_rgb.addItem(label, key)
                 self.combo_gc553_rgb.activated.connect(self._on_gc553_rgb)
-                grid_uvc.addWidget(_stacked_field(
-                    "LampArray RGB", self.combo_gc553_rgb), 6, 0, 1, 2)
+                grid_uvc.addWidget(
+                    _stacked_field("LampArray RGB", self.combo_gc553_rgb), 6, 0, 1, 2
+                )
 
                 lay_app.addWidget(card_uvc)
                 QTimer.singleShot(250, lambda: self._refresh_gc553_status(include_at=False))
@@ -5200,7 +5554,8 @@ if HAS_QT:
             self.chk_tray = QCheckBox("Close to System Tray")
             self.chk_tray.setToolTip(
                 "Closing with [X] hides the Console Hub window into the system "
-                "tray so it does not clutter Alt-Tab.")
+                "tray so it does not clutter Alt-Tab."
+            )
             self.chk_tray.setChecked(bool(self.saved_cfg.get("minimize_to_tray", True)))
             self.chk_tray.toggled.connect(lambda val: save_settings({"minimize_to_tray": val}))
             grid_app.addWidget(_toggle(self.chk_tray), 3, 0)
@@ -5208,49 +5563,47 @@ if HAS_QT:
             if self.vfio_mode:
                 self.chk_fullscreen.setToolTip(
                     "Starts in Cinema Fullscreen (embedded) or SDL Fullscreen (pop-out). "
-                    "Press F / F11 or double-click the video stage to toggle at runtime.")
-                self.chk_vsync.setToolTip(
-                    "Paces SDL2 presentation to the display refresh rate.")
+                    "Press F / F11 or double-click the video stage to toggle at runtime."
+                )
+                self.chk_vsync.setToolTip("Paces SDL2 presentation to the display refresh rate.")
                 self.chk_streamer.setToolTip(
                     "Clean feed: hides the on-screen stats overlay and the "
-                    "mouse cursor in the game window (Tab/'o' toggles at runtime).")
+                    "mouse cursor in the game window (Tab/'o' toggles at runtime)."
+                )
             lay_app.addWidget(card_app)
 
             # --- Reversible per-app LD_PRELOAD camera shortcuts -----------
-            card_camera, grid_camera = _section(
-                "APP CAMERA SHORTCUTS", "#5ED4B2")
+            card_camera, grid_camera = _section("APP CAMERA SHORTCUTS", "#5ED4B2")
             grid_camera.setColumnStretch(0, 1)
 
             self.app_camera_note = _hint(
                 "Create separate per-app launchers for OBS, Discord and "
                 "browsers, or run the installer with --with-preload. Each "
                 "shortcut sets LD_PRELOAD for one process; session-wide "
-                "LD_PRELOAD is never used.")
+                "LD_PRELOAD is never used."
+            )
             grid_camera.addWidget(self.app_camera_note, 0, 0)
 
             self.btn_app_shortcuts = QPushButton("App Camera Shortcuts…")
             self.btn_app_shortcuts.setObjectName("btnGhost")
             self.btn_app_shortcuts.setCursor(Qt.PointingHandCursor)
             self.btn_app_shortcuts.setFixedHeight(ui_theme.BUTTON_H)
-            self.btn_app_shortcuts.setSizePolicy(
-                QSizePolicy.Expanding, QSizePolicy.Fixed)
+            self.btn_app_shortcuts.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
             self.btn_app_shortcuts.setToolTip(
                 "Create reversible OBS/Discord/browser launchers that use the "
-                "module-free virtual camera.")
-            self.btn_app_shortcuts.clicked.connect(
-                self._open_app_shortcuts)
+                "module-free virtual camera."
+            )
+            self.btn_app_shortcuts.clicked.connect(self._open_app_shortcuts)
             grid_camera.addWidget(self.btn_app_shortcuts, 1, 0)
             if self.uvc_mode:
                 card_camera.setVisible(False)
             lay_app.addWidget(card_camera)
 
             # --- Background capture service ---------------------------------
-            card_integrations, grid_int = _section(
-                "BACKGROUND SERVICE", "#5ED4B2")
+            card_integrations, grid_int = _section("BACKGROUND SERVICE", "#5ED4B2")
             grid_int.setColumnStretch(0, 1)
 
-            self.lbl_background_service = QLabel(
-                "Checking background service…")
+            self.lbl_background_service = QLabel("Checking background service…")
             self.lbl_background_service.setObjectName("hintText")
             self.lbl_background_service.setWordWrap(True)
             grid_int.addWidget(self.lbl_background_service, 0, 0, 1, 2)
@@ -5264,20 +5617,20 @@ if HAS_QT:
                 button.setObjectName("btnGhost")
                 button.setCursor(Qt.PointingHandCursor)
                 button.setFixedHeight(ui_theme.BUTTON_H)
-                button.setSizePolicy(
-                    QSizePolicy.Expanding, QSizePolicy.Fixed)
+                button.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
                 return button
 
             self.btn_service_install = _service_button("Install")
             self.btn_service_install.setToolTip(
-                "Install a per-user systemd unit when the package did not "
-                "provide one.")
+                "Install a per-user systemd unit when the package did not provide one."
+            )
             self.btn_service_install.clicked.connect(self._service_install)
             service_grid.addWidget(self.btn_service_install, 0, 0)
 
             self.btn_service_enable = _service_button("Enable at Login")
             self.btn_service_enable.setToolTip(
-                "Enable the background capture service and start it now.")
+                "Enable the background capture service and start it now."
+            )
             self.btn_service_enable.clicked.connect(self._service_enable)
             service_grid.addWidget(self.btn_service_enable, 0, 1)
 
@@ -5295,10 +5648,9 @@ if HAS_QT:
 
             self.btn_service_uninstall = _service_button("Uninstall")
             self.btn_service_uninstall.setToolTip(
-                "Remove a user-installed unit. Package-owned units are left "
-                "to the package manager.")
-            self.btn_service_uninstall.clicked.connect(
-                self._service_uninstall)
+                "Remove a user-installed unit. Package-owned units are left to the package manager."
+            )
+            self.btn_service_uninstall.clicked.connect(self._service_uninstall)
             service_grid.addWidget(self.btn_service_uninstall, 2, 1)
 
             self.btn_service_logs = _service_button("View Service Logs")
@@ -5306,26 +5658,24 @@ if HAS_QT:
             service_grid.addWidget(self.btn_service_logs, 3, 0, 1, 2)
             grid_int.addLayout(service_grid, 1, 0, 1, 2)
 
-            self.chk_service_v4l2 = QCheckBox(
-                f"Service: publish to {V4L2_DEFAULT_DEVICE}")
+            self.chk_service_v4l2 = QCheckBox(f"Service: publish to {V4L2_DEFAULT_DEVICE}")
             self.chk_service_v4l2.setToolTip(
-                "Pass --v4l2 to the background engine when the v4l2loopback "
-                "node is available.")
+                "Pass --v4l2 to the background engine when the v4l2loopback node is available."
+            )
             self._service_v4l2_row = _toggle(self.chk_service_v4l2)
             grid_int.addWidget(self._service_v4l2_row, 2, 0, 1, 2)
 
-            self.chk_service_audio_tap = QCheckBox(
-                "Service: virtual audio track")
+            self.chk_service_audio_tap = QCheckBox("Service: virtual audio track")
             self.chk_service_audio_tap.setToolTip(
-                f"Publish clean HDMI audio to the '{AUDIO_TAP_NODE}' "
-                "PipeWire source for OBS.")
+                f"Publish clean HDMI audio to the '{AUDIO_TAP_NODE}' PipeWire source for OBS."
+            )
             grid_int.addWidget(_toggle(self.chk_service_audio_tap), 3, 0, 1, 2)
             # Shown for the GC573 only (_apply_card_profile).
 
-            self.chk_service_v4l2.toggled.connect(
-                lambda _checked: self._service_config_changed())
+            self.chk_service_v4l2.toggled.connect(lambda _checked: self._service_config_changed())
             self.chk_service_audio_tap.toggled.connect(
-                lambda _checked: self._service_config_changed())
+                lambda _checked: self._service_config_changed()
+            )
 
             if self.uvc_mode:
                 card_integrations.setVisible(False)
@@ -5347,7 +5697,8 @@ if HAS_QT:
             self.btn_diag_report.setCursor(Qt.PointingHandCursor)
             self.btn_diag_report.setToolTip(
                 "Copy engine, signal, routing and service details to the "
-                "clipboard for a bug report.")
+                "clipboard for a bug report."
+            )
             self.btn_diag_report.clicked.connect(self._copy_diagnostic_report)
             grid_diag.addWidget(self.btn_diag_report, 1, 0)
 
@@ -5357,7 +5708,8 @@ if HAS_QT:
             self.btn_run_doctor.setCursor(Qt.PointingHandCursor)
             self.btn_run_doctor.setToolTip(
                 "Run everlive-ctl doctor to check IOMMU, VFIO, permissions, "
-                "PipeWire, ffmpeg and binaries.")
+                "PipeWire, ffmpeg and binaries."
+            )
             self.btn_run_doctor.clicked.connect(self._run_doctor_diagnostics)
             grid_diag.addWidget(self.btn_run_doctor, 2, 0)
             lay_app.addWidget(card_diag)
@@ -5379,8 +5731,8 @@ if HAS_QT:
             initial_vol = int(self.saved_cfg.get("volume", 1.0) * 100)
 
             self.btn_mute = IconButton(
-                "volume", "Mute HDMI audio", size=ui_theme.BUTTON_H,
-                icon_size=16)
+                "volume", "Mute HDMI audio", size=ui_theme.BUTTON_H, icon_size=16
+            )
             self.btn_mute.clicked.connect(self.toggle_mute)
             b_layout.addWidget(self.btn_mute, 0, Qt.AlignVCenter)
 
@@ -5389,7 +5741,8 @@ if HAS_QT:
             self.slider_vol.setFixedWidth(140)
             self.slider_vol.setToolTip(
                 "Volume 0-150%. Note: Set console audio to 2-channel Linear "
-                "PCM (Stereo) to avoid buffer underruns.")
+                "PCM (Stereo) to avoid buffer underruns."
+            )
             self.slider_vol.setValue(initial_vol)
             self.slider_vol.valueChanged.connect(self.on_volume_changed)
             b_layout.addWidget(self.slider_vol, 0, Qt.AlignVCenter)
@@ -5402,15 +5755,17 @@ if HAS_QT:
 
             if self.vfio_mode:
                 self.btn_mute.setToolTip(
-                    "Mutes the SDL2 HDMI audio stream via PipeWire/PulseAudio.")
+                    "Mutes the SDL2 HDMI audio stream via PipeWire/PulseAudio."
+                )
                 self.slider_vol.setToolTip(
-                    "Sets the PipeWire volume of the userspace SDL2 HDMI audio stream.")
+                    "Sets the PipeWire volume of the userspace SDL2 HDMI audio stream."
+                )
 
             self.lbl_audio_fmt = StatusChip("No Audio", "idle")
             self.lbl_audio_fmt.setMinimumWidth(124)
             self.lbl_audio_fmt.setToolTip(
-                "Audio format detected by the userspace engine from the "
-                "IT6805 / SDL2 stream log.")
+                "Audio format detected by the userspace engine from the IT6805 / SDL2 stream log."
+            )
             b_layout.addWidget(self.lbl_audio_fmt, 0, Qt.AlignVCenter)
 
             self.chip_bar_capture = StatusChip("Standby • No Signal", "idle")
@@ -5434,8 +5789,8 @@ if HAS_QT:
                 else:
                     audio_str = f"ALSA ({self.streamer.adev})"
                 self.lbl_vdev = QLabel(
-                    f"V4L2 {self.streamer.vdev} · Audio {audio_str}",
-                    self.bottom_box)
+                    f"V4L2 {self.streamer.vdev} · Audio {audio_str}", self.bottom_box
+                )
                 hints_text = "F / F11 Fullscreen · Tab OSD · M Mute · H Re-sync"
             self.lbl_vdev.setObjectName("footerText")
             self.lbl_vdev.setVisible(False)
@@ -5447,22 +5802,26 @@ if HAS_QT:
             b_layout.addStretch(1)
 
             self.chk_popout = IconButton(
-                "external", "Pop-out video window", checkable=True,
-                size=ui_theme.BUTTON_H, icon_size=15)
+                "external",
+                "Pop-out video window",
+                checkable=True,
+                size=ui_theme.BUTTON_H,
+                icon_size=15,
+            )
             self.chk_popout.setToolTip(
                 "Pop the video out into a standalone SDL window. "
-                "Unchecked keeps the zero-latency embedded surface.")
-            self.chk_popout.setChecked(
-                bool(self.saved_cfg.get("popout_window", False)))
+                "Unchecked keeps the zero-latency embedded surface."
+            )
+            self.chk_popout.setChecked(bool(self.saved_cfg.get("popout_window", False)))
             self.chk_popout.toggled.connect(self.on_popout_toggled)
             b_layout.addWidget(self.chk_popout, 0, Qt.AlignVCenter)
 
             self.btn_cinema_fs = IconButton(
-                "maximize", "Cinema Fullscreen (F / F11)",
-                size=ui_theme.BUTTON_H, icon_size=15)
+                "maximize", "Cinema Fullscreen (F / F11)", size=ui_theme.BUTTON_H, icon_size=15
+            )
             self.btn_cinema_fs.setToolTip(
-                "Expand the embedded video stage to fullscreen "
-                "(F / F11 / double-click · Esc exits)")
+                "Expand the embedded video stage to fullscreen (F / F11 / double-click · Esc exits)"
+            )
             self.btn_cinema_fs.clicked.connect(self.toggle_cinema_fullscreen)
             b_layout.addWidget(self.btn_cinema_fs, 0, Qt.AlignVCenter)
 
@@ -5496,12 +5855,10 @@ if HAS_QT:
             sc_mute.activated.connect(self.toggle_mute)
             sc_osd = QShortcut(QKeySequence("Tab"), self)
             sc_osd.setContext(win_ctx)
-            sc_osd.activated.connect(
-                lambda: self.chk_osd.setChecked(not self.chk_osd.isChecked()))
+            sc_osd.activated.connect(lambda: self.chk_osd.setChecked(not self.chk_osd.isChecked()))
             sc_hdr = QShortcut(QKeySequence("H"), self)
             sc_hdr.setContext(win_ctx)
-            sc_hdr.activated.connect(
-                lambda: self.chk_hdr.setChecked(not self.chk_hdr.isChecked()))
+            sc_hdr.activated.connect(lambda: self.chk_hdr.setChecked(not self.chk_hdr.isChecked()))
             sc_fg = QShortcut(QKeySequence("G"), self)
             sc_fg.setContext(win_ctx)
             sc_fg.activated.connect(self._cycle_framegen)
@@ -5530,7 +5887,8 @@ if HAS_QT:
             sc_stats = QShortcut(QKeySequence("I"), self)
             sc_stats.setContext(win_ctx)
             sc_stats.activated.connect(
-                lambda: self.chk_osd.setChecked(not self.chk_osd.isChecked()))
+                lambda: self.chk_osd.setChecked(not self.chk_osd.isChecked())
+            )
             for seq in ("+", "="):
                 sc_vup = QShortcut(QKeySequence(seq), self)
                 sc_vup.setContext(win_ctx)
@@ -5548,8 +5906,7 @@ if HAS_QT:
             count = self.combo_osd_pos.count()
             if count <= 1:
                 return
-            self.combo_osd_pos.setCurrentIndex(
-                (self.combo_osd_pos.currentIndex() + 1) % count)
+            self.combo_osd_pos.setCurrentIndex((self.combo_osd_pos.currentIndex() + 1) % count)
 
         def _toggle_quicknav(self):
             if self._ipc is not None and self._ipc.connected:
@@ -5561,8 +5918,7 @@ if HAS_QT:
             count = self.combo_aspect.count()
             if count <= 1:
                 return
-            self.combo_aspect.setCurrentIndex(
-                (self.combo_aspect.currentIndex() + 1) % count)
+            self.combo_aspect.setCurrentIndex((self.combo_aspect.currentIndex() + 1) % count)
 
         def _cycle_scale(self):
             if not hasattr(self, "combo_scale"):
@@ -5570,14 +5926,12 @@ if HAS_QT:
             count = self.combo_scale.count()
             if count <= 1:
                 return
-            self.combo_scale.setCurrentIndex(
-                (self.combo_scale.currentIndex() + 1) % count)
+            self.combo_scale.setCurrentIndex((self.combo_scale.currentIndex() + 1) % count)
 
         def _step_volume(self, delta: int):
             if not hasattr(self, "slider_vol"):
                 return
-            self.slider_vol.setValue(
-                max(0, min(150, self.slider_vol.value() + int(delta))))
+            self.slider_vol.setValue(max(0, min(150, self.slider_vol.value() + int(delta))))
 
         def _cycle_framegen(self):
             if not hasattr(self, "combo_framegen"):
@@ -5589,8 +5943,7 @@ if HAS_QT:
             self.combo_framegen.setCurrentIndex(nxt)
 
         def _poll_hub_actions(self):
-            if not (self.vfio_mode and self.streamer is not None and
-                    self.streamer.is_running):
+            if not (self.vfio_mode and self.streamer is not None and self.streamer.is_running):
                 return
             self.streamer._read_vfio_log()
             actions = getattr(self.streamer, "_pending_hub_actions", None)
@@ -5630,8 +5983,9 @@ if HAS_QT:
             return super().eventFilter(obj, event)
 
         def keyPressEvent(self, event):
-            if (not event.isAutoRepeat() and
-                    not isinstance(QApplication.focusWidget(), QAbstractSpinBox)):
+            if not event.isAutoRepeat() and not isinstance(
+                QApplication.focusWidget(), QAbstractSpinBox
+            ):
                 key = event.key()
                 if key == Qt.Key_Escape:
                     if getattr(self, "_cinema_fullscreen", False):
@@ -5649,16 +6003,12 @@ if HAS_QT:
         # -----------------------------------------------------------------
         def on_ui_mode_changed(self, index_or_mode):
             mode = index_or_mode
-            if (hasattr(self, "combo_ui_mode")
-                    and isinstance(index_or_mode, int)):
-                mode = (self.combo_ui_mode.itemData(index_or_mode)
-                        or "simple")
+            if hasattr(self, "combo_ui_mode") and isinstance(index_or_mode, int):
+                mode = self.combo_ui_mode.itemData(index_or_mode) or "simple"
             self._apply_ui_mode(str(mode))
 
         def _toggle_ui_mode(self):
-            mode = ("advanced"
-                    if getattr(self, "ui_mode", "simple") == "simple"
-                    else "simple")
+            mode = "advanced" if getattr(self, "ui_mode", "simple") == "simple" else "simple"
             if hasattr(self, "combo_ui_mode"):
                 index = self.combo_ui_mode.findData(mode)
                 if index >= 0:
@@ -5680,11 +6030,9 @@ if HAS_QT:
                     self.combo_ui_mode.setCurrentIndex(index)
                     self.combo_ui_mode.blockSignals(False)
             if hasattr(self, "right_dock"):
-                self.right_dock.setVisible(
-                    advanced and not self._cinema_fullscreen)
+                self.right_dock.setVisible(advanced and not self._cinema_fullscreen)
             if hasattr(self, "telemetry_strip"):
-                self.telemetry_strip.setVisible(
-                    advanced and not self._cinema_fullscreen)
+                self.telemetry_strip.setVisible(advanced and not self._cinema_fullscreen)
             if hasattr(self, "btn_resync"):
                 self.btn_resync.setVisible(advanced)
             self._apply_responsive_chrome()
@@ -5696,27 +6044,25 @@ if HAS_QT:
             """Swap in compact header content before it starts clipping."""
             narrow = self.width() < HEADER_COMPACT_WIDTH
             if hasattr(self, "lbl_card_title"):
-                label = (getattr(self, "_card_short_label", "")
-                         if narrow
-                         else getattr(self, "_card_full_label", ""))
+                label = (
+                    getattr(self, "_card_short_label", "")
+                    if narrow
+                    else getattr(self, "_card_full_label", "")
+                )
                 if label:
                     self.lbl_card_title.setText(label)
             if hasattr(self, "top_bar"):
                 self.top_bar.setSpacing(6 if narrow else 8)
-                self.top_bar.setContentsMargins(
-                    12 if narrow else 16, 14,
-                    12 if narrow else 16, 14)
+                self.top_bar.setContentsMargins(12 if narrow else 16, 14, 12 if narrow else 16, 14)
             if hasattr(self, "lbl_hints"):
                 self.lbl_hints.setVisible(False)
             # The deck drops secondary readouts before they start clipping.
-            for attr in ("lbl_hero_signal", "lbl_drops_counter",
-                         "lbl_fg_status"):
+            for attr in ("lbl_hero_signal", "lbl_drops_counter", "lbl_fg_status"):
                 widget = getattr(self, attr, None)
                 if widget is not None:
                     widget.setVisible(not narrow)
             if hasattr(self, "lbl_kv_pclk"):
-                self.lbl_kv_pclk.setVisible(
-                    self.width() >= DECK_EDID_WIDTH)
+                self.lbl_kv_pclk.setVisible(self.width() >= DECK_EDID_WIDTH)
             self._refresh_header_labels()
             self._apply_capture_controls()
 
@@ -5728,7 +6074,8 @@ if HAS_QT:
 
         def _update_action_group_positions(self):
             buttons = [
-                button for button in (
+                button
+                for button in (
                     getattr(self, "btn_launch", None),
                     getattr(self, "btn_studio", None),
                     getattr(self, "btn_pip", None),
@@ -5758,14 +6105,13 @@ if HAS_QT:
                 self.btn_resync.set_icon("rotate")
                 self.btn_resync.setToolTip(
                     "Restart the userspace VFIO engine. HDMI hot-switching is automatic."
-                    if self.vfio_mode else
-                    "Trigger hardware HDMI handshake (HPD pulse) - also key 'H' in window")
+                    if self.vfio_mode
+                    else "Trigger hardware HDMI handshake (HPD pulse) - also key 'H' in window"
+                )
 
         def _compact_signal_text(self):
             """Compact bottom-bar badge: state or resolution + audio format."""
             live = getattr(self, "_live", None) or {}
-            audio = (self.lbl_audio_fmt.text()
-                     if hasattr(self, "lbl_audio_fmt") else "No Audio")
             if not live.get("locked"):
                 if getattr(self, "_remote", False):
                     return "Remote • No Signal", "accent"
@@ -5796,11 +6142,9 @@ if HAS_QT:
             text, tone = self._compact_signal_text()
             if self.chip_bar_capture.state_text() != text:
                 self.chip_bar_capture.set_state(text, tone)
-            width = (self.chip_bar_capture.fontMetrics().horizontalAdvance(text)
-                     + 34)
+            width = self.chip_bar_capture.fontMetrics().horizontalAdvance(text) + 34
             self.chip_bar_capture.setMinimumWidth(width)
-            self.chip_bar_capture.setSizePolicy(
-                QSizePolicy.Minimum, QSizePolicy.Fixed)
+            self.chip_bar_capture.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Fixed)
             self.chip_bar_capture.setVisible(True)
 
         def _apply_capture_controls(self):
@@ -5824,9 +6168,11 @@ if HAS_QT:
             show_launch = True
             if hasattr(self, "lbl_card_title"):
                 short = self.width() < HEADER_COMPACT_WIDTH
-                card_label = (getattr(self, "_card_short_label", "")
-                              if short
-                              else getattr(self, "_card_full_label", ""))
+                card_label = (
+                    getattr(self, "_card_short_label", "")
+                    if short
+                    else getattr(self, "_card_full_label", "")
+                )
                 if card_label:
                     self.lbl_card_title.setText(card_label)
             state = (label, active, show_launch, ui_mode, remote)
@@ -5855,8 +6201,7 @@ if HAS_QT:
             elif hasattr(self, "chk_quicknav_fs") and self.chk_quicknav_fs.isChecked():
                 mode = "card" if getattr(self, "_cinema_fullscreen", False) else "compact"
             self._ipc.set_osd_mode(mode)
-            active = bool(
-                getattr(self, "recorder", None) and self.recorder.is_recording)
+            active = bool(getattr(self, "recorder", None) and self.recorder.is_recording)
             self._ipc.set_recording(active)
             self._osd_recording_state = active
 
@@ -5864,11 +6209,12 @@ if HAS_QT:
             self._cinema_fullscreen = bool(enabled)
             self._sync_osd_mode()
             if hasattr(self, "btn_cinema_fs"):
-                self.btn_cinema_fs.set_icon(
-                    "minimize" if self._cinema_fullscreen else "maximize")
+                self.btn_cinema_fs.set_icon("minimize" if self._cinema_fullscreen else "maximize")
                 self.btn_cinema_fs.setToolTip(
-                    "Exit Cinema Fullscreen" if self._cinema_fullscreen
-                    else "Cinema Fullscreen (F / F11)")
+                    "Exit Cinema Fullscreen"
+                    if self._cinema_fullscreen
+                    else "Cinema Fullscreen (F / F11)"
+                )
             if self._cinema_fullscreen:
                 self.header_widget.setVisible(False)
                 self.telemetry_strip.setVisible(False)
@@ -5877,7 +6223,8 @@ if HAS_QT:
                 self.content_layout.setContentsMargins(0, 0, 0, 0)
                 self.content_layout.setSpacing(0)
                 self.video_stage_frame.setStyleSheet(
-                    "QFrame#videoStageFrame { background-color: #000000; border: none; border-radius: 0px; }")
+                    "QFrame#videoStageFrame { background-color: #000000; border: none; border-radius: 0px; }"
+                )
                 self.video_stage_frame.layout().setContentsMargins(0, 0, 0, 0)
                 if hasattr(self, "video_corner_overlay"):
                     self.video_corner_overlay.hide()
@@ -5892,8 +6239,7 @@ if HAS_QT:
                 self.video_stage_frame.layout().setContentsMargins(1, 1, 1, 1)
                 self.header_widget.setVisible(True)
                 self.bottom_box.setVisible(True)
-                self._apply_ui_mode(
-                    getattr(self, "ui_mode", "simple"), persist=False)
+                self._apply_ui_mode(getattr(self, "ui_mode", "simple"), persist=False)
                 self._update_video_corner_overlay()
                 self.video_host.setFocus()
 
@@ -5938,16 +6284,14 @@ if HAS_QT:
             outer = QRegion(0, 0, width, height)
             if radius:
                 path = QPainterPath()
-                path.addRoundedRect(
-                    QRectF(0, 0, width, height), radius, radius)
+                path.addRoundedRect(QRectF(0, 0, width, height), radius, radius)
                 inner = QRegion(path.toFillPolygon().toPolygon())
                 overlay.setMask(outer.subtracted(inner))
             else:
                 overlay.setMask(outer)
             overlay.show()
             overlay.raise_()
-            if getattr(self, "pip_host", None) is not None and \
-                    self.pip_host.isVisible():
+            if getattr(self, "pip_host", None) is not None and self.pip_host.isVisible():
                 self.pip_host.raise_()
 
         def _position_remote_card(self):
@@ -5956,17 +6300,19 @@ if HAS_QT:
             host = self.video_host.size()
             self.remote_card.move(
                 max(0, (host.width() - self.remote_card.width()) // 2),
-                max(0, (host.height() - self.remote_card.height()) // 2))
+                max(0, (host.height() - self.remote_card.height()) // 2),
+            )
 
         def _refresh_stage_overlay(self):
             if not hasattr(self, "video_standby_overlay"):
                 return
-            remote_detached = (
-                bool(getattr(self, "_remote", False))
-                and not bool(getattr(self, "_remote_docked", False)))
+            remote_detached = bool(getattr(self, "_remote", False)) and not bool(
+                getattr(self, "_remote_docked", False)
+            )
             if hasattr(self, "remote_card"):
                 self.remote_card.setVisible(
-                    remote_detached and not self._is_embedded_gaming_active())
+                    remote_detached and not self._is_embedded_gaming_active()
+                )
                 if self.remote_card.isVisible():
                     self._position_remote_card()
                     self.remote_card.raise_()
@@ -5981,16 +6327,21 @@ if HAS_QT:
             self.video_standby_overlay.setVisible(True)
             if self._launch_mode == "studio":
                 self.video_standby_overlay.set_messages(
-                    "STUDIO HEADLESS ACTIVE",
-                    "Publishing zero-copy video & audio to OBS / PipeWire")
-            elif self._launch_mode == "gaming" and hasattr(self, "chk_popout") and self.chk_popout.isChecked():
+                    "STUDIO HEADLESS ACTIVE", "Publishing zero-copy video & audio to OBS / PipeWire"
+                )
+            elif (
+                self._launch_mode == "gaming"
+                and hasattr(self, "chk_popout")
+                and self.chk_popout.isChecked()
+            ):
                 self.video_standby_overlay.set_messages(
                     "EXTERNAL POP-OUT ACTIVE",
-                    "Uncheck 'Pop-out Window' below to dock the stream back here")
+                    "Uncheck 'Pop-out Window' below to dock the stream back here",
+                )
             else:
                 self.video_standby_overlay.set_messages(
-                    "NO HDMI SIGNAL",
-                    "Waiting for console / input...")
+                    "NO HDMI SIGNAL", "Waiting for console / input..."
+                )
 
         def on_popout_toggled(self, checked: bool):
             save_settings({"popout_window": bool(checked)})
@@ -6000,16 +6351,20 @@ if HAS_QT:
             if self._launch_mode == "gaming" and self._ipc is not None and self._ipc.connected:
                 target_wid = 0 if checked else self._get_video_host_winid()
                 if self._ipc.set_mode("gaming", parent_winid=target_wid):
-                    print(f"[*] Live window dock switch -> {'pop-out' if checked else f'embedded (0x{target_wid:x})'}")
+                    print(
+                        f"[*] Live window dock switch -> {'pop-out' if checked else f'embedded (0x{target_wid:x})'}"
+                    )
             self._refresh_stage_overlay()
 
         def _set_launch_running(self, running: bool, mode: Optional[str] = None):
             if running:
                 self._launch_mode = mode or "gaming"
                 self._last_launch_mode = self._launch_mode
-                if (getattr(self, "btn_multiview", None) is not None
-                        and self.btn_multiview.isChecked()
-                        and self._mv_runner is None):
+                if (
+                    getattr(self, "btn_multiview", None) is not None
+                    and self.btn_multiview.isChecked()
+                    and self._mv_runner is None
+                ):
                     QTimer.singleShot(400, self._multiview_start)
                 QTimer.singleShot(600, self._webcam_start)
             else:
@@ -6024,29 +6379,33 @@ if HAS_QT:
             studio_idle_tip = (
                 "Runs the userspace engine headless and publishes native video & audio "
                 "to PipeWire, Userspace SHM (libgc570d-v4l2.so), and optional V4L2 for OBS/Discord."
-                if self.vfio_mode else
-                "Studio / headless mode requires the userspace VFIO engine.")
+                if self.vfio_mode
+                else "Studio / headless mode requires the userspace VFIO engine."
+            )
 
             if self._launch_mode == "studio":
                 self.btn_launch.set_icon("tower-broadcast")
                 self.btn_launch.setEnabled(True)
                 self.btn_launch.setToolTip(
                     "Studio Capture Active — click to open the gaming window "
-                    "without interrupting OBS")
+                    "without interrupting OBS"
+                )
                 self.btn_studio.set_icon("stop")
                 self.btn_studio.setEnabled(True)
                 self.btn_studio.setToolTip(
-                    "Stop the headless streamer and release the capture card.")
+                    "Stop the headless streamer and release the capture card."
+                )
             elif self._launch_mode == "gaming":
                 self.btn_launch.set_icon("stop")
                 self.btn_launch.setEnabled(True)
                 self.btn_launch.setToolTip(
-                    "Local Capture Active — click to stop the gaming session")
+                    "Local Capture Active — click to stop the gaming session"
+                )
                 self.btn_studio.set_icon("tower-broadcast")
                 self.btn_studio.setEnabled(self.vfio_mode)
                 self.btn_studio.setToolTip(
-                    "Switch to Studio (Headless)"
-                    if self.vfio_mode else studio_idle_tip)
+                    "Switch to Studio (Headless)" if self.vfio_mode else studio_idle_tip
+                )
             else:
                 self.btn_launch.set_icon("play")
                 self.btn_launch.setEnabled(True)
@@ -6061,15 +6420,18 @@ if HAS_QT:
                 if self._launch_mode == "studio":
                     self.lbl_pill.setText("● Live · Studio")
                     self.lbl_pill.setStyleSheet(
-                        "background-color: #122B26; color: #5ED4B2; border: 1px solid #24584B;")
+                        "background-color: #122B26; color: #5ED4B2; border: 1px solid #24584B;"
+                    )
                 elif self._launch_mode == "gaming":
                     self.lbl_pill.setText("● Live · Gaming")
                     self.lbl_pill.setStyleSheet(
-                        "background-color: #122B26; color: #5ED4B2; border: 1px solid #24584B;")
+                        "background-color: #122B26; color: #5ED4B2; border: 1px solid #24584B;"
+                    )
                 elif not self._remote:
                     self.lbl_pill.setText("○ Standby")
                     self.lbl_pill.setStyleSheet(
-                        "background-color: #1C192C; color: #ACA5C0; border: 1px solid #2A2540;")
+                        "background-color: #1C192C; color: #ACA5C0; border: 1px solid #2A2540;"
+                    )
             self._update_vdev_label()
             self._apply_capture_controls()
             self._update_tray_menu()
@@ -6085,17 +6447,19 @@ if HAS_QT:
             self.btn_launch.set_icon("play")
             self.btn_launch.setEnabled(True)
             self.btn_launch.setToolTip(
-                "Take Back Capture — ask the other session to release the card")
+                "Take Back Capture — ask the other session to release the card"
+            )
             self.btn_studio.set_icon("stop")
             self.btn_studio.setEnabled(True)
             self.btn_studio.setToolTip(
-                "Quit the paused engine instead of resuming it when the "
-                "other user finishes.")
+                "Quit the paused engine instead of resuming it when the other user finishes."
+            )
             self._refresh_header_labels()
             if hasattr(self, "lbl_pill"):
                 self.lbl_pill.setText("○ Paused")
                 self.lbl_pill.setStyleSheet(
-                    "background-color: #2B2212; color: #F5C84B; border: 1px solid #58431C;")
+                    "background-color: #2B2212; color: #F5C84B; border: 1px solid #58431C;"
+                )
 
         def _handoff_update(self) -> bool:
             """Track the paused marker; True while the paused view is shown."""
@@ -6118,7 +6482,8 @@ if HAS_QT:
                 self.lbl_hero_signal.setText("Capture Paused")
                 self.lbl_hero_meta.setText(
                     f"Capture card is in use by {state['holder']} • "
-                    "resumes automatically when they finish")
+                    "resumes automatically when they finish"
+                )
             if hasattr(self, "lbl_audio_fmt"):
                 self._set_audio_status("No Audio")
             return True
@@ -6127,13 +6492,11 @@ if HAS_QT:
             self._handoff_paused = None
             if self.streamer.is_running:
                 # Our own engine restarted in place; its control socket is new.
-                self._set_launch_running(
-                    True, self._launch_mode or self._last_launch_mode)
+                self._set_launch_running(True, self._launch_mode or self._last_launch_mode)
                 QTimer.singleShot(400, self._ipc_try_attach)
                 self._set_vfio_notice(
-                    "Capture Resumed",
-                    "The capture card is back with this session",
-                    seconds=5.0)
+                    "Capture Resumed", "The capture card is back with this session", seconds=5.0
+                )
             else:
                 self._set_launch_running(False)
 
@@ -6149,7 +6512,8 @@ if HAS_QT:
             self._set_vfio_notice(
                 "Taking Back Capture",
                 f"Asking {state['holder']} to release the capture card",
-                seconds=8.0)
+                seconds=8.0,
+            )
 
         def _handoff_stop_paused(self):
             state = self._handoff_paused
@@ -6168,8 +6532,7 @@ if HAS_QT:
             # SDL creates its sink-input only once the first HDMI audio
             # format arrives, so apply volume/mute twice.
             for delay in (1200, 3000):
-                QTimer.singleShot(
-                    delay, lambda: set_audio_volume(self.slider_vol.value()))
+                QTimer.singleShot(delay, lambda: set_audio_volume(self.slider_vol.value()))
                 QTimer.singleShot(delay, lambda: set_audio_mute(self.muted))
 
         def _check_audio_sink(self):
@@ -6177,9 +6540,8 @@ if HAS_QT:
             if hint:
                 print(f"[!] Audio: {hint}; the SDL2 stream will be silent.")
                 self._set_vfio_notice(
-                    "Audio Muted",
-                    hint.capitalize() + " — unmute the system output",
-                    seconds=4.0)
+                    "Audio Muted", hint.capitalize() + " — unmute the system output", seconds=4.0
+                )
 
         # -----------------------------------------------------------------
         # Background capture service & app camera shortcuts
@@ -6202,20 +6564,19 @@ if HAS_QT:
             if not has_node:
                 self.chk_service_v4l2.setToolTip(
                     f"{V4L2_DEFAULT_DEVICE} is not present. Use the "
-                    "module-free App Camera shortcuts instead.")
+                    "module-free App Camera shortcuts instead."
+                )
 
         def _service_config_changed(self):
-            v4l2 = (V4L2_DEFAULT_DEVICE
-                    if self.chk_service_v4l2.isChecked() else "")
-            tap = bool(self.chk_service_audio_tap.isChecked() and
-                       self.card_profile.model == MODEL_GC573)
+            v4l2 = V4L2_DEFAULT_DEVICE if self.chk_service_v4l2.isChecked() else ""
+            tap = bool(
+                self.chk_service_audio_tap.isChecked() and self.card_profile.model == MODEL_GC573
+            )
             args = service_manager.write_service_args(v4l2, tap)
-            message = ("Service engine arguments updated"
-                       + (f": {args}" if args else ": defaults"))
+            message = "Service engine arguments updated" + (f": {args}" if args else ": defaults")
             if self._background_service_active:
                 message += " · restart the service to apply"
-            self._set_vfio_notice(
-                "Background Service", message, seconds=6.0)
+            self._set_vfio_notice("Background Service", message, seconds=6.0)
 
         def _refresh_service_status(self):
             if self.uvc_mode:
@@ -6228,42 +6589,37 @@ if HAS_QT:
                 text += f"\n{status.detail}"
             self.lbl_background_service.setText(text)
             if status.active:
-                self.lbl_background_service.setStyleSheet(
-                    "color: #5ED4B2; font-size: 11px;")
-                self.lbl_card_title.setToolTip(
-                    f"Status: {status.label}")
+                self.lbl_background_service.setStyleSheet("color: #5ED4B2; font-size: 11px;")
+                self.lbl_card_title.setToolTip(f"Status: {status.label}")
             elif status.installed:
-                self.lbl_background_service.setStyleSheet(
-                    "color: #A8A1BC; font-size: 11px;")
-                if self.lbl_card_title.toolTip().startswith(
-                        "Status: Background service"):
+                self.lbl_background_service.setStyleSheet("color: #A8A1BC; font-size: 11px;")
+                if self.lbl_card_title.toolTip().startswith("Status: Background service"):
                     self.lbl_card_title.setToolTip("Status: Standby")
             else:
                 self.lbl_background_service.setStyleSheet(
-                    f"color: {ui_theme.WARN}; font-size: 11px;")
-                if self.lbl_card_title.toolTip().startswith(
-                        "Status: Background service"):
+                    f"color: {ui_theme.WARN}; font-size: 11px;"
+                )
+                if self.lbl_card_title.toolTip().startswith("Status: Background service"):
                     self.lbl_card_title.setToolTip("Status: Standby")
 
             self.btn_service_install.setEnabled(
-                bool(not status.installed and
-                     service_manager.systemd_available()))
-            self.btn_service_enable.setEnabled(
-                bool(status.installed and not status.enabled))
-            self.btn_service_disable.setEnabled(
-                bool(status.installed and status.enabled))
-            self.btn_service_start.setEnabled(
-                bool(status.installed and not status.active))
+                bool(not status.installed and service_manager.systemd_available())
+            )
+            self.btn_service_enable.setEnabled(bool(status.installed and not status.enabled))
+            self.btn_service_disable.setEnabled(bool(status.installed and status.enabled))
+            self.btn_service_start.setEnabled(bool(status.installed and not status.active))
             self.btn_service_stop.setEnabled(bool(status.active))
             user_unit = bool(
-                status.unit_path and
-                Path(status.unit_path).parent ==
-                Path(os.path.expanduser("~/.config/systemd/user")))
+                status.unit_path
+                and Path(status.unit_path).parent
+                == Path(os.path.expanduser("~/.config/systemd/user"))
+            )
             self.btn_service_uninstall.setEnabled(user_unit)
             self.btn_service_uninstall.setToolTip(
-                "Remove the user-installed unit." if user_unit else
-                "This unit is owned by the package; use Disable or your "
-                "package manager.")
+                "Remove the user-installed unit."
+                if user_unit
+                else "This unit is owned by the package; use Disable or your package manager."
+            )
 
         def _apply_service_action(self, title: str, action):
             ok, message = action()
@@ -6272,38 +6628,35 @@ if HAS_QT:
             return ok
 
         def _service_install(self):
-            self._apply_service_action(
-                "Background Service", service_manager.install_unit)
+            self._apply_service_action("Background Service", service_manager.install_unit)
 
         def _service_enable(self):
             if self.streamer.is_running and not self._background_service_active:
                 self._set_vfio_notice(
                     "Stop the Local Engine First",
-                    "The background service needs exclusive access to the card.")
+                    "The background service needs exclusive access to the card.",
+                )
                 return
-            if self._apply_service_action(
-                    "Background Service", service_manager.enable):
+            if self._apply_service_action("Background Service", service_manager.enable):
                 QTimer.singleShot(1200, self._ipc_try_attach)
 
         def _service_start(self):
             if self.streamer.is_running and not self._background_service_active:
                 self._set_vfio_notice(
                     "Stop the Local Engine First",
-                    "The background service needs exclusive access to the card.")
+                    "The background service needs exclusive access to the card.",
+                )
                 return
-            if self._apply_service_action(
-                    "Background Service", service_manager.start):
+            if self._apply_service_action("Background Service", service_manager.start):
                 QTimer.singleShot(1200, self._ipc_try_attach)
 
         def _service_stop(self):
-            if self._apply_service_action(
-                    "Background Service", service_manager.stop):
+            if self._apply_service_action("Background Service", service_manager.stop):
                 self._background_service_active = False
                 self._refresh_service_status()
 
         def _service_disable(self):
-            if self._apply_service_action(
-                    "Background Service", service_manager.disable):
+            if self._apply_service_action("Background Service", service_manager.disable):
                 self._background_service_active = False
                 self._refresh_service_status()
 
@@ -6314,12 +6667,12 @@ if HAS_QT:
                 "Remove the user-installed EverLive service unit?\n"
                 "The capture engine will no longer start at login.",
                 QMessageBox.Yes | QMessageBox.No,
-                QMessageBox.No)
+                QMessageBox.No,
+            )
             if answer != QMessageBox.Yes:
                 return
             self._background_service_active = False
-            self._apply_service_action(
-                "Background Service", service_manager.uninstall_unit)
+            self._apply_service_action("Background Service", service_manager.uninstall_unit)
 
         def _service_logs(self):
             dialog = QDialog(self)
@@ -6370,13 +6723,13 @@ if HAS_QT:
             lay.setSpacing(10)
 
             title = QLabel("Keyboard Shortcuts")
-            title.setStyleSheet(
-                f"color: {ui_theme.TEXT}; font-size: 15px; font-weight: 700;")
+            title.setStyleSheet(f"color: {ui_theme.TEXT}; font-size: 15px; font-weight: 700;")
             lay.addWidget(title)
 
             subtitle = QLabel(
                 "Hub shortcuts work while EverLive has focus. Engine-window "
-                "keys work when the video window has focus.")
+                "keys work when the video window has focus."
+            )
             subtitle.setObjectName("hintText")
             subtitle.setWordWrap(True)
             lay.addWidget(subtitle)
@@ -6422,6 +6775,7 @@ if HAS_QT:
 
         def _build_diagnostic_report(self) -> str:
             """Plain-text snapshot for bug reports; safe with partial state."""
+
             def _value(value, default="—"):
                 if value in (None, "", {}):
                     return default
@@ -6436,9 +6790,8 @@ if HAS_QT:
             chroma = live.get("chroma") or "—"
             audio = live.get("audio") or "No Audio"
             ipc_state = (
-                "connected"
-                if self._ipc is not None and self._ipc.connected
-                else "disconnected")
+                "connected" if self._ipc is not None and self._ipc.connected else "disconnected"
+            )
             service_state = getattr(service, "label", "unknown")
             unit_path = getattr(service, "unit_path", "") or "—"
 
@@ -6475,7 +6828,8 @@ if HAS_QT:
             self._set_vfio_notice(
                 "Diagnostic Report",
                 "Copied to the clipboard. Paste it into your bug report.",
-                seconds=4.0)
+                seconds=4.0,
+            )
             return report
 
         def _run_doctor_diagnostics(self):
@@ -6486,11 +6840,11 @@ if HAS_QT:
             try:
                 res = subprocess.run(
                     [ctl_bin, "doctor", "--verbose"],
-                    capture_output=True, text=True, timeout=6.0,
+                    capture_output=True,
+                    text=True,
+                    timeout=6.0,
                 )
-                output = (res.stdout or "") + (
-                    ("\n" + res.stderr) if res.stderr else ""
-                )
+                output = (res.stdout or "") + (("\n" + res.stderr) if res.stderr else "")
                 output = output.strip() or f"everlive-ctl exited with {res.returncode}"
             except (OSError, subprocess.SubprocessError) as exc:
                 output = f"Failed to run {ctl_bin} doctor: {exc}"
@@ -6534,23 +6888,26 @@ if HAS_QT:
                 return False
             self._set_vfio_notice(
                 "Background Service Active",
-                "Stop or disable the service in the System tab before "
-                "starting a local engine.",
-                seconds=8.0)
+                "Stop or disable the service in the System tab before starting a local engine.",
+                seconds=8.0,
+            )
             return True
 
         def _vfio_preflight(self) -> bool:
             if not self.vfio_mode:
                 self._set_vfio_notice(
                     "Userspace Engine Required",
-                    "Studio / virtual camera output needs the VFIO userspace engine")
+                    "Studio / virtual camera output needs the VFIO userspace engine",
+                )
                 return False
-            if not (os.path.isfile(self.streamer.streamer_bin) and
-                    os.access(self.streamer.streamer_bin, os.X_OK)):
+            if not (
+                os.path.isfile(self.streamer.streamer_bin)
+                and os.access(self.streamer.streamer_bin, os.X_OK)
+            ):
                 folder = os.path.basename(userd_dir(self.streamer.model))
                 self._set_vfio_notice(
-                    "Userspace Engine Missing",
-                    f"Build it with: make -C tools/{folder}")
+                    "Userspace Engine Missing", f"Build it with: make -C tools/{folder}"
+                )
                 return False
             if self._takeover_pending:
                 return True
@@ -6559,13 +6916,15 @@ if HAS_QT:
                     "Remote Session",
                     "Another streamer owns the capture card. Use 'Dock Video "
                     "Here' to attach its preview, or take over capture.",
-                    seconds=8.0)
+                    seconds=8.0,
+                )
                 return False
             if _vfio_streamer_running():
                 engine = os.path.basename(self.streamer.streamer_bin)
                 self._set_vfio_notice(
                     "Userspace Engine Active",
-                    f"An external {engine} instance already owns the device")
+                    f"An external {engine} instance already owns the device",
+                )
                 return False
             return True
 
@@ -6592,8 +6951,7 @@ if HAS_QT:
             self._remote = bool(connected and not is_local)
             if connected:
                 self._ipc_timer.start()
-                print(f"[IPC] Attached to running streamer "
-                      f"v{self._ipc.version or '?'}")
+                print(f"[IPC] Attached to running streamer v{self._ipc.version or '?'}")
                 if self._remote:
                     self._set_remote_ui(True)
                 self._sync_osd_mode()
@@ -6614,16 +6972,16 @@ if HAS_QT:
                 if hasattr(self, "lbl_pill"):
                     self.lbl_pill.setText("● Remote Session")
                     self.lbl_pill.setStyleSheet(
-                        "background-color: #122B26; color: #5ED4B2; border: 1px solid #24584B;")
+                        "background-color: #122B26; color: #5ED4B2; border: 1px solid #24584B;"
+                    )
                 self.btn_launch.set_icon("tower-broadcast")
                 self.btn_launch.setEnabled(True)
                 self.btn_launch.setToolTip(
-                    "Remote Session Active — use Take Back Capture in the "
-                    "viewport to dock it here.")
+                    "Remote Session Active — use Take Back Capture in the viewport to dock it here."
+                )
                 self.btn_studio.set_icon("tower-broadcast")
                 self.btn_studio.setEnabled(False)
-                self.btn_studio.setToolTip(
-                    "The external engine already owns the capture card.")
+                self.btn_studio.setToolTip("The external engine already owns the capture card.")
                 self._update_action_group_positions()
                 # The LED, volume and aspect controls stay live: they now talk
                 # to the running engine over the control socket.
@@ -6633,7 +6991,8 @@ if HAS_QT:
                     "Remote Session",
                     "Attached to the userspace streamer that owns the card — "
                     "click 'Dock Video Here' for the preview",
-                    seconds=6.0)
+                    seconds=6.0,
+                )
                 self._apply_capture_controls()
                 self._refresh_stage_overlay()
             else:
@@ -6643,22 +7002,26 @@ if HAS_QT:
 
         def _remote_dock(self):
             """Attach the external engine's SDL window to the Hub viewport."""
-            if (not self._remote or self._remote_docked or
-                    self._ipc is None or not self._ipc.connected):
+            if (
+                not self._remote
+                or self._remote_docked
+                or self._ipc is None
+                or not self._ipc.connected
+            ):
                 return
             parent_wid = self._target_parent_winid()
             if parent_wid < 0:
                 parent_wid = 0
             self._dock_pending_until = time.time() + 3.0
-            if not self._ipc.set_mode_async("gaming", parent_wid,
-                                            self._on_dock_reply):
+            if not self._ipc.set_mode_async("gaming", parent_wid, self._on_dock_reply):
                 self._dock_pending_until = 0.0
                 self._remote_takeover("Control socket closed while docking")
                 return
             self._set_vfio_notice(
                 "Docking Video",
                 "Attaching the running capture engine to the Hub viewport…",
-                seconds=3.0)
+                seconds=3.0,
+            )
 
         def _on_dock_reply(self, message: Dict):
             if not isinstance(message, dict):
@@ -6667,8 +7030,11 @@ if HAS_QT:
             result = message.get("result") or {}
             ok = isinstance(result, dict) and bool(result.get("ok"))
             if isinstance(error, dict) or not ok:
-                reason = (error.get("message") if isinstance(error, dict)
-                          else "engine rejected the docking request")
+                reason = (
+                    error.get("message")
+                    if isinstance(error, dict)
+                    else "engine rejected the docking request"
+                )
                 print(f"[!] mode.set failed: {reason}")
                 self._dock_pending_until = 0.0
                 self._remote_takeover(reason)
@@ -6682,12 +7048,13 @@ if HAS_QT:
             if hasattr(self, "btn_launch"):
                 self.btn_launch.set_icon("compress")
                 self.btn_launch.setToolTip(
-                    "Close Preview — detach the video and keep the engine "
-                    "capturing headless.")
+                    "Close Preview — detach the video and keep the engine capturing headless."
+                )
             self._set_vfio_notice(
                 "Video Docked",
                 "Capture kept running — DMA, OBS and audio are uninterrupted",
-                seconds=5.0)
+                seconds=5.0,
+            )
             print("[*] Remote engine docked into the Hub viewport")
 
         def _remote_undock(self):
@@ -6701,12 +7068,14 @@ if HAS_QT:
                 self.btn_launch.set_icon("display")
                 self.btn_launch.setToolTip(
                     "Dock Video Here — attach the running capture engine to "
-                    "the Hub viewport without interrupting DMA, OBS or audio.")
+                    "the Hub viewport without interrupting DMA, OBS or audio."
+                )
             self._refresh_stage_overlay()
             self._set_vfio_notice(
                 "Preview Closed",
                 "The external engine keeps capturing headless for OBS",
-                seconds=5.0)
+                seconds=5.0,
+            )
 
         def _remote_takeover(self, reason: str = ""):
             """Stop the external engine and restart capture inside the Hub."""
@@ -6717,9 +7086,9 @@ if HAS_QT:
             self._dock_pending_until = 0.0
             self._set_vfio_notice(
                 "Taking Over Capture",
-                ((reason + ". ") if reason else "") +
-                "Restarting the engine in the Hub…",
-                seconds=6.0)
+                ((reason + ". ") if reason else "") + "Restarting the engine in the Hub…",
+                seconds=6.0,
+            )
             print(f"[*] Taking over capture: {reason or 'dock unavailable'}")
             QTimer.singleShot(50, self._stop_remote_engine)
 
@@ -6748,9 +7117,8 @@ if HAS_QT:
                 self._ipc.close()
             if _vfio_streamer_running():
                 self._set_vfio_notice(
-                    "Handover Failed",
-                    "The external engine still owns the VFIO device",
-                    seconds=8.0)
+                    "Handover Failed", "The external engine still owns the VFIO device", seconds=8.0
+                )
                 return
             self.start_gaming_screen()
 
@@ -6763,12 +7131,10 @@ if HAS_QT:
             self._remote_status = status
             remote_headless = bool(status.get("headless"))
             if self._remote and not self.streamer.is_running:
-                if (self._dock_pending_until and
-                        time.time() > self._dock_pending_until):
+                if self._dock_pending_until and time.time() > self._dock_pending_until:
                     self._dock_pending_until = 0.0
                     if remote_headless:
-                        self._remote_takeover(
-                            "Engine could not open a preview window")
+                        self._remote_takeover("Engine could not open a preview window")
                         return
                 if self._remote_docked and remote_headless:
                     self._remote_docked = False
@@ -6778,10 +7144,10 @@ if HAS_QT:
                         self.btn_launch.setToolTip(
                             "Dock Video Here — attach the running capture "
                             "engine to the Hub viewport without interrupting "
-                            "DMA, OBS or audio.")
+                            "DMA, OBS or audio."
+                        )
                     self._refresh_stage_overlay()
-            self._update_framegen_status(status.get("framegen") or {},
-                                         remote_headless)
+            self._update_framegen_status(status.get("framegen") or {}, remote_headless)
             signal_info = status.get("signal") or {}
             video = status.get("video") or {}
             audio = status.get("audio") or {}
@@ -6802,30 +7168,31 @@ if HAS_QT:
                 self.lbl_hero_signal.setText(
                     f"{signal_info.get('width', 0)} × "
                     f"{signal_info.get('height', 0)}{interlace} @ "
-                    f"{signal_info.get('rate_hz', 0.0):.2f} Hz")
+                    f"{signal_info.get('rate_hz', 0.0):.2f} Hz"
+                )
                 parts = [
                     f"{video.get('fps', 0.0):.1f} FPS",
-                    f"ring {video.get('ring_buffers', 0)}/"
-                    f"{video.get('ring_channels', 0)}ch",
+                    f"ring {video.get('ring_buffers', 0)}/{video.get('ring_channels', 0)}ch",
                 ]
                 if audio.get("label"):
                     parts.append(audio["label"])
                 if v4l2.get("configured"):
-                    parts.append(
-                        f"V4L2 {v4l2.get('width', 0)}×{v4l2.get('height', 0)}")
+                    parts.append(f"V4L2 {v4l2.get('width', 0)}×{v4l2.get('height', 0)}")
                 self.lbl_hero_meta.setText(" • ".join(parts))
                 if hasattr(self, "lbl_kv_color"):
                     hdr_state = self._kv_hdr_text("HDR Tonemap", "SDR / Bypass")
                     self.lbl_kv_color.setText(f"YUV 4:2:2 · {hdr_state}")
                 if hasattr(self, "lbl_kv_pclk"):
-                    self.lbl_kv_pclk.setText(self._kv_link_text(
-                        f"Ring {video.get('ring_buffers', 0)}/{video.get('ring_channels', 0)}ch"))
+                    self.lbl_kv_pclk.setText(
+                        self._kv_link_text(
+                            f"Ring {video.get('ring_buffers', 0)}/{video.get('ring_channels', 0)}ch"
+                        )
+                    )
                 if hasattr(self, "lbl_kv_audio"):
                     self.lbl_kv_audio.setText(audio.get("label") or "HDMI LPCM")
             else:
                 self.lbl_hero_signal.setText("No HDMI Signal")
-                self.lbl_hero_meta.setText(
-                    "Remote streamer running • waiting for input")
+                self.lbl_hero_meta.setText("Remote streamer running • waiting for input")
             self._update_telemetry_cards(status)
             self._refresh_stage_overlay()
 
@@ -6845,8 +7212,9 @@ if HAS_QT:
                 self.lbl_vol.setText(f"{pct}%")
 
             muted = bool(audio.get("muted"))
-            if (muted != self.muted and
-                    time.monotonic() >= getattr(self, "_mute_pending_until", 0.0)):
+            if muted != self.muted and time.monotonic() >= getattr(
+                self, "_mute_pending_until", 0.0
+            ):
                 self._set_mute_visual(muted)
 
             aspect = status.get("aspect")
@@ -6866,18 +7234,15 @@ if HAS_QT:
                     self.combo_scale.blockSignals(False)
 
             layout = (audio or {}).get("layout")
-            if (hasattr(self, "combo_audio_channels") and
-                    layout in AUDIO_CHANNEL_KEYS):
+            if hasattr(self, "combo_audio_channels") and layout in AUDIO_CHANNEL_KEYS:
                 idx = self.combo_audio_channels.findData(layout)
-                if (idx >= 0 and
-                        idx != self.combo_audio_channels.currentIndex()):
+                if idx >= 0 and idx != self.combo_audio_channels.currentIndex():
                     self.combo_audio_channels.blockSignals(True)
                     self.combo_audio_channels.setCurrentIndex(idx)
                     self.combo_audio_channels.blockSignals(False)
 
             osd = status.get("osd") or {}
-            if (isinstance(osd.get("enabled"), bool) and
-                    osd["enabled"] != self.chk_osd.isChecked()):
+            if isinstance(osd.get("enabled"), bool) and osd["enabled"] != self.chk_osd.isChecked():
                 self.chk_osd.blockSignals(True)
                 self.chk_osd.setChecked(osd["enabled"])
                 self.chk_osd.blockSignals(False)
@@ -6910,7 +7275,7 @@ if HAS_QT:
                         self.combo_framegen.blockSignals(False)
 
                 if hasattr(self, "chk_fg_dedup") and raw_mode in ("30to60", "60to120"):
-                    dedup_val = (raw_mode == "30to60")
+                    dedup_val = raw_mode == "30to60"
                     if dedup_val != self.chk_fg_dedup.isChecked():
                         self.chk_fg_dedup.blockSignals(True)
                         self.chk_fg_dedup.setChecked(dedup_val)
@@ -6949,8 +7314,7 @@ if HAS_QT:
                 # is no separate standby daemon to hand the colour back to.
                 # Cards without LEDs have nothing to restore.
                 return
-            mode = load_settings().get("led_mode",
-                                       self.saved_cfg.get("led_mode"))
+            mode = load_settings().get("led_mode", self.saved_cfg.get("led_mode"))
             if not isinstance(mode, int) or not 0 <= mode <= 9:
                 mode = 4
             # If the streamer failed before its handoff there may be no
@@ -6977,7 +7341,9 @@ if HAS_QT:
                     return True
                 ok = set_vfio_led(mode)
                 if self.streamer.is_running:
-                    print("[*] LED colour saved; the active userspace stream keeps cyan until it exits.")
+                    print(
+                        "[*] LED colour saved; the active userspace stream keeps cyan until it exits."
+                    )
                 return ok
             return write_led_mode(mode)
 
@@ -7006,9 +7372,7 @@ if HAS_QT:
             color = LED_COLORS.get(mode)
             if not color or len(color) != 7:
                 return False
-            return self._ipc.set_led(int(color[1:3], 16),
-                                     int(color[3:5], 16),
-                                     int(color[5:7], 16))
+            return self._ipc.set_led(int(color[1:3], 16), int(color[3:5], 16), int(color[5:7], 16))
 
         def toggle_stream(self):
             if self._switch_pending:
@@ -7058,8 +7422,7 @@ if HAS_QT:
                 return
 
             # A remote engine owns the card: swap only its presentation layer.
-            if (self._remote and self._ipc is not None and
-                    self._ipc.connected):
+            if self._remote and self._ipc is not None and self._ipc.connected:
                 if target == "gaming":
                     self._remote_dock()
                 else:
@@ -7068,8 +7431,7 @@ if HAS_QT:
 
             # Fast path: the engine swaps its presentation layer in place, so
             # VFIO stays bound and the DMA ring / OBS feed never stop.
-            if (self._ipc is not None and self._ipc.connected and
-                    self.streamer.is_running):
+            if self._ipc is not None and self._ipc.connected and self.streamer.is_running:
                 mode = "gaming" if target == "gaming" else "headless"
                 parent_wid = self._target_parent_winid() if target == "gaming" else None
                 if self._ipc.set_mode(mode, parent_winid=parent_wid):
@@ -7080,13 +7442,15 @@ if HAS_QT:
                         self._vfio_volume_applies = 0
                         self._set_vfio_notice(
                             "Studio Mode Active",
-                            "Output switched live - DMA ring and OBS feed "
-                            "uninterrupted", seconds=6.0)
+                            "Output switched live - DMA ring and OBS feed uninterrupted",
+                            seconds=6.0,
+                        )
                     else:
                         self._set_vfio_notice(
                             "Gaming Screen Opened",
                             "Output switched live - capture kept running",
-                            seconds=6.0)
+                            seconds=6.0,
+                        )
                     print(f"[*] Live mode switch to {target} (no restart)")
                     return
 
@@ -7107,14 +7471,14 @@ if HAS_QT:
                 self._set_vfio_notice(
                     "Switching to Studio",
                     "Closing the gaming window; the OBS feed keeps running",
-                    seconds=5.0)
+                    seconds=5.0,
+                )
             else:
                 self.btn_launch.set_icon("rotate")
                 self.btn_launch.setToolTip("Switching to Gaming…")
                 self._set_vfio_notice(
-                    "Switching to Gaming Screen",
-                    "Opening the interactive SDL2 window",
-                    seconds=5.0)
+                    "Switching to Gaming Screen", "Opening the interactive SDL2 window", seconds=5.0
+                )
             QTimer.singleShot(250, lambda: self._handoff_launch(target))
 
         def _handoff_launch(self, target: str):
@@ -7139,9 +7503,8 @@ if HAS_QT:
             if timed_out:
                 print("[!] Mode switch timed out; the previous streamer still owns the card.")
                 self._set_vfio_notice(
-                    "Handover Failed",
-                    "Previous streamer still owns the VFIO device",
-                    seconds=8.0)
+                    "Handover Failed", "Previous streamer still owns the VFIO device", seconds=8.0
+                )
                 return
 
             if target == "studio":
@@ -7152,10 +7515,12 @@ if HAS_QT:
         def _browse_recording_dir(self):
             current = (
                 self.saved_cfg.get("rec_dir", "").strip()
-                or everlive_recorder.default_recording_dir())
+                or everlive_recorder.default_recording_dir()
+            )
             os.makedirs(current, exist_ok=True)
             chosen = QFileDialog.getExistingDirectory(
-                self, "Select Recording Output Folder", current)
+                self, "Select Recording Output Folder", current
+            )
             if not chosen:
                 return
             save_settings({"rec_dir": chosen})
@@ -7167,7 +7532,8 @@ if HAS_QT:
         def _open_recording_dir(self):
             folder = (
                 self.saved_cfg.get("rec_dir", "").strip()
-                or everlive_recorder.default_recording_dir())
+                or everlive_recorder.default_recording_dir()
+            )
             os.makedirs(folder, exist_ok=True)
             QDesktopServices.openUrl(QUrl.fromLocalFile(folder))
 
@@ -7176,27 +7542,25 @@ if HAS_QT:
             status = (
                 self._remote_status
                 if isinstance(getattr(self, "_remote_status", None), dict)
-                else {})
-            signal_d = (
-                status.get("signal")
-                if isinstance(status.get("signal"), dict) else {})
-            video_d = (
-                status.get("video")
-                if isinstance(status.get("video"), dict) else {})
+                else {}
+            )
+            signal_d = status.get("signal") if isinstance(status.get("signal"), dict) else {}
+            video_d = status.get("video") if isinstance(status.get("video"), dict) else {}
             m = getattr(self.streamer, "_vfio_metrics", {}) or {}
             live = getattr(self, "_live", None)
             if not isinstance(live, dict):
                 live = {}
 
-            if (int(video_d.get("output_width") or 0) >= 320 and
-                    int(video_d.get("output_height") or 0) >= 240):
+            if (
+                int(video_d.get("output_width") or 0) >= 320
+                and int(video_d.get("output_height") or 0) >= 240
+            ):
                 w = int(video_d["output_width"])
                 h = int(video_d["output_height"])
             elif int(m.get("out_w") or 0) >= 320 and int(m.get("out_h") or 0) >= 240:
                 w = int(m["out_w"])
                 h = int(m["out_h"])
-            elif (int(signal_d.get("width") or 0) >= 320 and
-                  int(signal_d.get("height") or 0) >= 240):
+            elif int(signal_d.get("width") or 0) >= 320 and int(signal_d.get("height") or 0) >= 240:
                 w = int(signal_d["width"])
                 h = int(signal_d["height"])
             else:
@@ -7213,8 +7577,7 @@ if HAS_QT:
                 except (TypeError, ValueError):
                     pass
             else:
-                fps_m = re.search(
-                    r"([0-9]+(?:\.[0-9]+)?)", str(live.get("framerate") or ""))
+                fps_m = re.search(r"([0-9]+(?:\.[0-9]+)?)", str(live.get("framerate") or ""))
                 if fps_m:
                     val = float(fps_m.group(1))
                     if val >= 20.0:
@@ -7256,14 +7619,15 @@ if HAS_QT:
             ready = [c for c in cards if c["mode"] == "vfio"][:3]
             skipped = [card_display_name(c) for c in cards if c["mode"] != "vfio"]
             if not ready:
-                detail = ("No other capture card is installed." if not cards else
-                          f"{', '.join(skipped)} not bound to vfio-pci; "
-                          "run ./play.sh --all once.")
+                detail = (
+                    "No other capture card is installed."
+                    if not cards
+                    else f"{', '.join(skipped)} not bound to vfio-pci; run ./play.sh --all once."
+                )
                 self._set_vfio_notice("Multiview", detail, seconds=8.0)
                 return
             if not os.environ.get("DISPLAY"):
-                self._set_vfio_notice(
-                    "Multiview", "Embedding needs X11 or XWayland.", seconds=8.0)
+                self._set_vfio_notice("Multiview", "Embedding needs X11 or XWayland.", seconds=8.0)
                 return
 
             volumes = load_settings().get("multiview_volumes", {})
@@ -7285,9 +7649,9 @@ if HAS_QT:
 
             runner = everlive_multi.MultiCardRunner(
                 ready,
-                parent_winids={pci: t.host_winid()
-                               for pci, t in self._mv_tiles.items()},
-                silent_playback=True)
+                parent_winids={pci: t.host_winid() for pci, t in self._mv_tiles.items()},
+                silent_playback=True,
+            )
             for pci, tile in self._mv_tiles.items():
                 runner.set_volume(pci, tile.slider_vol.value())
             started = runner.start_engines()
@@ -7297,7 +7661,8 @@ if HAS_QT:
                 self._set_vfio_notice(
                     "Multiview Failed",
                     "No engine started; see ~/.config/everlive/multi/.",
-                    seconds=8.0)
+                    seconds=8.0,
+                )
                 return
             self._mv_runner = runner
             self._mv_timer.start()
@@ -7323,7 +7688,8 @@ if HAS_QT:
         def _ensure_cam(self):
             if getattr(self, "_cam", None) is None:
                 self._cam = everlive_cam.CameraBridge(
-                    log_path=os.path.join(CONFIG_DIR, "webcam.log"))
+                    log_path=os.path.join(CONFIG_DIR, "webcam.log")
+                )
 
         def _pip_settings(self) -> dict:
             """PiP settings as the Hub shows them.
@@ -7337,10 +7703,12 @@ if HAS_QT:
             btn = getattr(self, "btn_pip", None)
             if btn is not None:
                 cfg["pip_enabled"] = btn.isChecked()
-            for key, name in (("pip_device", "combo_pip_device"),
-                              ("pip_mode", "combo_pip_mode"),
-                              ("pip_corner", "combo_pip_corner"),
-                              ("pip_size", "combo_pip_size")):
+            for key, name in (
+                ("pip_device", "combo_pip_device"),
+                ("pip_mode", "combo_pip_mode"),
+                ("pip_corner", "combo_pip_corner"),
+                ("pip_size", "combo_pip_size"),
+            ):
                 combo = getattr(self, name, None)
                 if combo is not None and combo.currentIndex() >= 0:
                     cfg[key] = combo.currentData()
@@ -7349,8 +7717,7 @@ if HAS_QT:
         def on_pip_toggled(self, enabled: bool):
             enabled = bool(enabled)
             save_settings({"pip_enabled": enabled})
-            for control in (getattr(self, "btn_pip", None),
-                            getattr(self, "chk_pip", None)):
+            for control in (getattr(self, "btn_pip", None), getattr(self, "chk_pip", None)):
                 if control is not None and control.isChecked() != enabled:
                     control.blockSignals(True)
                     control.setChecked(enabled)
@@ -7376,8 +7743,7 @@ if HAS_QT:
             if not cfg["pip_enabled"] or self._launch_mode is None:
                 return
             if not self._cam.start(str(cfg["pip_device"]), str(cfg["pip_mode"])):
-                self._set_vfio_notice(
-                    "Webcam Unavailable", self._cam.last_error, seconds=6.0)
+                self._set_vfio_notice("Webcam Unavailable", self._cam.last_error, seconds=6.0)
                 return
             self._cam_timer.start()
             self._webcam_update_preview()
@@ -7399,7 +7765,8 @@ if HAS_QT:
                 self._set_vfio_notice(
                     "Webcam Stopped",
                     f"The webcam bridge exited; see {self._cam.log_path}.",
-                    seconds=6.0)
+                    seconds=6.0,
+                )
                 return
             self._webcam_update_preview()
 
@@ -7424,8 +7791,7 @@ if HAS_QT:
                 else:
                     host.hide()
                     if self._cam.last_error:
-                        self._set_vfio_notice(
-                            "Webcam Preview", self._cam.last_error, seconds=6.0)
+                        self._set_vfio_notice("Webcam Preview", self._cam.last_error, seconds=6.0)
 
         def _position_pip(self):
             host = getattr(self, "pip_host", None)
@@ -7442,8 +7808,11 @@ if HAS_QT:
             cfg = self._pip_settings()
             x, y, w, h = everlive_recorder.pip_geometry(
                 everlive_recorder.PipOverlay(
-                    corner=str(cfg["pip_corner"]), size_pct=int(cfg["pip_size"])),
-                pic_w, pic_h)
+                    corner=str(cfg["pip_corner"]), size_pct=int(cfg["pip_size"])
+                ),
+                pic_w,
+                pic_h,
+            )
             host.setGeometry(pic_x + x, pic_y + y, w, h)
             if host.isVisible():
                 host.raise_()
@@ -7452,18 +7821,23 @@ if HAS_QT:
             """The PiP for the main recording, or None when it is off."""
             if not (self._cam.running and self._pip_settings()["pip_enabled"]):
                 return None
-            pip = everlive_cam.pip_overlay(
-                self._pip_settings(), self._cam.preload_library)
+            pip = everlive_cam.pip_overlay(self._pip_settings(), self._cam.preload_library)
             if plan.source == "window" and self.pip_host.isVisible():
                 # The window grab already holds the (smaller, scaled)
                 # preview; draw the full-quality camera exactly over it.
                 ratio = self.video_host.devicePixelRatioF() or 1.0
                 local = self.pip_host.geometry().translated(
-                    -self.video_host.x(), -self.video_host.y())
-                pip = dataclasses.replace(pip, rect=(
-                    int(local.x() * ratio), int(local.y() * ratio),
-                    int(local.width() * ratio) & ~1,
-                    int(local.height() * ratio) & ~1))
+                    -self.video_host.x(), -self.video_host.y()
+                )
+                pip = dataclasses.replace(
+                    pip,
+                    rect=(
+                        int(local.x() * ratio),
+                        int(local.y() * ratio),
+                        int(local.width() * ratio) & ~1,
+                        int(local.height() * ratio) & ~1,
+                    ),
+                )
             return pip
 
         def _on_camera_control_changed(self, ctrl_name: str, value: int):
@@ -7474,13 +7848,18 @@ if HAS_QT:
                 widgets["exposure_time_absolute"].setEnabled(value == 1)
             elif ctrl_name == "white_balance_automatic" and "white_balance_temperature" in widgets:
                 widgets["white_balance_temperature"].setEnabled(not bool(value))
-            elif ctrl_name in ("focus_automatic_continuous", "focus_auto") and "focus_absolute" in widgets:
+            elif (
+                ctrl_name in ("focus_automatic_continuous", "focus_auto")
+                and "focus_absolute" in widgets
+            ):
                 widgets["focus_absolute"].setEnabled(not bool(value))
 
         def _reset_camera_controls(self):
             dev = self.combo_pip_device.currentData() or ""
             if everlive_cam.reset_camera_controls(dev):
-                self._set_vfio_notice("Camera Controls", "Reset camera hardware controls to defaults.", seconds=4.0)
+                self._set_vfio_notice(
+                    "Camera Controls", "Reset camera hardware controls to defaults.", seconds=4.0
+                )
             self._refresh_camera_controls()
 
         def _refresh_camera_controls(self):
@@ -7496,7 +7875,9 @@ if HAS_QT:
             dev = self.combo_pip_device.currentData() or ""
             ctrls = everlive_cam.query_camera_controls(dev)
             if not ctrls:
-                lbl = QLabel("No hardware V4L2 controls available for this camera (or camera disconnected).")
+                lbl = QLabel(
+                    "No hardware V4L2 controls available for this camera (or camera disconnected)."
+                )
                 lbl.setObjectName("hintText")
                 lbl.setWordWrap(True)
                 self._cam_ctrl_layout.addWidget(lbl, 0, 0, 1, 2)
@@ -7532,7 +7913,9 @@ if HAS_QT:
                 slider.setSingleStep(max(1, int(info.get("step", 1))))
                 slider.setValue(int(info.get("value", 0)))
                 slider.valueChanged.connect(lambda v, lv=lbl_val: lv.setText(str(v)))
-                slider.sliderReleased.connect(lambda n=name, s=slider: self._on_camera_control_changed(n, s.value()))
+                slider.sliderReleased.connect(
+                    lambda n=name, s=slider: self._on_camera_control_changed(n, s.value())
+                )
                 lay.addWidget(slider)
                 self._cam_ctrl_widgets[name] = slider
                 return w
@@ -7548,8 +7931,7 @@ if HAS_QT:
                 lay.addWidget(control)
                 return box
 
-            def _camera_toggle(text: str, checked: bool, on_toggle,
-                               tooltip: str = ""):
+            def _camera_toggle(text: str, checked: bool, on_toggle, tooltip: str = ""):
                 """Wrap a dynamic camera checkbox in a Hub ToggleRow."""
                 row = ToggleRow(text, "", self._cam_ctrl_container)
                 chk = QCheckBox(row)
@@ -7584,12 +7966,25 @@ if HAS_QT:
                 if idx >= 0:
                     cb.setCurrentIndex(idx)
                 cb.currentIndexChanged.connect(
-                    lambda *_, c=cb: self._on_camera_control_changed("auto_exposure", c.currentData()))
+                    lambda *_, c=cb: self._on_camera_control_changed(
+                        "auto_exposure", c.currentData()
+                    )
+                )
                 exp_lay.addWidget(_field_box("Exposure Mode", cb), exp_row, 0, 1, 2)
                 exp_row += 1
 
             if "exposure_time_absolute" in ctrls:
-                exp_lay.addWidget(_slider_row("exposure_time_absolute", "Shutter Speed / Exposure", ctrls["exposure_time_absolute"]), exp_row, 0, 1, 2)
+                exp_lay.addWidget(
+                    _slider_row(
+                        "exposure_time_absolute",
+                        "Shutter Speed / Exposure",
+                        ctrls["exposure_time_absolute"],
+                    ),
+                    exp_row,
+                    0,
+                    1,
+                    2,
+                )
                 auto_val = ctrls.get("auto_exposure", {}).get("value", 3)
                 if "exposure_time_absolute" in self._cam_ctrl_widgets:
                     self._cam_ctrl_widgets["exposure_time_absolute"].setEnabled(auto_val == 1)
@@ -7601,9 +7996,11 @@ if HAS_QT:
                     "Dynamic Framerate in Low Light",
                     bool(info.get("value", 1)),
                     lambda checked: self._on_camera_control_changed(
-                        "exposure_dynamic_framerate", int(checked)),
+                        "exposure_dynamic_framerate", int(checked)
+                    ),
                     "When disabled, camera maintains full target FPS even in "
-                    "dimmer light (lower latency)")
+                    "dimmer light (lower latency)",
+                )
                 exp_lay.addWidget(chk_dyn, exp_row, 0, 1, 2)
                 exp_row += 1
 
@@ -7623,7 +8020,10 @@ if HAS_QT:
                 if idx >= 0:
                     cb_flk.setCurrentIndex(idx)
                 cb_flk.currentIndexChanged.connect(
-                    lambda *_, c=cb_flk: self._on_camera_control_changed("power_line_frequency", c.currentData()))
+                    lambda *_, c=cb_flk: self._on_camera_control_changed(
+                        "power_line_frequency", c.currentData()
+                    )
+                )
                 exp_lay.addWidget(_field_box("Anti-Flicker", cb_flk), exp_row, 1)
             exp_row += 1
 
@@ -7631,7 +8031,17 @@ if HAS_QT:
             row += 1
 
             # 2. Focus & Framing Group
-            if any(k in ctrls for k in ("focus_automatic_continuous", "focus_auto", "focus_absolute", "zoom_absolute", "pan_absolute", "tilt_absolute")):
+            if any(
+                k in ctrls
+                for k in (
+                    "focus_automatic_continuous",
+                    "focus_auto",
+                    "focus_absolute",
+                    "zoom_absolute",
+                    "pan_absolute",
+                    "tilt_absolute",
+                )
+            ):
                 foc_group = QGroupBox("FOCUS && FRAMING")
                 foc_group.setObjectName("cameraGroup")
                 foc_lay = QGridLayout(foc_group)
@@ -7639,29 +8049,53 @@ if HAS_QT:
                 foc_lay.setSpacing(8)
                 foc_row = 0
 
-                af_key = "focus_automatic_continuous" if "focus_automatic_continuous" in ctrls else "focus_auto" if "focus_auto" in ctrls else None
+                af_key = (
+                    "focus_automatic_continuous"
+                    if "focus_automatic_continuous" in ctrls
+                    else "focus_auto"
+                    if "focus_auto" in ctrls
+                    else None
+                )
                 if af_key:
                     chk_af = _camera_toggle(
                         "Continuous Auto Focus",
                         bool(ctrls[af_key].get("value", 1)),
-                        lambda checked, k=af_key:
-                            self._on_camera_control_changed(k, int(checked)))
+                        lambda checked, k=af_key: self._on_camera_control_changed(k, int(checked)),
+                    )
                     foc_lay.addWidget(chk_af, foc_row, 0, 1, 2)
                     foc_row += 1
 
                 if "focus_absolute" in ctrls:
-                    foc_lay.addWidget(_slider_row("focus_absolute", "Manual Focus", ctrls["focus_absolute"]), foc_row, 0, 1, 2)
+                    foc_lay.addWidget(
+                        _slider_row("focus_absolute", "Manual Focus", ctrls["focus_absolute"]),
+                        foc_row,
+                        0,
+                        1,
+                        2,
+                    )
                     if af_key and "focus_absolute" in self._cam_ctrl_widgets:
-                        self._cam_ctrl_widgets["focus_absolute"].setEnabled(not bool(ctrls[af_key].get("value", 1)))
+                        self._cam_ctrl_widgets["focus_absolute"].setEnabled(
+                            not bool(ctrls[af_key].get("value", 1))
+                        )
                     foc_row += 1
 
                 if "zoom_absolute" in ctrls:
-                    foc_lay.addWidget(_slider_row("zoom_absolute", "Digital Zoom", ctrls["zoom_absolute"]), foc_row, 0, 1, 2)
+                    foc_lay.addWidget(
+                        _slider_row("zoom_absolute", "Digital Zoom", ctrls["zoom_absolute"]),
+                        foc_row,
+                        0,
+                        1,
+                        2,
+                    )
                     foc_row += 1
 
                 if "pan_absolute" in ctrls and "tilt_absolute" in ctrls:
-                    foc_lay.addWidget(_slider_row("pan_absolute", "Pan", ctrls["pan_absolute"]), foc_row, 0)
-                    foc_lay.addWidget(_slider_row("tilt_absolute", "Tilt", ctrls["tilt_absolute"]), foc_row, 1)
+                    foc_lay.addWidget(
+                        _slider_row("pan_absolute", "Pan", ctrls["pan_absolute"]), foc_row, 0
+                    )
+                    foc_lay.addWidget(
+                        _slider_row("tilt_absolute", "Tilt", ctrls["tilt_absolute"]), foc_row, 1
+                    )
                     foc_row += 1
 
                 self._cam_ctrl_layout.addWidget(foc_group, row, 0, 1, 2)
@@ -7680,30 +8114,65 @@ if HAS_QT:
                     "Auto White Balance",
                     bool(ctrls["white_balance_automatic"].get("value", 1)),
                     lambda checked: self._on_camera_control_changed(
-                        "white_balance_automatic", int(checked)))
+                        "white_balance_automatic", int(checked)
+                    ),
+                )
                 col_lay.addWidget(chk_wb, col_row, 0, 1, 2)
                 col_row += 1
 
             if "white_balance_temperature" in ctrls:
-                col_lay.addWidget(_slider_row("white_balance_temperature", "Color Temperature (Kelvin)", ctrls["white_balance_temperature"]), col_row, 0, 1, 2)
-                if "white_balance_automatic" in ctrls and "white_balance_temperature" in self._cam_ctrl_widgets:
-                    self._cam_ctrl_widgets["white_balance_temperature"].setEnabled(not bool(ctrls["white_balance_automatic"].get("value", 1)))
+                col_lay.addWidget(
+                    _slider_row(
+                        "white_balance_temperature",
+                        "Color Temperature (Kelvin)",
+                        ctrls["white_balance_temperature"],
+                    ),
+                    col_row,
+                    0,
+                    1,
+                    2,
+                )
+                if (
+                    "white_balance_automatic" in ctrls
+                    and "white_balance_temperature" in self._cam_ctrl_widgets
+                ):
+                    self._cam_ctrl_widgets["white_balance_temperature"].setEnabled(
+                        not bool(ctrls["white_balance_automatic"].get("value", 1))
+                    )
                 col_row += 1
 
             if "brightness" in ctrls:
-                col_lay.addWidget(_slider_row("brightness", "Brightness", ctrls["brightness"]), col_row, 0)
+                col_lay.addWidget(
+                    _slider_row("brightness", "Brightness", ctrls["brightness"]), col_row, 0
+                )
             if "contrast" in ctrls:
-                col_lay.addWidget(_slider_row("contrast", "Contrast", ctrls["contrast"]), col_row, 1)
+                col_lay.addWidget(
+                    _slider_row("contrast", "Contrast", ctrls["contrast"]), col_row, 1
+                )
             col_row += 1
 
             if "saturation" in ctrls:
-                col_lay.addWidget(_slider_row("saturation", "Saturation", ctrls["saturation"]), col_row, 0)
+                col_lay.addWidget(
+                    _slider_row("saturation", "Saturation", ctrls["saturation"]), col_row, 0
+                )
             if "sharpness" in ctrls:
-                col_lay.addWidget(_slider_row("sharpness", "Sharpness", ctrls["sharpness"]), col_row, 1)
+                col_lay.addWidget(
+                    _slider_row("sharpness", "Sharpness", ctrls["sharpness"]), col_row, 1
+                )
             col_row += 1
 
             if "backlight_compensation" in ctrls:
-                col_lay.addWidget(_slider_row("backlight_compensation", "Backlight Compensation", ctrls["backlight_compensation"]), col_row, 0, 1, 2)
+                col_lay.addWidget(
+                    _slider_row(
+                        "backlight_compensation",
+                        "Backlight Compensation",
+                        ctrls["backlight_compensation"],
+                    ),
+                    col_row,
+                    0,
+                    1,
+                    2,
+                )
                 col_row += 1
 
             self._cam_ctrl_layout.addWidget(col_group, row, 0, 1, 2)
@@ -7750,8 +8219,7 @@ if HAS_QT:
                 if not sess.alive:
                     tile.set_state("Engine stopped (see ~/.config/everlive/multi/)")
                     continue
-                w, h, fps, locked = everlive_multi.signal_geometry(
-                    sess.status(timeout=0.2))
+                w, h, fps, locked = everlive_multi.signal_geometry(sess.status(timeout=0.2))
                 state = f"{w}×{h} @ {fps:.0f}" if locked else "No signal"
                 rec = ""
                 for src in sess.sources:
@@ -7760,8 +8228,8 @@ if HAS_QT:
                 tile.set_state(state, rec)
             if not alive:
                 self._set_vfio_notice(
-                    "Multiview", "The other cards' engines have exited.",
-                    seconds=6.0)
+                    "Multiview", "The other cards' engines have exited.", seconds=6.0
+                )
                 self._multiview_stop()
                 if getattr(self, "btn_multiview", None) is not None:
                     self.btn_multiview.blockSignals(True)
@@ -7772,12 +8240,16 @@ if HAS_QT:
             def _combo(name, default):
                 combo = getattr(self, name, None)
                 return (combo.currentData() if combo is not None else None) or default
+
             self._mv_runner.configure_recording(
-                rec_dir=(self.saved_cfg.get("rec_dir", "").strip()
-                         or everlive_recorder.default_recording_dir()),
+                rec_dir=(
+                    self.saved_cfg.get("rec_dir", "").strip()
+                    or everlive_recorder.default_recording_dir()
+                ),
                 encoder=_combo("combo_rec_encoder", "auto"),
                 quality=_combo("combo_rec_quality", "high"),
-                container=_combo("combo_rec_format", "mkv"))
+                container=_combo("combo_rec_format", "mkv"),
+            )
 
         def _sync_recording_ui(self):
             active = bool(getattr(self, "recorder", None) and self.recorder.is_recording)
@@ -7792,10 +8264,11 @@ if HAS_QT:
             if hasattr(self, "btn_record"):
                 self.btn_record.set_icon(
                     "stop" if active else "record",
-                    color=ui_theme.ON_ACCENT if active else ui_theme.DANGER)
+                    color=ui_theme.ON_ACCENT if active else ui_theme.DANGER,
+                )
                 self.btn_record.setToolTip(
-                    "Stop Video Recording (Ctrl+R)" if active
-                    else "Start Video Recording (Ctrl+R)")
+                    "Stop Video Recording (Ctrl+R)" if active else "Start Video Recording (Ctrl+R)"
+                )
                 if bool(self.btn_record.property("recording")) != active:
                     self.btn_record.setProperty("recording", active)
                     self.btn_record.style().unpolish(self.btn_record)
@@ -7807,16 +8280,20 @@ if HAS_QT:
             if hasattr(self, "lbl_rec_status"):
                 if active and plan is not None:
                     self.lbl_rec_status.setText(
-                        f"● {self.recorder.format_elapsed()} · {plan.fps} fps")
-                    self.lbl_rec_status.setStyleSheet(
-                        "color: #FF6B7A; font-weight: 700;")
+                        f"● {self.recorder.format_elapsed()} · {plan.fps} fps"
+                    )
+                    self.lbl_rec_status.setStyleSheet("color: #FF6B7A; font-weight: 700;")
                 else:
                     self.lbl_rec_status.setText("Standby")
                     self.lbl_rec_status.setStyleSheet("")
 
             for attr in (
-                "combo_rec_fps", "combo_rec_source", "combo_rec_encoder",
-                "combo_rec_audio", "combo_rec_format", "combo_rec_quality",
+                "combo_rec_fps",
+                "combo_rec_source",
+                "combo_rec_encoder",
+                "combo_rec_audio",
+                "combo_rec_format",
+                "combo_rec_quality",
             ):
                 w = getattr(self, attr, None)
                 if w is not None:
@@ -7832,14 +8309,12 @@ if HAS_QT:
                     self._sync_recording_ui()
                     if self.recorder.last_error:
                         self._set_vfio_notice(
-                            "Recording Error",
-                            self.recorder.last_error,
-                            seconds=8.0)
+                            "Recording Error", self.recorder.last_error, seconds=8.0
+                        )
                     else:
                         self._set_vfio_notice(
-                            "Recording Stopped",
-                            "Capture writer exited cleanly.",
-                            seconds=5.0)
+                            "Recording Stopped", "Capture writer exited cleanly.", seconds=5.0
+                        )
                 else:
                     self._sync_recording_ui()
 
@@ -7854,7 +8329,8 @@ if HAS_QT:
                 return True
             shm_alive = any(
                 os.path.exists(f"/dev/shm/{m}_v4l2_shm")
-                for m in (MODEL_GC573, MODEL_GC570D, MODEL_HWSUHD))
+                for m in (MODEL_GC573, MODEL_GC570D, MODEL_HWSUHD)
+            )
             if self.vfio_mode and not (
                 self.streamer.is_running
                 or self._remote
@@ -7864,14 +8340,13 @@ if HAS_QT:
                 self._set_vfio_notice(
                     "Capture Inactive",
                     "Start Gaming or Studio first before recording.",
-                    seconds=5.0)
+                    seconds=5.0,
+                )
                 return False
 
             w, h, src_fps = self._recording_geometry_and_fps()
             fg_cfg = self._framegen_config()
-            win_id = (
-                self._get_video_host_winid()
-                if self._is_embedded_gaming_active() else None)
+            win_id = self._get_video_host_winid() if self._is_embedded_gaming_active() else None
             win_rect = None
             if win_id is not None and hasattr(self, "video_host"):
                 try:
@@ -7887,31 +8362,33 @@ if HAS_QT:
                 except Exception:
                     win_rect = None
             preload_lib = (
-                app_integrations.find_preload_library(self.card_profile)
-                if self.vfio_mode else None)
+                app_integrations.find_preload_library(self.card_profile) if self.vfio_mode else None
+            )
             duo_inp = (
                 self.combo_duo_input.currentData()
                 if hasattr(self, "combo_duo_input")
-                else self.saved_cfg.get("duo_input", 0))
+                else self.saved_cfg.get("duo_input", 0)
+            )
             rec_audio = (
                 self.combo_rec_audio.currentData()
                 if hasattr(self, "combo_rec_audio")
-                else self.saved_cfg.get("rec_audio", "everlive"))
+                else self.saved_cfg.get("rec_audio", "everlive")
+            )
             audio_tap_active = bool(
-                self.vfio_mode and hasattr(self, "chk_audio_tap")
-                and self.chk_audio_tap.isChecked())
+                self.vfio_mode and hasattr(self, "chk_audio_tap") and self.chk_audio_tap.isChecked()
+            )
             audio_source = everlive_recorder.resolve_pulse_monitor(
                 audio_tap_active=audio_tap_active,
                 audio_tap_node=AUDIO_TAP_NODE,
                 audio_mode=rec_audio or "everlive",
                 model=self.model,
-                duo_input=int(duo_inp or 0))
+                duo_input=int(duo_inp or 0),
+            )
             out_dir = (
                 self.saved_cfg.get("rec_dir", "").strip()
-                or everlive_recorder.default_recording_dir())
-            v4l2_dev = (
-                None if self.vfio_mode
-                else getattr(self.streamer, "vdev", None))
+                or everlive_recorder.default_recording_dir()
+            )
+            v4l2_dev = None if self.vfio_mode else getattr(self.streamer, "vdev", None)
 
             plan_args = dict(
                 output_dir=out_dir,
@@ -7924,22 +8401,30 @@ if HAS_QT:
                 height=h,
                 source_fps=src_fps,
                 fps_setting=(
-                    self.combo_rec_fps.currentData()
-                    if hasattr(self, "combo_rec_fps") else "auto"),
+                    self.combo_rec_fps.currentData() if hasattr(self, "combo_rec_fps") else "auto"
+                ),
                 source_setting=(
                     self.combo_rec_source.currentData()
-                    if hasattr(self, "combo_rec_source") else "auto"),
+                    if hasattr(self, "combo_rec_source")
+                    else "auto"
+                ),
                 framegen_mode=fg_cfg.get("framegen_mode", "off"),
                 fg_multiplier=int(fg_cfg.get("fg_multiplier", 2)),
                 encoder_setting=(
                     self.combo_rec_encoder.currentData()
-                    if hasattr(self, "combo_rec_encoder") else "auto"),
+                    if hasattr(self, "combo_rec_encoder")
+                    else "auto"
+                ),
                 quality_setting=(
                     self.combo_rec_quality.currentData()
-                    if hasattr(self, "combo_rec_quality") else "high"),
+                    if hasattr(self, "combo_rec_quality")
+                    else "high"
+                ),
                 container_format=(
                     self.combo_rec_format.currentData()
-                    if hasattr(self, "combo_rec_format") else "mkv"),
+                    if hasattr(self, "combo_rec_format")
+                    else "mkv"
+                ),
                 window_id=win_id,
                 window_rect=win_rect,
                 audio_source=audio_source,
@@ -7960,7 +8445,11 @@ if HAS_QT:
                         self.model,
                         getattr(self.streamer, "hw_info", {}).get("pci") or "card",
                         int(duo_inp or 0) if self.duo_mode else 0,
-                        stamp, plan.fps, plan_args["container_format"]))
+                        stamp,
+                        plan.fps,
+                        plan_args["container_format"],
+                    ),
+                )
 
             ok, msg = self.recorder.start(plan)
             self._rec_was_active = ok
@@ -7976,7 +8465,8 @@ if HAS_QT:
                 self._set_vfio_notice(
                     "Recording Started",
                     f"{plan.width}×{plan.height} @ {plan.fps} FPS ({plan.encoder}) → {os.path.basename(plan.output_path)}{more}",
-                    seconds=6.0)
+                    seconds=6.0,
+                )
             else:
                 self._set_vfio_notice("Recording Failed", msg, seconds=8.0)
             return ok
@@ -7990,8 +8480,8 @@ if HAS_QT:
             self._rec_was_active = False
             self._sync_recording_ui()
             self._set_vfio_notice(
-                "Recording Saved" if ok else "Recording Stopped",
-                msg, seconds=6.0)
+                "Recording Saved" if ok else "Recording Stopped", msg, seconds=6.0
+            )
 
         def _stop_stream(self):
             self._multiview_stop()
@@ -8036,16 +8526,17 @@ if HAS_QT:
                 if aspect not in ASPECT_KEYS:
                     aspect = "auto"
                 want_osd = self.chk_osd.isChecked()
-                osd_pos = normalize_osd_position(
-                    self.combo_osd_pos.currentData() or "top")
+                osd_pos = normalize_osd_position(self.combo_osd_pos.currentData() or "top")
                 want_isolated_rec_tap = (
                     not self.duo_mode
                     and hasattr(self, "combo_rec_audio")
-                    and self.combo_rec_audio.currentData() == "everlive")
+                    and self.combo_rec_audio.currentData() == "everlive"
+                )
                 audio_tap = (
                     AUDIO_TAP_NODE
                     if (self.chk_audio_tap.isChecked() or want_isolated_rec_tap)
-                    else None)
+                    else None
+                )
                 want_hdr = self.chk_hdr.isChecked()
                 hdr_exposure = float(self.spin_hdr_exposure.value())
                 scale_mode = self.combo_scale.currentData() or "fit"
@@ -8060,22 +8551,25 @@ if HAS_QT:
                         "Module-Free Mode",
                         f"{V4L2_DEFAULT_DEVICE} absent — running pure userspace "
                         "(SDL2 + PipeWire / Userspace SHM)",
-                        seconds=4.0)
+                        seconds=4.0,
+                    )
 
-                save_settings({
-                    "fullscreen": want_fullscreen,
-                    "vsync": want_vsync,
-                    "streamer_mode": want_streamer,
-                    "v4l2_loopback": want_v4l2,
-                    "aspect_ratio": aspect,
-                    "osd_enabled": want_osd,
-                    "osd_position": osd_pos,
-                    "audio_tap": self.chk_audio_tap.isChecked(),
-                    "hdr_tonemap": want_hdr,
-                    "hdr_exposure": hdr_exposure,
-                    "scale_mode": scale_mode,
-                    **fg_cfg,
-                })
+                save_settings(
+                    {
+                        "fullscreen": want_fullscreen,
+                        "vsync": want_vsync,
+                        "streamer_mode": want_streamer,
+                        "v4l2_loopback": want_v4l2,
+                        "aspect_ratio": aspect,
+                        "osd_enabled": want_osd,
+                        "osd_position": osd_pos,
+                        "audio_tap": self.chk_audio_tap.isChecked(),
+                        "hdr_tonemap": want_hdr,
+                        "hdr_exposure": hdr_exposure,
+                        "scale_mode": scale_mode,
+                        **fg_cfg,
+                    }
+                )
                 self.streamer.aspect = aspect
                 parent_wid = self._target_parent_winid()
                 if parent_wid > 0 and hasattr(self, "video_standby_overlay"):
@@ -8102,7 +8596,8 @@ if HAS_QT:
                     fg_flow_scale=fg_cfg["fg_flow_scale"],
                     fg_perf_mode=fg_cfg["fg_perf_mode"],
                     fg_low_latency=fg_cfg["fg_low_latency"],
-                    parent_winid=parent_wid)
+                    parent_winid=parent_wid,
+                )
                 if success:
                     self._set_launch_running(True, "gaming")
                     if getattr(self.streamer, "_stopped_duo_service", False):
@@ -8119,7 +8614,8 @@ if HAS_QT:
                     self._refresh_stage_overlay()
                     self._set_vfio_notice(
                         "Userspace Engine Failed",
-                        "See ~/.config/everlive/streamer.log for the hardware error")
+                        "See ~/.config/everlive/streamer.log for the hardware error",
+                    )
                     self._restore_service_after_failed_start()
                     QTimer.singleShot(300, self._restore_led_after_stream)
                 return
@@ -8130,17 +8626,23 @@ if HAS_QT:
             is_vsync = self.chk_vsync.isChecked()
             is_streamer = self.chk_streamer.isChecked()
             engine = "mpv" if self.streamer.force_mpv else "native"
-            save_settings({
-                "preset": preset,
-                "volume": vol,
-                "fullscreen": is_fs,
-                "vsync": is_vsync,
-                "streamer_mode": is_streamer,
-                "engine": engine,
-            })
+            save_settings(
+                {
+                    "preset": preset,
+                    "volume": vol,
+                    "fullscreen": is_fs,
+                    "vsync": is_vsync,
+                    "streamer_mode": is_streamer,
+                    "engine": engine,
+                }
+            )
             success = self.streamer.start(
-                preset_name=preset, fullscreen=is_fs, volume=vol,
-                vsync=is_vsync, streamer_mode=is_streamer)
+                preset_name=preset,
+                fullscreen=is_fs,
+                volume=vol,
+                vsync=is_vsync,
+                streamer_mode=is_streamer,
+            )
             if success:
                 self._set_launch_running(True, "gaming")
                 set_audio_volume(self.slider_vol.value())
@@ -8160,12 +8662,15 @@ if HAS_QT:
                 return
 
             want_v4l2 = self.chk_v4l2.isChecked()
-            v4l2_device = V4L2_DEFAULT_DEVICE if (want_v4l2 and os.path.exists(V4L2_DEFAULT_DEVICE)) else None
+            v4l2_device = (
+                V4L2_DEFAULT_DEVICE if (want_v4l2 and os.path.exists(V4L2_DEFAULT_DEVICE)) else None
+            )
             if want_v4l2 and not v4l2_device:
                 self._set_vfio_notice(
                     "Module-Free Studio",
                     f"{V4L2_DEFAULT_DEVICE} absent — publishing to PipeWire & Userspace SHM",
-                    seconds=4.0)
+                    seconds=4.0,
+                )
 
             aspect = self.combo_aspect.currentData() or "auto"
             if aspect not in ASPECT_KEYS:
@@ -8173,11 +8678,13 @@ if HAS_QT:
             want_isolated_rec_tap = (
                 not self.duo_mode
                 and hasattr(self, "combo_rec_audio")
-                and self.combo_rec_audio.currentData() == "everlive")
+                and self.combo_rec_audio.currentData() == "everlive"
+            )
             audio_tap = (
                 AUDIO_TAP_NODE
                 if (self.chk_audio_tap.isChecked() or want_isolated_rec_tap)
-                else None)
+                else None
+            )
             want_hdr = self.chk_hdr.isChecked()
             hdr_exposure = float(self.spin_hdr_exposure.value())
             scale_mode = self.combo_scale.currentData() or "fit"
@@ -8186,15 +8693,17 @@ if HAS_QT:
             vol = self.slider_vol.value() / 100.0
             fg_cfg = self._framegen_config()
             self.streamer.aspect = aspect
-            save_settings({
-                "v4l2_loopback": want_v4l2,
-                "aspect_ratio": aspect,
-                "audio_tap": self.chk_audio_tap.isChecked(),
-                "hdr_tonemap": want_hdr,
-                "hdr_exposure": hdr_exposure,
-                "scale_mode": scale_mode,
-                **fg_cfg,
-            })
+            save_settings(
+                {
+                    "v4l2_loopback": want_v4l2,
+                    "aspect_ratio": aspect,
+                    "audio_tap": self.chk_audio_tap.isChecked(),
+                    "hdr_tonemap": want_hdr,
+                    "hdr_exposure": hdr_exposure,
+                    "scale_mode": scale_mode,
+                    **fg_cfg,
+                }
+            )
             success = self.streamer.start(
                 fullscreen=False,
                 vsync=False,
@@ -8212,7 +8721,8 @@ if HAS_QT:
                 fg_dedup=fg_cfg["fg_dedup"],
                 fg_flow_scale=fg_cfg["fg_flow_scale"],
                 fg_perf_mode=fg_cfg["fg_perf_mode"],
-                fg_low_latency=fg_cfg["fg_low_latency"])
+                fg_low_latency=fg_cfg["fg_low_latency"],
+            )
             if success:
                 self._set_launch_running(True, "studio")
                 if getattr(self.streamer, "_stopped_duo_service", False):
@@ -8225,19 +8735,21 @@ if HAS_QT:
                 if v4l2_device:
                     self._set_vfio_notice(
                         "Studio Mode Active",
-                        f"Headless capture → {V4L2_DEFAULT_DEVICE} "
-                        "('EverLive Capture')",
-                        seconds=6.0)
+                        f"Headless capture → {V4L2_DEFAULT_DEVICE} ('EverLive Capture')",
+                        seconds=6.0,
+                    )
                 else:
                     self._set_vfio_notice(
                         "Headless Active",
                         "Pure Userspace: PipeWire & SHM active in background",
-                        seconds=6.0)
+                        seconds=6.0,
+                    )
                 self._check_audio_sink()
             else:
                 self._set_vfio_notice(
                     "Studio Engine Failed",
-                    "See ~/.config/everlive/streamer.log for the hardware error")
+                    "See ~/.config/everlive/streamer.log for the hardware error",
+                )
                 self._restore_service_after_failed_start()
                 QTimer.singleShot(300, self._restore_led_after_stream)
 
@@ -8245,32 +8757,33 @@ if HAS_QT:
             if not hasattr(self, "lbl_edid_mode"):
                 return
             self.lbl_edid_mode.setText(
-                "<span style=\"color:#94A3B8;\">Mode:</span> "
-                f"<span style=\"color:#CBD5E1;\">{mode_value}</span>")
+                '<span style="color:#94A3B8;">Mode:</span> '
+                f'<span style="color:#CBD5E1;">{mode_value}</span>'
+            )
 
         def _duo_edid_action(self, bridge: bool):
             if not self.duo_mode:
                 return
             save_settings({"duo_edid_bridge": bool(bridge)})
-            self._set_edid_mode_text(
-                "Built-in Bridge" if bridge else "Downstream Copy")
+            self._set_edid_mode_text("Built-in Bridge" if bridge else "Downstream Copy")
             self._update_vdev_label()
             if not self.streamer.is_running:
                 self._set_vfio_notice(
-                    "EDID Policy Saved",
-                    "Start the engine to apply it", seconds=4.0)
+                    "EDID Policy Saved", "Start the engine to apply it", seconds=4.0
+                )
                 return
             ok = self.streamer.duo_edid_policy(bridge)
             self._set_vfio_notice(
                 "EDID Policy Applied" if ok else "EDID Policy Failed",
                 "Internal bridge" if bridge else "Downstream copy",
-                seconds=5.0)
+                seconds=5.0,
+            )
 
         def _duo_hpd_action(self):
             if not self.duo_mode or not self.streamer.is_running:
                 self._set_vfio_notice(
-                    "HPD Unavailable",
-                    "Start the engine before pulsing hot-plug", seconds=4.0)
+                    "HPD Unavailable", "Start the engine before pulsing hot-plug", seconds=4.0
+                )
                 return
             port = 0
             if hasattr(self, "combo_duo_input"):
@@ -8278,7 +8791,9 @@ if HAS_QT:
             ok = self.streamer.duo_hotplug(port)
             self._set_vfio_notice(
                 "HPD Pulse Sent" if ok else "HPD Pulse Failed",
-                "HDMI 1" if port == 0 else "HDMI 2", seconds=4.0)
+                "HDMI 1" if port == 0 else "HDMI 2",
+                seconds=4.0,
+            )
 
         def _update_edid_port_label(self):
             """Reflect the active DUO input in the EDID profile label."""
@@ -8290,8 +8805,7 @@ if HAS_QT:
             port = 0
             if self.duo_mode and hasattr(self, "combo_duo_input"):
                 port = 1 if self.combo_duo_input.currentData() == 1 else 0
-            label = ("Default (1080p60)" if port == 1
-                     else "Default (4K60 / 1440p120)")
+            label = "Default (1080p60)" if port == 1 else "Default (4K60 / 1440p120)"
             self.combo_presets.setItemText(index, label)
 
         def _apply_card_profile(self):
@@ -8310,12 +8824,14 @@ if HAS_QT:
             # Header: card name and the DUO input selector.
             hw = getattr(self.streamer, "hw_info", {}) or {}
             if getattr(self.streamer, "mode", "unknown") != "unknown" or hw.get("pci"):
-                self._card_full_label = MODEL_NAMES.get(
-                    self.model, MODEL_NAMES[MODEL_GC573])
+                self._card_full_label = MODEL_NAMES.get(self.model, MODEL_NAMES[MODEL_GC573])
                 self._card_short_label = (
-                    "GC570D • DUO" if duo
-                    else "HWS • 4K" if self.model == MODEL_HWSUHD
-                    else "GC573 • 4K")
+                    "GC570D • DUO"
+                    if duo
+                    else "HWS • 4K"
+                    if self.model == MODEL_HWSUHD
+                    else "GC573 • 4K"
+                )
                 self.lbl_card_title.setStyleSheet("")
             self.combo_duo_input.setVisible(duo)
             if hasattr(self, "combo_card"):
@@ -8327,27 +8843,29 @@ if HAS_QT:
 
             # EDID & handshake (the HWS UHD card has no host-side EDID).
             self._card_edid.setVisible(profile.supports(CAP_EDID) or avermedia)
-            self._set_edid_mode_text(
-                "Downstream Copy" if duo else self._edid_profile_label())
+            self._set_edid_mode_text("Downstream Copy" if duo else self._edid_profile_label())
             self.btn_edid_bridge.setVisible(duo)
             self.btn_edid_copy.setVisible(duo)
             self._grid_edid.removeWidget(self.btn_edid_hpd)
             self._grid_edid.addWidget(self.btn_edid_hpd, 2 if duo else 1, 0, 1, 2)
             self.btn_edid_hpd.setToolTip(
                 "Re-trigger the HDMI hot-plug handshake on the selected input."
-                if duo else "Trigger a hardware HDMI handshake (HPD pulse).")
+                if duo
+                else "Trigger a hardware HDMI handshake (HPD pulse)."
+            )
 
             # EDID profile / preset.
             self._presets_field.setVisible(
-                not self.vfio_mode or profile.supports(CAP_EDID) or avermedia)
+                not self.vfio_mode or profile.supports(CAP_EDID) or avermedia
+            )
             self.combo_presets.setEnabled(not duo)
             if duo:
                 self.combo_presets.setToolTip(
                     "The Live Gamer DUO selects the EDID policy with the "
-                    "EDID: Bridge / Copy buttons in the transport bar.")
+                    "EDID: Bridge / Copy buttons in the transport bar."
+                )
             elif self.vfio_mode:
-                self.combo_presets.setToolTip(
-                    getattr(self, "_presets_tooltip", ""))
+                self.combo_presets.setToolTip(getattr(self, "_presets_tooltip", ""))
             self._update_edid_port_label()
 
             # HDR tonemapping (the DUO keeps the controls it always showed).
@@ -8362,11 +8880,11 @@ if HAS_QT:
             if duo:
                 self.combo_audio_channels.setEnabled(False)
                 self.combo_audio_channels.setToolTip(
-                    "The Live Gamer DUO engine publishes stereo only.")
+                    "The Live Gamer DUO engine publishes stereo only."
+                )
             elif self.model == MODEL_HWSUHD:
                 self.combo_audio_channels.setEnabled(False)
-                self.combo_audio_channels.setToolTip(
-                    "This card delivers 48 kHz stereo only.")
+                self.combo_audio_channels.setToolTip("This card delivers 48 kHz stereo only.")
             else:
                 self.combo_audio_channels.setEnabled(True)
                 self.combo_audio_channels.setToolTip("")
@@ -8380,12 +8898,10 @@ if HAS_QT:
 
         def _card_has_hdr(self) -> bool:
             # The DUO keeps the HDR wording it always showed.
-            return (self.card_profile.supports_hdr
-                    or self.model in (MODEL_GC573, MODEL_GC570D))
+            return self.card_profile.supports_hdr or self.model in (MODEL_GC573, MODEL_GC570D)
 
         def _card_has_edid(self) -> bool:
-            return (self.card_profile.supports(CAP_EDID)
-                    or self.model in (MODEL_GC573, MODEL_GC570D))
+            return self.card_profile.supports(CAP_EDID) or self.model in (MODEL_GC573, MODEL_GC570D)
 
         def _kv_hdr_text(self, tonemap_on: str, tonemap_off: str) -> str:
             if not self._card_has_hdr():
@@ -8425,16 +8941,18 @@ if HAS_QT:
             if self._remote:
                 self._select_card_combo(current)
                 self._set_vfio_notice(
-                    "Remote Session",
-                    "Take back capture before switching cards.", seconds=6.0)
+                    "Remote Session", "Take back capture before switching cards.", seconds=6.0
+                )
                 return
             busy = self.streamer.is_running or bool(
-                getattr(self, "recorder", None) and self.recorder.is_recording)
+                getattr(self, "recorder", None) and self.recorder.is_recording
+            )
             if busy:
                 answer = QMessageBox.question(
-                    self, "Switch Capture Card",
-                    f"Switch to {label}?\n\n"
-                    "The current capture and any recording stop.")
+                    self,
+                    "Switch Capture Card",
+                    f"Switch to {label}?\n\nThe current capture and any recording stop.",
+                )
                 if answer != QMessageBox.Yes:
                     self._select_card_combo(current)
                     return
@@ -8495,19 +9013,21 @@ if HAS_QT:
             )
             if script is None or not shutil.which("pkexec"):
                 self._card_switch_failed(
-                    f"{label} is not bound to vfio-pci; run sudo ./install.sh or ./play.sh once.")
+                    f"{label} is not bound to vfio-pci; run sudo ./install.sh or ./play.sh once."
+                )
                 return
             args = [script, "--bind"]
             pci = card.get("pci")
             if pci:
                 if not _VALID_BDF_RE.match(pci):
                     self._card_switch_failed(
-                        f"Refusing to bind {label}: invalid PCI address {pci!r}.")
+                        f"Refusing to bind {label}: invalid PCI address {pci!r}."
+                    )
                     return
                 args.extend(["--bdf", pci])
             self._set_vfio_notice(
-                "Preparing Capture Card",
-                f"Binding {label} to vfio-pci…", seconds=30.0)
+                "Preparing Capture Card", f"Binding {label} to vfio-pci…", seconds=30.0
+            )
             proc = QProcess(self)
             proc.setProcessChannelMode(QProcess.MergedChannels)
 
@@ -8515,13 +9035,11 @@ if HAS_QT:
                 out = bytes(proc.readAll()).decode(errors="replace").strip()
                 if out:
                     print(out)
-                fresh = next((c for c in detect_capture_cards()
-                              if c["pci"] == card["pci"]), None)
+                fresh = next((c for c in detect_capture_cards() if c["pci"] == card["pci"]), None)
                 if fresh is not None and fresh["mode"] == "vfio":
                     self._finish_card_switch(fresh, label)
                 else:
-                    self._card_switch_failed(
-                        f"Could not bind {label} to vfio-pci.")
+                    self._card_switch_failed(f"Could not bind {label} to vfio-pci.")
                 proc.deleteLater()
 
             proc.finished.connect(_done)
@@ -8558,12 +9076,12 @@ if HAS_QT:
             label = "HDMI 1" if port == 0 else "HDMI 2"
             if self.streamer.is_running:
                 self._set_vfio_notice(
-                    f"DUO Input: {label}",
-                    "Switch applied to the running engine", seconds=4.0)
+                    f"DUO Input: {label}", "Switch applied to the running engine", seconds=4.0
+                )
             else:
                 self._set_vfio_notice(
-                    f"DUO Input: {label}",
-                    "The next launch will use this input", seconds=4.0)
+                    f"DUO Input: {label}", "The next launch will use this input", seconds=4.0
+                )
 
         def on_aspect_changed(self, *_):
             aspect = self.combo_aspect.currentData() or "auto"
@@ -8610,18 +9128,22 @@ if HAS_QT:
                 return
             clean_feed = self.chk_streamer.isChecked()
             quicknav_on = bool(
-                getattr(self, "chk_quicknav", None)
-                and self.chk_quicknav.isChecked())
-            allowed = ((self.chk_osd.isChecked() or quicknav_on)
-                       and not clean_feed
-                       and not bool(getattr(self, "uvc_mode", False)))
+                getattr(self, "chk_quicknav", None) and self.chk_quicknav.isChecked()
+            )
+            allowed = (
+                (self.chk_osd.isChecked() or quicknav_on)
+                and not clean_feed
+                and not bool(getattr(self, "uvc_mode", False))
+            )
             self.combo_osd_pos.setEnabled(allowed)
             if hasattr(self, "osd_pos_effect"):
                 self.osd_pos_effect.setOpacity(1.0 if allowed else 0.45)
             if hasattr(self, "chk_quicknav"):
                 self.chk_quicknav.setEnabled(not clean_feed)
             if hasattr(self, "chk_quicknav_fs"):
-                qn_active = bool(getattr(self, "chk_quicknav", None) and self.chk_quicknav.isChecked())
+                qn_active = bool(
+                    getattr(self, "chk_quicknav", None) and self.chk_quicknav.isChecked()
+                )
                 self.chk_quicknav_fs.setEnabled(qn_active and not clean_feed)
 
         def on_quicknav_changed(self, enabled: bool):
@@ -8644,12 +9166,13 @@ if HAS_QT:
             elif self.duo_mode and self.streamer.is_running:
                 self.streamer.ctl("osd", "1" if enabled else "0")
             elif self.streamer.is_running:
-                print("[*] OSD setting saved; use Tab/I for stats and O for "
-                      "Quick Navigation in the gaming window.")
+                print(
+                    "[*] OSD setting saved; use Tab/I for stats and O for "
+                    "Quick Navigation in the gaming window."
+                )
 
         def on_osd_pos_changed(self, *_):
-            pos = normalize_osd_position(
-                self.combo_osd_pos.currentData() or "top")
+            pos = normalize_osd_position(self.combo_osd_pos.currentData() or "top")
             self.saved_cfg["osd_position"] = pos
             save_settings({"osd_position": pos})
             if self._ipc is not None and self._ipc.connected:
@@ -8669,7 +9192,8 @@ if HAS_QT:
                 self._set_vfio_notice(
                     "Loopback Node Absent",
                     f"{V4L2_DEFAULT_DEVICE} not found. PipeWire and Userspace SHM (libgc570d-v4l2.so) are already active module-free.",
-                    seconds=6.0)
+                    seconds=6.0,
+                )
                 self.chk_v4l2.blockSignals(True)
                 self.chk_v4l2.setChecked(False)
                 self.chk_v4l2.blockSignals(False)
@@ -8680,16 +9204,20 @@ if HAS_QT:
             if self._ipc.set_v4l2(bool(enabled), V4L2_DEFAULT_DEVICE):
                 self._set_vfio_notice(
                     "Virtual Camera",
-                    (f"Dynamically attached to {V4L2_DEFAULT_DEVICE}"
-                     if enabled else "Dynamically detached"),
-                    seconds=5.0)
-                print("[*] Virtual Camera "
-                      f"{'attached' if enabled else 'detached'} live")
+                    (
+                        f"Dynamically attached to {V4L2_DEFAULT_DEVICE}"
+                        if enabled
+                        else "Dynamically detached"
+                    ),
+                    seconds=5.0,
+                )
+                print(f"[*] Virtual Camera {'attached' if enabled else 'detached'} live")
             else:
                 self._set_vfio_notice(
                     "Virtual Camera",
                     "Live switch refused; it applies on the next start",
-                    seconds=8.0)
+                    seconds=8.0,
+                )
 
         def on_hdr_toggled(self, enabled: bool):
             save_settings({"hdr_tonemap": bool(enabled)})
@@ -8701,8 +9229,7 @@ if HAS_QT:
             if hasattr(self, "btn_hdr_exp_reset"):
                 self.btn_hdr_exp_reset.setEnabled(bool(enabled))
             if self._ipc is not None and self._ipc.connected:
-                self._ipc.set_hdr(bool(enabled),
-                                  float(self.spin_hdr_exposure.value()))
+                self._ipc.set_hdr(bool(enabled), float(self.spin_hdr_exposure.value()))
             elif self.streamer.is_running:
                 print("[*] HDR setting saved; applies on the next start.")
 
@@ -8719,8 +9246,16 @@ if HAS_QT:
             mode = self.combo_framegen.currentData() or "off"
             if mode not in FRAMEGEN_KEYS:
                 mode = "off"
-            mult = int(mode[0]) if mode in ("2x", "3x", "4x") else int(self.saved_cfg.get("fg_multiplier", 2))
-            backend = self.combo_fg_backend.currentData() if hasattr(self, "combo_fg_backend") else self.saved_cfg.get("fg_backend", "lsfg")
+            mult = (
+                int(mode[0])
+                if mode in ("2x", "3x", "4x")
+                else int(self.saved_cfg.get("fg_multiplier", 2))
+            )
+            backend = (
+                self.combo_fg_backend.currentData()
+                if hasattr(self, "combo_fg_backend")
+                else self.saved_cfg.get("fg_backend", "lsfg")
+            )
             if backend not in ("lsfg", "native"):
                 backend = "lsfg"
             dedup = self.chk_fg_dedup.isChecked() if hasattr(self, "chk_fg_dedup") else False
@@ -8729,8 +9264,7 @@ if HAS_QT:
                 "fg_multiplier": max(2, min(4, mult)),
                 "fg_backend": backend,
                 "fg_dedup": dedup,
-                "fg_flow_scale": max(0.5, min(1.0,
-                                             self.slider_flow.value() / 100.0)),
+                "fg_flow_scale": max(0.5, min(1.0, self.slider_flow.value() / 100.0)),
                 "fg_perf_mode": self.chk_fg_perf.isChecked(),
                 "fg_low_latency": self.chk_fg_ll.isChecked(),
             }
@@ -8743,14 +9277,20 @@ if HAS_QT:
             if persist:
                 save_settings(cfg)
             if self._ipc is not None and self._ipc.connected:
-                wire_mode = "off" if cfg["framegen_mode"] == "off" else (
-                    "30to60" if cfg["fg_dedup"] else "60to120")
+                wire_mode = (
+                    "off"
+                    if cfg["framegen_mode"] == "off"
+                    else ("30to60" if cfg["fg_dedup"] else "60to120")
+                )
                 self._ipc.set_framegen(
-                    wire_mode, cfg["fg_flow_scale"],
-                    cfg["fg_perf_mode"], cfg["fg_low_latency"],
+                    wire_mode,
+                    cfg["fg_flow_scale"],
+                    cfg["fg_perf_mode"],
+                    cfg["fg_low_latency"],
                     multiplier=cfg["fg_multiplier"],
                     dedup=cfg["fg_dedup"],
-                    backend=cfg["fg_backend"])
+                    backend=cfg["fg_backend"],
+                )
             else:
                 self._refresh_idle_fg_status()
                 if self.streamer.is_running:
@@ -8784,13 +9324,14 @@ if HAS_QT:
             # Live while dragging, persisted once the handle is released.
             self._apply_framegen(persist=not self.slider_flow.isSliderDown())
 
-        def _set_fg_readiness(self, layer_found: bool, dll_found: bool,
-                              dll_path: str = "",
-                              legacy_dll_found: Optional[bool] = None):
+        def _set_fg_readiness(
+            self,
+            layer_found: bool,
+            dll_found: bool,
+            dll_path: str = "",
+            legacy_dll_found: Optional[bool] = None,
+        ):
             """Colour the readiness badge green/amber with the exact fix."""
-            backend = (self.combo_fg_backend.currentData()
-                       if hasattr(self, "combo_fg_backend")
-                       else self.saved_cfg.get("fg_backend", "lsfg"))
             self._fg_ready_ok = bool(layer_found and dll_found)
             if not hasattr(self, "lbl_fg_ready"):
                 return
@@ -8798,48 +9339,53 @@ if HAS_QT:
                 name = os.path.basename(dll_path) if dll_path else "lsfg-vk.dll"
                 self.lbl_fg_ready.setText("✓ Ready")
                 self.lbl_fg_ready.setStyleSheet(
-                    "color: #5ED4B2; font-size: 11px; font-weight: 700;")
+                    "color: #5ED4B2; font-size: 11px; font-weight: 700;"
+                )
                 self.lbl_fg_ready.setToolTip(f"LSFG-VK Ready · {name} found\n{dll_path}")
                 return
 
             if not layer_found:
-                message = ("Missing lsfg-vk package "
-                           "(sudo pacman -S lsfg-vk)")
+                message = "Missing lsfg-vk package (sudo pacman -S lsfg-vk)"
                 short_msg = "⚠ No Layer"
             else:
                 if legacy_dll_found is None:
                     try:
-                        legacy_dll_found = bool(
-                            probe_lsfg_vk().get("legacy_dll_found"))
+                        legacy_dll_found = bool(probe_lsfg_vk().get("legacy_dll_found"))
                     except Exception:
                         legacy_dll_found = False
                 if legacy_dll_found:
-                    message = ("Select 'lsfg-vk' Beta in Steam "
-                               "(Lossless Scaling -> Properties -> Betas)")
+                    message = (
+                        "Select 'lsfg-vk' Beta in Steam (Lossless Scaling -> Properties -> Betas)"
+                    )
                     short_msg = "⚠ Beta Req."
                 else:
-                    message = ("Missing Lossless Scaling in Steam "
-                               "(enable 'lsfg-vk' Beta)")
+                    message = "Missing Lossless Scaling in Steam (enable 'lsfg-vk' Beta)"
                     short_msg = "⚠ No DLL"
             self.lbl_fg_ready.setText(short_msg)
-            self.lbl_fg_ready.setStyleSheet(
-                "color: #F5C84B; font-size: 11px; font-weight: 700;")
+            self.lbl_fg_ready.setStyleSheet("color: #F5C84B; font-size: 11px; font-weight: 700;")
             self.lbl_fg_ready.setToolTip(
                 f"{message}\n"
                 "Install the lsfg-vk Vulkan layer and opt Lossless Scaling "
-                "into the 'lsfg-vk' Beta in Steam, then press Re-check.")
+                "into the 'lsfg-vk' Beta in Steam, then press Re-check."
+            )
 
         def _refresh_fg_readiness(self):
             """Offline probe so readiness is visible before any stream starts."""
             try:
                 probe = probe_lsfg_vk()
             except Exception:
-                probe = {"layer_found": False, "dll_found": False,
-                         "legacy_dll_found": False, "dll_path": ""}
+                probe = {
+                    "layer_found": False,
+                    "dll_found": False,
+                    "legacy_dll_found": False,
+                    "dll_path": "",
+                }
             self._set_fg_readiness(
-                bool(probe.get("layer_found")), bool(probe.get("dll_found")),
+                bool(probe.get("layer_found")),
+                bool(probe.get("dll_found")),
                 str(probe.get("dll_path") or ""),
-                bool(probe.get("legacy_dll_found")))
+                bool(probe.get("legacy_dll_found")),
+            )
 
         def on_fg_recheck(self):
             self._refresh_fg_readiness()
@@ -8972,8 +9518,7 @@ if HAS_QT:
                 pass
 
             eng_pid = 0
-            if (self.streamer.mpv_proc is not None and
-                    self.streamer.mpv_proc.poll() is None):
+            if self.streamer.mpv_proc is not None and self.streamer.mpv_proc.poll() is None:
                 eng_pid = int(self.streamer.mpv_proc.pid or 0)
             elif isinstance(getattr(self, "_remote_status", None), dict):
                 eng_pid = int(self._remote_status.get("pid") or 0)
@@ -8985,7 +9530,7 @@ if HAS_QT:
                         raw = pf.read()
                     rpar = raw.rfind(")")
                     if rpar > 0:
-                        fields = raw[rpar + 2:].split()
+                        fields = raw[rpar + 2 :].split()
                         proc_ticks = int(fields[11]) + int(fields[12])
                         prev_proc = getattr(self, "_prev_proc_stat", None)
                         self._prev_proc_stat = (eng_pid, proc_ticks, now)
@@ -8994,8 +9539,8 @@ if HAS_QT:
                             clk = float(os.sysconf("SC_CLK_TCK") or 100)
                             if dt_s > 0.05 and clk > 0:
                                 eng_cpu_pct = max(
-                                    0.0,
-                                    100.0 * (proc_ticks - prev_proc[1]) / (clk * dt_s))
+                                    0.0, 100.0 * (proc_ticks - prev_proc[1]) / (clk * dt_s)
+                                )
                                 self._last_eng_cpu_pct = eng_cpu_pct
                             else:
                                 eng_cpu_pct = getattr(self, "_last_eng_cpu_pct", 0.0)
@@ -9010,21 +9555,26 @@ if HAS_QT:
             dev_dir = self._find_drm_gpu_device()
             if dev_dir:
                 try:
-                    with open(os.path.join(dev_dir, "gpu_busy_percent"),
-                              "r", encoding="utf-8") as gf:
+                    with open(
+                        os.path.join(dev_dir, "gpu_busy_percent"), "r", encoding="utf-8"
+                    ) as gf:
                         gpu_pct = int(gf.read().strip())
                 except Exception:
                     gpu_pct = None
                 try:
-                    with open(os.path.join(dev_dir, "mem_info_vram_used"),
-                              "r", encoding="utf-8") as uf, \
-                         open(os.path.join(dev_dir, "mem_info_vram_total"),
-                              "r", encoding="utf-8") as tf:
+                    with (
+                        open(
+                            os.path.join(dev_dir, "mem_info_vram_used"), "r", encoding="utf-8"
+                        ) as uf,
+                        open(
+                            os.path.join(dev_dir, "mem_info_vram_total"), "r", encoding="utf-8"
+                        ) as tf,
+                    ):
                         u_bytes = int(uf.read().strip())
                         t_bytes = int(tf.read().strip())
                         if t_bytes > 0:
-                            vram_used_gb = u_bytes / (1024.0 ** 3)
-                            vram_total_gb = t_bytes / (1024.0 ** 3)
+                            vram_used_gb = u_bytes / (1024.0**3)
+                            vram_total_gb = t_bytes / (1024.0**3)
                 except Exception:
                     pass
 
@@ -9055,13 +9605,18 @@ if HAS_QT:
             vram_total = host.get("vram_total_gb")
 
             gpu_str = f"{gpu_pct}%" if isinstance(gpu_pct, int) else "—"
-            eng_str = (f" (Engine {eng_cpu_pct:.1f}%)"
-                       if isinstance(eng_cpu_pct, (int, float)) else "")
+            eng_str = (
+                f" (Engine {eng_cpu_pct:.1f}%)" if isinstance(eng_cpu_pct, (int, float)) else ""
+            )
 
             m = getattr(self.streamer, "_vfio_metrics", {}) or {}
             video = (status or {}).get("video") if isinstance(status, dict) else None
             signal_d = (status or {}).get("signal") if isinstance(status, dict) else None
-            headless = bool((status or {}).get("headless")) if isinstance(status, dict) else (self._launch_mode == "studio")
+            headless = (
+                bool((status or {}).get("headless"))
+                if isinstance(status, dict)
+                else (self._launch_mode == "studio")
+            )
 
             active_stream = bool(self.streamer.is_running or self._remote)
             fps = 0.0
@@ -9098,7 +9653,11 @@ if HAS_QT:
                         out_w = int(res_m.group(1))
                         out_h = int(res_m.group(2))
 
-            dma_mb_s = (out_w * out_h * 2.0 * fps) / (1024.0 * 1024.0) if (out_w > 0 and out_h > 0 and fps > 0.0) else 0.0
+            dma_mb_s = (
+                (out_w * out_h * 2.0 * fps) / (1024.0 * 1024.0)
+                if (out_w > 0 and out_h > 0 and fps > 0.0)
+                else 0.0
+            )
             dma_gbps = (dma_mb_s * 8.0) / 1000.0
             fg_fps_badge = getattr(self, "_fg_fps_badge", "") or ""
             fg_output_fps = float(getattr(self, "_fg_output_fps", 0.0) or 0.0)
@@ -9124,24 +9683,30 @@ if HAS_QT:
                     self.lbl_sig_tag.setStyleSheet(
                         "color: #7FD8C0; background: transparent; "
                         "border: none; padding: 0px; "
-                        "font-size: 13px; font-weight: 800;")
+                        "font-size: 13px; font-weight: 800;"
+                    )
                 elif active_stream:
                     self.lbl_sig_tag.setText("● NO SIGNAL")
                     self.lbl_sig_tag.setStyleSheet(
                         "color: #E8B36B; background: transparent; "
                         "border: none; padding: 0px; "
-                        "font-size: 13px; font-weight: 800;")
+                        "font-size: 13px; font-weight: 800;"
+                    )
                 else:
                     self.lbl_sig_tag.setText("● STANDBY")
                     self.lbl_sig_tag.setStyleSheet(
                         "color: #9AA0B0; background: transparent; "
                         "border: none; padding: 0px; "
-                        "font-size: 13px; font-weight: 800;")
+                        "font-size: 13px; font-weight: 800;"
+                    )
             if hasattr(self, "lbl_kv_route"):
                 want_v4l2 = hasattr(self, "chk_v4l2") and self.chk_v4l2.isChecked()
                 want_tap = hasattr(self, "chk_audio_tap") and self.chk_audio_tap.isChecked()
-                route_txt = (f"V4L2 ({V4L2_DEFAULT_DEVICE})" if want_v4l2
-                             else f"SHM ({self._preload_node()})")
+                route_txt = (
+                    f"V4L2 ({V4L2_DEFAULT_DEVICE})"
+                    if want_v4l2
+                    else f"SHM ({self._preload_node()})"
+                )
                 if want_tap:
                     route_txt += " · Tap"
                 self.lbl_kv_route.setText(route_txt)
@@ -9161,18 +9726,23 @@ if HAS_QT:
                 )
                 if hasattr(self, "bar_latency"):
                     eff_lat = lat_ms if lat_ms > 0.0 else (1000.0 / max(fps, 1.0))
-                    lat_txt = (f"{lat_ms:.2f} ms" if lat_ms > 0.0
-                               else ("Headless DMA" if headless else f"~{eff_lat:.1f} ms"))
+                    lat_txt = (
+                        f"{lat_ms:.2f} ms"
+                        if lat_ms > 0.0
+                        else ("Headless DMA" if headless else f"~{eff_lat:.1f} ms")
+                    )
                     self.bar_latency.set_metric(
-                        eff_lat / budget_ms, lat_txt, known=True,
-                        tip=f"Capture-to-present latency vs {budget_ms:.1f} ms frame budget"
+                        eff_lat / budget_ms,
+                        lat_txt,
+                        known=True,
+                        tip=f"Capture-to-present latency vs {budget_ms:.1f} ms frame budget",
                     )
                 if hasattr(self, "bar_dma"):
                     self.bar_dma.set_metric(
                         dma_mb_s / 1000.0,
                         f"{dma_mb_s:.0f} MB/s ({dma_gbps:.2f}G)",
                         known=True,
-                        tip=f"PCIe Gen2 x4 Ring-3 DMA throughput: {dma_mb_s:.1f} MB/s ({dma_gbps:.2f} Gbps)"
+                        tip=f"PCIe Gen2 x4 Ring-3 DMA throughput: {dma_mb_s:.1f} MB/s ({dma_gbps:.2f} Gbps)",
                     )
             else:
                 self.lbl_tele_pipeline.setText("— ms Latency · 0.0 FPS")
@@ -9185,21 +9755,29 @@ if HAS_QT:
                     self.bar_dma.set_metric(0.0, "0 MB/s", known=False)
 
             if hasattr(self, "bar_cpu"):
-                cpu_bar_txt = (f"{cpu_pct:.1f}% (Eng {eng_cpu_pct:.1f}%)"
-                               if isinstance(eng_cpu_pct, (int, float))
-                               else f"{cpu_pct:.1f}%")
+                cpu_bar_txt = (
+                    f"{cpu_pct:.1f}% (Eng {eng_cpu_pct:.1f}%)"
+                    if isinstance(eng_cpu_pct, (int, float))
+                    else f"{cpu_pct:.1f}%"
+                )
                 self.bar_cpu.set_metric(
-                    cpu_pct / 100.0, cpu_bar_txt, known=True,
-                    tip="Host CPU utilization (and EverLive capture engine process CPU %)"
+                    cpu_pct / 100.0,
+                    cpu_bar_txt,
+                    known=True,
+                    tip="Host CPU utilization (and EverLive capture engine process CPU %)",
                 )
 
             if hasattr(self, "bar_vram"):
-                if isinstance(vram_used, float) and isinstance(vram_total, float) and vram_total > 0:
+                if (
+                    isinstance(vram_used, float)
+                    and isinstance(vram_total, float)
+                    and vram_total > 0
+                ):
                     self.bar_vram.set_metric(
                         vram_used / vram_total,
                         f"{vram_used:.1f} / {vram_total:.1f} GB",
                         known=True,
-                        tip=f"GPU VRAM usage: {vram_used:.2f} GiB of {vram_total:.2f} GiB"
+                        tip=f"GPU VRAM usage: {vram_used:.2f} GiB of {vram_total:.2f} GiB",
                     )
                 else:
                     self.bar_vram.set_metric(0.0, "N/A", known=False)
@@ -9245,7 +9823,8 @@ if HAS_QT:
                         if hasattr(self, "lbl_fps_unit"):
                             self.lbl_fps_unit.setText(f"fps ({fg_mult}x from {base_fps:.0f})")
                         self.fps_sparkline.push_sample(
-                            fg_output_fps, target=base_fps * fg_mult, accent_hex="#FF9EBC")
+                            fg_output_fps, target=base_fps * fg_mult, accent_hex="#FF9EBC"
+                        )
                     else:
                         self.lbl_fps_hero.setText(f"{fps:.1f}")
                         self.lbl_fps_hero.setStyleSheet(
@@ -9254,8 +9833,7 @@ if HAS_QT:
                         )
                         if hasattr(self, "lbl_fps_unit"):
                             self.lbl_fps_unit.setText("fps")
-                        self.fps_sparkline.push_sample(
-                            fps, target=target_fps, accent_hex="#7EE8C8")
+                        self.fps_sparkline.push_sample(fps, target=target_fps, accent_hex="#7EE8C8")
                 else:
                     self.lbl_fps_hero.setText("0.0")
                     self.lbl_fps_hero.setStyleSheet(
@@ -9282,13 +9860,14 @@ if HAS_QT:
             if hasattr(self, "orb_budget"):
                 if active_stream and fps > 0.2 and lat_ms > 0.0:
                     self.orb_budget.set_state(
-                        lat_ms / budget_ms, f"{lat_ms:.1f}ms", known=True,
-                        tip=f"Capture-to-present latency ({lat_ms:.2f} ms) vs {budget_ms:.1f} ms frame budget"
+                        lat_ms / budget_ms,
+                        f"{lat_ms:.1f}ms",
+                        known=True,
+                        tip=f"Capture-to-present latency ({lat_ms:.2f} ms) vs {budget_ms:.1f} ms frame budget",
                     )
                 elif active_stream and fps > 0.2:
                     self.orb_budget.set_state(
-                        0.08, "DMA", known=True,
-                        tip="Zero-copy Ring-3 DMA active"
+                        0.08, "DMA", known=True, tip="Zero-copy Ring-3 DMA active"
                     )
                 else:
                     self.orb_budget.set_state(0.0, "—", known=False)
@@ -9296,16 +9875,20 @@ if HAS_QT:
             if hasattr(self, "orb_gpu"):
                 if isinstance(gpu_pct, int):
                     self.orb_gpu.set_state(
-                        gpu_pct / 100.0, f"{gpu_pct}%", known=True,
-                        tip=f"GPU engine load: {gpu_pct}%"
+                        gpu_pct / 100.0,
+                        f"{gpu_pct}%",
+                        known=True,
+                        tip=f"GPU engine load: {gpu_pct}%",
                     )
                 else:
                     self.orb_gpu.set_state(0.0, "—", known=False)
 
             if hasattr(self, "orb_cpu"):
                 self.orb_cpu.set_state(
-                    cpu_pct / 100.0, f"{cpu_pct:.0f}%", known=True,
-                    tip=f"System CPU load: {cpu_pct:.1f}%{eng_str}"
+                    cpu_pct / 100.0,
+                    f"{cpu_pct:.0f}%",
+                    known=True,
+                    tip=f"System CPU load: {cpu_pct:.1f}%{eng_str}",
                 )
 
             if hasattr(self, "status_light"):
@@ -9321,10 +9904,18 @@ if HAS_QT:
                         light_parts.append(fg_summary)
                     else:
                         light_parts.append("Zero-Copy Active")
-                    lvl = "warn" if (drops > 0 or underruns > 0) else ("accent" if fg_fps_badge else "ok")
+                    lvl = (
+                        "warn"
+                        if (drops > 0 or underruns > 0)
+                        else ("accent" if fg_fps_badge else "ok")
+                    )
                     self.status_light.set_status(lvl, " · ".join(light_parts))
                 else:
-                    idle_txt = f"Standby · {fg_summary}" if fg_summary else "Standby · Waiting for HDMI input"
+                    idle_txt = (
+                        f"Standby · {fg_summary}"
+                        if fg_summary
+                        else "Standby · Waiting for HDMI input"
+                    )
                     self.status_light.set_status("idle", idle_txt)
 
             self._refresh_signal_badge()
@@ -9352,26 +9943,30 @@ if HAS_QT:
             pci = self.streamer.hw_info.get("pci") or "auto"
             if self.duo_mode:
                 if self.streamer.v4l2_device:
-                    out = (f"{self.streamer.v4l2_device}"
-                           f" + {self.streamer.v4l2_device_2 or V4L2_DUO_SECOND_DEVICE}")
+                    out = (
+                        f"{self.streamer.v4l2_device}"
+                        f" + {self.streamer.v4l2_device_2 or V4L2_DUO_SECOND_DEVICE}"
+                    )
                 else:
                     out = "PipeWire & SHM (/dev/video63 + /dev/video62)"
-                edid = ("internal bridge"
-                        if load_settings().get("duo_edid_bridge", True)
-                        else "downstream copy")
-                self.lbl_vdev.setText(
-                    f"PCI: {pci} • EDID: {edid} • Out: {out}")
+                edid = (
+                    "internal bridge"
+                    if load_settings().get("duo_edid_bridge", True)
+                    else "downstream copy"
+                )
+                self.lbl_vdev.setText(f"PCI: {pci} • EDID: {edid} • Out: {out}")
                 return
-            loop = (f" • Out: {self.streamer.v4l2_device}"
-                    if getattr(self.streamer, "v4l2_device", None)
-                    else f" • Out: SHM ({self._preload_node()}) & PipeWire")
+            loop = (
+                f" • Out: {self.streamer.v4l2_device}"
+                if getattr(self.streamer, "v4l2_device", None)
+                else f" • Out: SHM ({self._preload_node()}) & PipeWire"
+            )
             self.lbl_vdev.setText(self._kv_link_text(f"PCI: {pci}").replace(" · ", " • ") + loop)
             if hasattr(self, "bottom_box"):
                 self.bottom_box.setToolTip(self.lbl_vdev.text())
 
         def _restore_edid_selection(self):
-            idx = self.combo_presets.findData(
-                self.saved_cfg.get("edid_profile", "default"))
+            idx = self.combo_presets.findData(self.saved_cfg.get("edid_profile", "default"))
             if idx < 0:
                 idx = self.combo_presets.findData("default")
             if idx >= 0:
@@ -9391,21 +9986,24 @@ if HAS_QT:
                 idx = self.combo_presets.findData("custom")
                 if idx >= 0 and custom_path:
                     self.combo_presets.blockSignals(True)
-                    self.combo_presets.setItemText(
-                        idx, f"Custom: {os.path.basename(custom_path)}")
+                    self.combo_presets.setItemText(idx, f"Custom: {os.path.basename(custom_path)}")
                     self.combo_presets.setCurrentIndex(idx)
                     self.combo_presets.blockSignals(False)
 
             self._update_vdev_label()
             if self.streamer.is_running:
                 target_edid = custom_path if profile == "custom" else profile
-                if (self._ipc is not None and self._ipc.connected and
-                        target_edid and
-                        self._ipc.request("edid.set", {"profile": target_edid})):
+                if (
+                    self._ipc is not None
+                    and self._ipc.connected
+                    and target_edid
+                    and self._ipc.request("edid.set", {"profile": target_edid})
+                ):
                     self._set_vfio_notice(
                         "EDID Applied Live",
                         f"Reprogrammed IT6805/IT6664 DDC RAM to '{self._edid_profile_label()}'",
-                        seconds=4.0)
+                        seconds=4.0,
+                    )
                 else:
                     print("[*] EDID profile saved; restart the Gaming Screen to apply it.")
 
@@ -9416,9 +10014,11 @@ if HAS_QT:
                 return
 
             path, _ = QFileDialog.getOpenFileName(
-                self, "Load custom EDID",
+                self,
+                "Load custom EDID",
                 self.saved_cfg.get("edid_custom_path", ""),
-                "EDID files (*.bin *.edid);;All files (*)")
+                "EDID files (*.bin *.edid);;All files (*)",
+            )
             if not path:
                 self._restore_edid_selection()
                 return
@@ -9428,9 +10028,11 @@ if HAS_QT:
                 size = 0
             if size < 256:
                 QMessageBox.warning(
-                    self, "Invalid EDID",
+                    self,
+                    "Invalid EDID",
                     "The selected file must contain at least 256 bytes "
-                    "(one base block plus one CEA-861 extension block).")
+                    "(one base block plus one CEA-861 extension block).",
+                )
                 self._restore_edid_selection()
                 return
             self._commit_edid_selection("custom", path)
@@ -9444,7 +10046,9 @@ if HAS_QT:
             return getattr(self.streamer, "hw_info", {}).get("usb_port")
 
         def _refresh_gc553_status(self, include_at: bool = True):
-            if not (self.uvc_mode and _gc553g2_control is not None and hasattr(self, "lbl_gc553_status")):
+            if not (
+                self.uvc_mode and _gc553g2_control is not None and hasattr(self, "lbl_gc553_status")
+            ):
                 return
             try:
                 st = _gc553g2_control.query_device_status(
@@ -9583,15 +10187,16 @@ if HAS_QT:
                 return
             icon_name = "mute" if self.muted else "volume"
             self.btn_mute.set_icon(
-                icon_name,
-                color=ui_theme.ON_ACCENT if self.muted else ui_theme.TEXT_MUTED)
-            self.btn_mute.setToolTip(
-                "Unmute HDMI audio" if self.muted else "Mute HDMI audio")
+                icon_name, color=ui_theme.ON_ACCENT if self.muted else ui_theme.TEXT_MUTED
+            )
+            self.btn_mute.setToolTip("Unmute HDMI audio" if self.muted else "Mute HDMI audio")
             self.btn_mute.setStyleSheet(
                 "QPushButton#iconButton {"
                 f" background-color: {ui_theme.DANGER_BG};"
                 f" border: 1px solid {ui_theme.DANGER_BORDER}; }}"
-                if self.muted else "")
+                if self.muted
+                else ""
+            )
 
         def on_volume_changed(self, val: int):
             self.lbl_vol.setText(f"{val}%")
@@ -9614,9 +10219,11 @@ if HAS_QT:
                 if was_running:
                     self.streamer.stop()
                     self._set_launch_running(False)
-                restart = (self.start_studio
-                           if self._last_launch_mode == "studio"
-                           else self.start_gaming_screen)
+                restart = (
+                    self.start_studio
+                    if self._last_launch_mode == "studio"
+                    else self.start_gaming_screen
+                )
                 QTimer.singleShot(500 if was_running else 0, restart)
                 QTimer.singleShot(3000, self._restore_led_after_stream)
                 return
@@ -9627,8 +10234,7 @@ if HAS_QT:
             if hasattr(self, "btn_resync"):
                 self.btn_resync.setEnabled(False)
                 self.btn_resync.set_icon("rotate")
-                self.btn_resync.setToolTip(
-                    "Synchronizing HDMI handshake…")
+                self.btn_resync.setToolTip("Synchronizing HDMI handshake…")
             try:
                 was_running = self.streamer.is_running
                 if was_running:
@@ -9641,14 +10247,18 @@ if HAS_QT:
             except Exception as e:
                 print(f"[!] Error during HDMI re-sync: {e}")
             finally:
-                QTimer.singleShot(2500, lambda: (
-                    setattr(self, "_resyncing", False),
-                    hasattr(self, "btn_resync") and self.btn_resync.setEnabled(True),
-                    hasattr(self, "btn_resync") and self.btn_resync.set_icon("rotate"),
-                    hasattr(self, "btn_resync") and self.btn_resync.setToolTip(
-                        "Trigger hardware HDMI handshake (HPD pulse) - also "
-                        "key 'H' in window")
-                ))
+                QTimer.singleShot(
+                    2500,
+                    lambda: (
+                        setattr(self, "_resyncing", False),
+                        hasattr(self, "btn_resync") and self.btn_resync.setEnabled(True),
+                        hasattr(self, "btn_resync") and self.btn_resync.set_icon("rotate"),
+                        hasattr(self, "btn_resync")
+                        and self.btn_resync.setToolTip(
+                            "Trigger hardware HDMI handshake (HPD pulse) - also key 'H' in window"
+                        ),
+                    ),
+                )
 
         def _wait_and_restart_after_resync(self, attempts=12):
             if self.streamer.is_running:
@@ -9666,31 +10276,30 @@ if HAS_QT:
 
             if self.vfio_mode:
                 pill_text = (
-                    "● Live · Studio"
-                    if self._launch_mode == "studio"
-                    else "● Live · Gaming"
+                    "● Live · Studio" if self._launch_mode == "studio" else "● Live · Gaming"
                 )
                 self.lbl_pill.setText(pill_text)
                 self.lbl_pill.setStyleSheet(
-                    "background-color: #122B26; color: #5ED4B2; border: 1px solid #24584B;")
+                    "background-color: #122B26; color: #5ED4B2; border: 1px solid #24584B;"
+                )
                 self.lbl_hero_signal.setText(f"{res_clean} @ {fps}".strip())
                 chroma_val = info.get("chroma") or "YUV 4:2:2"
                 audio = self.streamer.audio_state()
                 if audio.get("state") == "on":
                     audio_str = f"Audio: {audio.get('detail')}"
                     audio_kv = str(audio.get("detail") or "HDMI LPCM")
-                elif audio.get("state") in ("absent", "unavailable",
-                                            "unsupported", "error"):
+                elif audio.get("state") in ("absent", "unavailable", "unsupported", "error"):
                     audio_str = "No HDMI audio"
                     audio_kv = "No HDMI Audio"
                 else:
                     audio_str = "HDMI LPCM"
                     audio_kv = "48 kHz LPCM"
-                pclk_khz = int((getattr(self.streamer, "_vfio_metrics", {}) or {}).get("pclk_khz") or 0)
+                pclk_khz = int(
+                    (getattr(self.streamer, "_vfio_metrics", {}) or {}).get("pclk_khz") or 0
+                )
                 pclk_str = f" • {pclk_khz / 1000.0:.1f} MHz PCLK" if pclk_khz > 0 else ""
                 hdr_state = self._kv_hdr_text("HDR Tonemap", "HDR Bypass")
-                self.lbl_hero_meta.setText(
-                    f"{chroma_val}{pclk_str} • {hdr_state} • {audio_str}")
+                self.lbl_hero_meta.setText(f"{chroma_val}{pclk_str} • {hdr_state} • {audio_str}")
                 if hasattr(self, "lbl_kv_color"):
                     self.lbl_kv_color.setText(f"{chroma_val} · {hdr_state}")
                 if hasattr(self, "lbl_kv_pclk"):
@@ -9708,11 +10317,14 @@ if HAS_QT:
             chroma_str = f" • {info['chroma']}" if info.get("chroma") else ""
             self.lbl_pill.setText(f"● {res} @ {fps}{chroma_str}{hdr_str}")
             self.lbl_pill.setStyleSheet(
-                "background-color: #122B26; color: #5ED4B2; border: 1px solid #24584B;")
+                "background-color: #122B26; color: #5ED4B2; border: 1px solid #24584B;"
+            )
             self.lbl_hero_signal.setText(f"{res_clean} @ {fps}".strip())
-            hdr_val = info.get('hdr', 'SDR')
-            chroma_val = info.get('chroma', 'YUV 4:2:2')
-            self.lbl_hero_meta.setText(f"Chroma: {chroma_val} • Color: {hdr_val} • Stereo LPCM (PipeWire)")
+            hdr_val = info.get("hdr", "SDR")
+            chroma_val = info.get("chroma", "YUV 4:2:2")
+            self.lbl_hero_meta.setText(
+                f"Chroma: {chroma_val} • Color: {hdr_val} • Stereo LPCM (PipeWire)"
+            )
             if hasattr(self, "lbl_kv_color"):
                 self.lbl_kv_color.setText(f"{chroma_val} · {hdr_val}")
             if hasattr(self, "lbl_kv_pclk"):
@@ -9725,7 +10337,8 @@ if HAS_QT:
         def _set_vfio_standby(self, info):
             self.lbl_pill.setText("○ Standby")
             self.lbl_pill.setStyleSheet(
-                "background-color: #1C192C; color: #ACA5C0; border: 1px solid #2A2540;")
+                "background-color: #1C192C; color: #ACA5C0; border: 1px solid #2A2540;"
+            )
             if info.get("cached"):
                 res = info.get("resolution", "No Signal")
                 fps = info.get("framerate", "")
@@ -9733,12 +10346,14 @@ if HAS_QT:
                 self.lbl_hero_signal.setText(f"{res_clean} @ {fps}".strip())
                 self.lbl_hero_meta.setText(
                     self._kv_link_text("Standby").replace(" · ", " • ")
-                    + " • Waiting for HDMI input")
+                    + " • Waiting for HDMI input"
+                )
             else:
                 self.lbl_hero_signal.setText("Ready for Gaming")
                 self.lbl_hero_meta.setText(
                     self._kv_link_text("Standby").replace(" · ", " • ")
-                    + " • Waiting for HDMI input")
+                    + " • Waiting for HDMI input"
+                )
             if hasattr(self, "lbl_kv_color"):
                 hdr_state = self._kv_hdr_text("HDR Tonemap", "SDR / Bypass")
                 self.lbl_kv_color.setText(f"YUV 4:2:2 · {hdr_state}")
@@ -9760,8 +10375,8 @@ if HAS_QT:
                 return
             if hasattr(self, "lbl_audio_fmt"):
                 self._set_audio_status(
-                    self.streamer.audio_format_label()
-                    if self.streamer.is_running else "No Audio")
+                    self.streamer.audio_format_label() if self.streamer.is_running else "No Audio"
+                )
             if self.streamer.is_running:
                 if not self.streamer.poll():
                     self._set_launch_running(False)
@@ -9769,7 +10384,8 @@ if HAS_QT:
                     if not self.streamer._vfio_saw_output:
                         self._set_vfio_notice(
                             "Userspace Engine Stopped",
-                            "See ~/.config/everlive/streamer.log for the hardware error")
+                            "See ~/.config/everlive/streamer.log for the hardware error",
+                        )
                     else:
                         self._set_vfio_standby(self.streamer.get_signal_info())
                     return
@@ -9789,13 +10405,11 @@ if HAS_QT:
                     self._show_live(info)
                 elif info.get("starting"):
                     self.lbl_hero_signal.setText("Starting Userspace Engine…")
-                    self.lbl_hero_meta.setText(
-                        "DMA ring initialising • SDL2 video/audio")
+                    self.lbl_hero_meta.setText("DMA ring initialising • SDL2 video/audio")
                     self._update_telemetry_cards()
                 else:
                     self.lbl_hero_signal.setText("No HDMI Signal")
-                    self.lbl_hero_meta.setText(
-                        "Engine running • waiting for stable HDMI input")
+                    self.lbl_hero_meta.setText("Engine running • waiting for stable HDMI input")
                     self._update_telemetry_cards()
                 return
 
@@ -9848,16 +10462,19 @@ if HAS_QT:
             self._live = info
             if hasattr(self, "lbl_audio_fmt"):
                 self._set_audio_status(
-                    info.get("audio", "No Audio")
-                    if info.get("locked") else "No Audio")
+                    info.get("audio", "No Audio") if info.get("locked") else "No Audio"
+                )
             if info["locked"]:
                 self._show_live(info)
             else:
                 self.lbl_pill.setText("○ Standby")
                 self.lbl_pill.setStyleSheet(
-                    "background-color: #1C192C; color: #ACA5C0; border: 1px solid #2A2540;")
+                    "background-color: #1C192C; color: #ACA5C0; border: 1px solid #2A2540;"
+                )
                 self.lbl_hero_signal.setText("No HDMI Signal")
-                self.lbl_hero_meta.setText("Waiting for input signal (e.g. power on console or PC)...")
+                self.lbl_hero_meta.setText(
+                    "Waiting for input signal (e.g. power on console or PC)..."
+                )
                 self._update_telemetry_cards()
 
         def _init_tray(self):
@@ -9920,7 +10537,9 @@ if HAS_QT:
             self.tray_icon.show()
 
         def _update_tray_menu(self):
-            if not getattr(self, "tray_act_stream", None) or not getattr(self, "tray_act_studio", None):
+            if not getattr(self, "tray_act_stream", None) or not getattr(
+                self, "tray_act_studio", None
+            ):
                 return
             if self._launch_mode == "studio":
                 self.tray_act_stream.setText("Switch to Gaming Screen")
@@ -9951,8 +10570,7 @@ if HAS_QT:
             if self._ipc is None or not self._ipc.connected:
                 return
             done = {"ok": False}
-            self._ipc.set_mode_async("headless", None,
-                                     lambda _msg: done.update(ok=True))
+            self._ipc.set_mode_async("headless", None, lambda _msg: done.update(ok=True))
             # Let the socket notifier deliver the reply while the Qt parent
             # still exists.  The engine also returns to headless by itself if
             # the embedding window disappears.
@@ -10014,11 +10632,13 @@ if HAS_QT:
 
             # Close to Tray: clicking [X] hides the window into the system tray
             # (not when closing to restart on another capture card or on signal).
-            if (not getattr(self, "_force_close", False)
-                    and not getattr(self, "_card_restart", None)
-                    and getattr(self, "chk_tray", None)
-                    and self.chk_tray.isChecked()
-                    and getattr(self, "tray_icon", None)):
+            if (
+                not getattr(self, "_force_close", False)
+                and not getattr(self, "_card_restart", None)
+                and getattr(self, "chk_tray", None)
+                and self.chk_tray.isChecked()
+                and getattr(self, "tray_icon", None)
+            ):
                 event.ignore()
                 self.hide()
                 if not getattr(self, "_tray_notified", False):
@@ -10027,7 +10647,8 @@ if HAS_QT:
                         "EverLive hidden to tray",
                         "The Console Hub is minimized to the system tray. Click the tray icon to reopen.",
                         QSystemTrayIcon.Information,
-                        3000)
+                        3000,
+                    )
                 return
 
             self._ipc_shutdown = True
@@ -10076,16 +10697,16 @@ def _restart_on_card(pci: str):
     env = dict(os.environ)
     env["EVERLIVE_CARD_PCI"] = pci
     env.pop("EVERLIVE_CARD", None)
-    play = os.path.normpath(os.path.join(
-        os.path.dirname(os.path.abspath(__file__)), "..", "..", "play.sh"))
+    play = os.path.normpath(
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "play.sh")
+    )
     print(f"[*] Restarting the Console Hub on capture card {pci}...")
     sys.stdout.flush()
     try:
         if os.access(play, os.X_OK):
             os.execve(play, [play], env)
         args = [a for a in sys.argv[1:] if a not in ("--tray", "--minimized")]
-        os.execve(sys.executable,
-                  [sys.executable, os.path.abspath(__file__)] + args, env)
+        os.execve(sys.executable, [sys.executable, os.path.abspath(__file__)] + args, env)
     except OSError as exc:
         print(f"[!] Restart failed ({exc}); start EverLive again to use {pci}.")
 
@@ -10098,8 +10719,7 @@ def _hub_debug_enabled() -> bool:
 class MainThreadWatchdog:
     """Detect Qt main-thread stalls (>50 ms) in debug mode and report call site."""
 
-    def __init__(self, threshold_ms: float = 50.0, poll_interval_s: float = 0.015,
-                 on_stall=None):
+    def __init__(self, threshold_ms: float = 50.0, poll_interval_s: float = 0.015, on_stall=None):
         self.threshold_s = max(0.005, float(threshold_ms) / 1000.0)
         self.poll_interval_s = max(0.002, float(poll_interval_s))
         self._main_tid = threading.get_ident()
@@ -10153,9 +10773,7 @@ class MainThreadWatchdog:
             return
         self._stop_event.clear()
         self.beat()
-        self._thread = threading.Thread(
-            target=self._run, name="hub-main-watchdog", daemon=True
-        )
+        self._thread = threading.Thread(target=self._run, name="hub-main-watchdog", daemon=True)
         self._thread.start()
 
     def stop(self) -> None:
@@ -10187,44 +10805,123 @@ def install_main_thread_watchdog(app) -> Optional[MainThreadWatchdog]:
 
 def main():
     parser = argparse.ArgumentParser(description="EverLive - Live Gamer 4K Console Gaming Screen")
-    parser.add_argument("-f", "--fullscreen", action="store_true", help="Launch directly in fullscreen")
-    parser.add_argument("-p", "--preset", default="Auto (HDMI Signal)", choices=list(PRESETS.keys()), help="Resolution preset")
-    parser.add_argument("--vsync", action="store_true", help="Enable VSync for smooth tearing-free presentation")
-    parser.add_argument("-s", "--streamer-mode", "--clean", action="store_true", help="Streamer Mode: Clean feed without HUD or controls")
-    parser.add_argument("--cli", action="store_true", help="Launch directly in CLI mode without Qt GUI")
-    parser.add_argument("--mpv", action="store_true", help="Force mpv backend instead of everlive_display")
-    parser.add_argument("--led", type=str, default=None,
-                        help="Change GC573 LED lighting immediately (0-7 or off/blue/green/red/cyan/magenta/yellow/white)")
+    parser.add_argument(
+        "-f", "--fullscreen", action="store_true", help="Launch directly in fullscreen"
+    )
+    parser.add_argument(
+        "-p",
+        "--preset",
+        default="Auto (HDMI Signal)",
+        choices=list(PRESETS.keys()),
+        help="Resolution preset",
+    )
+    parser.add_argument(
+        "--vsync", action="store_true", help="Enable VSync for smooth tearing-free presentation"
+    )
+    parser.add_argument(
+        "-s",
+        "--streamer-mode",
+        "--clean",
+        action="store_true",
+        help="Streamer Mode: Clean feed without HUD or controls",
+    )
+    parser.add_argument(
+        "--cli", action="store_true", help="Launch directly in CLI mode without Qt GUI"
+    )
+    parser.add_argument(
+        "--mpv", action="store_true", help="Force mpv backend instead of everlive_display"
+    )
+    parser.add_argument(
+        "--led",
+        type=str,
+        default=None,
+        help="Change GC573 LED lighting immediately (0-7 or off/blue/green/red/cyan/magenta/yellow/white)",
+    )
     parser.add_argument("-v", "--volume", type=float, default=1.0, help="Audio volume (0.0 to 1.5)")
-    parser.add_argument("-d", "--device", default=None, help="V4L2 video device (e.g. /dev/video0, default: auto-detect)")
-    parser.add_argument("-a", "--audio", default=None, help="ALSA audio device (e.g. hw:CARD=A4K,DEV=0, default: auto-detect)")
-    parser.add_argument("--aspect", choices=["auto", "16:9", "4:3", "stretch"], default="auto", help="Aspect ratio override")
-    parser.add_argument("--v4l2", "--loopback", dest="v4l2", nargs="?",
-                        const=V4L2_DEFAULT_DEVICE, default=None,
-                        help="Publish native YUYV frames to a v4l2loopback device "
-                             f"(default: {V4L2_DEFAULT_DEVICE})")
-    parser.add_argument("--headless", "--studio", dest="headless", action="store_true",
-                        help="Capture and publish/play without an SDL window")
-    parser.add_argument("--sdl", action="store_true",
-                        help="Open the interactive SDL2 gaming window")
-    parser.add_argument("--port", type=int, choices=[1, 2], default=None,
-                        help="Select initial HDMI input on Live Gamer DUO (1 or 2)")
-    parser.add_argument("--pip", action="store_true",
-                        help="Enable picture-in-picture on Live Gamer DUO")
-    parser.add_argument("--v4l2-2", "--loopback-2", dest="v4l2_2", default=None,
-                        help="Secondary v4l2loopback device for Live Gamer DUO HDMI 2")
-    parser.add_argument("--copy-edid", action="store_true",
-                        help="Copy downstream EDID on Live Gamer DUO")
-    parser.add_argument("--scale", choices=["fit", "integer"], default=None,
-                        help="Scaling mode override (fit or integer)")
-    parser.add_argument("--tray", "--minimized", dest="tray", action="store_true",
-                        help="Launch Console Hub directly hidden into the system tray")
-    parser.add_argument("--wave", action="store_true",
-                        help="Set GC573 LED to multi-zone rainbow wave")
-    parser.add_argument("--rainbow", action="store_true",
-                        help="Set GC573 LED to whole-card spectrum cycle")
-    parser.add_argument("--no-loopback", "--skip-loopback", dest="no_loopback", action="store_true",
-                        help="Run strictly module-free without v4l2loopback")
+    parser.add_argument(
+        "-d",
+        "--device",
+        default=None,
+        help="V4L2 video device (e.g. /dev/video0, default: auto-detect)",
+    )
+    parser.add_argument(
+        "-a",
+        "--audio",
+        default=None,
+        help="ALSA audio device (e.g. hw:CARD=A4K,DEV=0, default: auto-detect)",
+    )
+    parser.add_argument(
+        "--aspect",
+        choices=["auto", "16:9", "4:3", "stretch"],
+        default="auto",
+        help="Aspect ratio override",
+    )
+    parser.add_argument(
+        "--v4l2",
+        "--loopback",
+        dest="v4l2",
+        nargs="?",
+        const=V4L2_DEFAULT_DEVICE,
+        default=None,
+        help="Publish native YUYV frames to a v4l2loopback device "
+        f"(default: {V4L2_DEFAULT_DEVICE})",
+    )
+    parser.add_argument(
+        "--headless",
+        "--studio",
+        dest="headless",
+        action="store_true",
+        help="Capture and publish/play without an SDL window",
+    )
+    parser.add_argument(
+        "--sdl", action="store_true", help="Open the interactive SDL2 gaming window"
+    )
+    parser.add_argument(
+        "--port",
+        type=int,
+        choices=[1, 2],
+        default=None,
+        help="Select initial HDMI input on Live Gamer DUO (1 or 2)",
+    )
+    parser.add_argument(
+        "--pip", action="store_true", help="Enable picture-in-picture on Live Gamer DUO"
+    )
+    parser.add_argument(
+        "--v4l2-2",
+        "--loopback-2",
+        dest="v4l2_2",
+        default=None,
+        help="Secondary v4l2loopback device for Live Gamer DUO HDMI 2",
+    )
+    parser.add_argument(
+        "--copy-edid", action="store_true", help="Copy downstream EDID on Live Gamer DUO"
+    )
+    parser.add_argument(
+        "--scale",
+        choices=["fit", "integer"],
+        default=None,
+        help="Scaling mode override (fit or integer)",
+    )
+    parser.add_argument(
+        "--tray",
+        "--minimized",
+        dest="tray",
+        action="store_true",
+        help="Launch Console Hub directly hidden into the system tray",
+    )
+    parser.add_argument(
+        "--wave", action="store_true", help="Set GC573 LED to multi-zone rainbow wave"
+    )
+    parser.add_argument(
+        "--rainbow", action="store_true", help="Set GC573 LED to whole-card spectrum cycle"
+    )
+    parser.add_argument(
+        "--no-loopback",
+        "--skip-loopback",
+        dest="no_loopback",
+        action="store_true",
+        help="Run strictly module-free without v4l2loopback",
+    )
     args = parser.parse_args()
 
     if args.no_loopback:
@@ -10261,23 +10958,40 @@ def main():
                 print("[*] The selected HWS UHD card has no LEDs; nothing to set.")
             elif hw.get("mode") == "vfio":
                 save_settings({"led_mode": val})
-                is_launching = args.cli or args.tray or any(
-                    arg in sys.argv for arg in [
-                        "-f", "--fullscreen", "-p", "--preset",
-                        "--headless", "--v4l2", "--loopback",
-                        "--streamer-mode", "-s"
-                    ]
+                is_launching = (
+                    args.cli
+                    or args.tray
+                    or any(
+                        arg in sys.argv
+                        for arg in [
+                            "-f",
+                            "--fullscreen",
+                            "-p",
+                            "--preset",
+                            "--headless",
+                            "--v4l2",
+                            "--loopback",
+                            "--streamer-mode",
+                            "-s",
+                        ]
+                    )
                 )
                 if model == MODEL_GC570D:
                     if _vfio_streamer_running():
                         if set_gc570d_led(val):
                             print(f"[+] {model_name} LED effect set to mode {val}.")
                         else:
-                            print(f"[*] {model_name} streamer is running; LED mode {val} saved for the next session.")
+                            print(
+                                f"[*] {model_name} streamer is running; LED mode {val} saved for the next session."
+                            )
                     else:
-                        print(f"[*] {model_name} LED mode {val} saved; it is applied by the engine.")
+                        print(
+                            f"[*] {model_name} LED mode {val} saved; it is applied by the engine."
+                        )
                 elif _vfio_streamer_running():
-                    print(f"[*] Userspace streamer is running; LED mode {val} saved for the next session.")
+                    print(
+                        f"[*] Userspace streamer is running; LED mode {val} saved for the next session."
+                    )
                 elif not is_launching:
                     if set_vfio_led(val):
                         print(f"[+] GC573 LED lighting set to mode {val} via everlive_userd.")
@@ -10292,7 +11006,22 @@ def main():
                     print(f"[!] Failed to set {model_name} LED to mode {val}.")
         else:
             print(f"[!] Invalid LED mode '{args.led}'. Valid: {list(LED_NAME_MAP.keys())}")
-        if not args.cli and not args.tray and not any(arg in sys.argv for arg in ["-f", "--fullscreen", "-p", "--preset", "--headless", "--v4l2", "--loopback"]):
+        if (
+            not args.cli
+            and not args.tray
+            and not any(
+                arg in sys.argv
+                for arg in [
+                    "-f",
+                    "--fullscreen",
+                    "-p",
+                    "--preset",
+                    "--headless",
+                    "--v4l2",
+                    "--loopback",
+                ]
+            )
+        ):
             sys.exit(0)
 
     streamer = GameStreamer(vdev=args.device, adev=args.audio, force_mpv=args.mpv)
@@ -10301,15 +11030,19 @@ def main():
         streamer._cli_autostart = True
 
     if streamer.vfio_mode:
-        print(f"[*] {streamer.model_label}: Userspace VFIO engine "
-              f"(PCI {streamer.hw_info.get('pci') or 'auto'}), "
-              "no V4L2/ALSA device required.")
+        print(
+            f"[*] {streamer.model_label}: Userspace VFIO engine "
+            f"(PCI {streamer.hw_info.get('pci') or 'auto'}), "
+            "no V4L2/ALSA device required."
+        )
         if args.device or args.audio or args.mpv:
             print("[*] Note: --device/--audio/--mpv apply only to the kernel V4L2 path.")
     else:
-        print(f"[*] {streamer.model_label} Hardware: Video={streamer.vdev}, "
-              f"Audio={streamer.adev} "
-              f"(driver={streamer.hw_info.get('driver') or 'unknown'})")
+        print(
+            f"[*] {streamer.model_label} Hardware: Video={streamer.vdev}, "
+            f"Audio={streamer.adev} "
+            f"(driver={streamer.hw_info.get('driver') or 'unknown'})"
+        )
 
     # Graceful shutdown on Ctrl+C / SIGTERM: never mutate Qt objects inside a
     # POSIX signal handler; set a flag and wake the main loop via socketpair.
@@ -10336,13 +11069,28 @@ def main():
                 print(f"[*] Userspace VFIO engine: video and HDMI audio run inside {engine}.")
             else:
                 info = streamer.get_signal_info()
-                chroma_disp = f" [{info['chroma']}]" if info.get('chroma') else ""
+                chroma_disp = f" [{info['chroma']}]" if info.get("chroma") else ""
                 print(f"[*] Signal: {info['resolution']} {info['framerate']}{chroma_disp}".strip())
                 if not info["locked"]:
                     print(f"[!] Warning: No active HDMI signal detected on {streamer.model_label}.")
                     print("    Please check if the video source is powered on and sending video.")
             cli_settings = load_settings()
-            if not streamer.start(preset_name=args.preset, fullscreen=args.fullscreen, volume=args.volume, vsync=args.vsync, streamer_mode=args.streamer_mode, v4l2_device=args.v4l2, headless=args.headless, aspect=args.aspect, framegen=cli_settings.get("framegen_mode", "off"), fg_multiplier=cli_settings.get("fg_multiplier", 2), fg_dedup=cli_settings.get("fg_dedup", False), fg_flow_scale=cli_settings.get("fg_flow_scale", 1.0), fg_perf_mode=cli_settings.get("fg_perf_mode", False), fg_low_latency=cli_settings.get("fg_low_latency", True)):
+            if not streamer.start(
+                preset_name=args.preset,
+                fullscreen=args.fullscreen,
+                volume=args.volume,
+                vsync=args.vsync,
+                streamer_mode=args.streamer_mode,
+                v4l2_device=args.v4l2,
+                headless=args.headless,
+                aspect=args.aspect,
+                framegen=cli_settings.get("framegen_mode", "off"),
+                fg_multiplier=cli_settings.get("fg_multiplier", 2),
+                fg_dedup=cli_settings.get("fg_dedup", False),
+                fg_flow_scale=cli_settings.get("fg_flow_scale", 1.0),
+                fg_perf_mode=cli_settings.get("fg_perf_mode", False),
+                fg_low_latency=cli_settings.get("fg_low_latency", True),
+            ):
                 sys.exit(1)
             if streamer.vfio_mode:
                 # The SDL2 sink-input only exists once audio starts flowing.
@@ -10371,8 +11119,13 @@ def main():
             icon_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "everlive.png")
             if os.path.isfile(icon_path):
                 app.setWindowIcon(QIcon(icon_path))
-            window = MainWindow(streamer, vsync=args.vsync, streamer_mode=args.streamer_mode,
-                                headless_start=args.headless, v4l2_device=args.v4l2)
+            window = MainWindow(
+                streamer,
+                vsync=args.vsync,
+                streamer_mode=args.streamer_mode,
+                headless_start=args.headless,
+                v4l2_device=args.v4l2,
+            )
             if not args.tray:
                 window.show()
 

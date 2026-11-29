@@ -47,8 +47,7 @@ def fps_options_for_refresh(max_hz: float) -> List[Tuple[str, str]]:
         return list(REC_FPS_OPTIONS)
     limit = int(round(max_hz)) + 2
     filtered = [
-        (label, key) for label, key in REC_FPS_OPTIONS
-        if key == "auto" or int(key) <= limit
+        (label, key) for label, key in REC_FPS_OPTIONS if key == "auto" or int(key) <= limit
     ]
     if len(filtered) <= 1:
         return [
@@ -57,6 +56,7 @@ def fps_options_for_refresh(max_hz: float) -> List[Tuple[str, str]]:
             ("30 FPS", "30"),
         ]
     return filtered
+
 
 REC_SOURCE_OPTIONS = [
     ("Auto (SHM / Viewport)", "auto"),
@@ -130,8 +130,9 @@ class PipOverlay:
     rect: Optional[Tuple[int, int, int, int]] = None
 
 
-def pip_geometry(pip: PipOverlay, width: int, height: int,
-                 cam_aspect: float = 16 / 9) -> Tuple[int, int, int, int]:
+def pip_geometry(
+    pip: PipOverlay, width: int, height: int, cam_aspect: float = 16 / 9
+) -> Tuple[int, int, int, int]:
     """``(x, y, w, h)`` of the overlay inside a ``width`` x ``height`` frame."""
     pct = max(5, min(50, int(pip.size_pct)))
     w = max(2, int(width * pct / 100) & ~1)
@@ -243,9 +244,7 @@ def find_vaapi_device() -> Optional[str]:
     return None
 
 
-def probe_encoder_available(
-    encoder: str, vaapi_device: Optional[str] = None
-) -> bool:
+def probe_encoder_available(encoder: str, vaapi_device: Optional[str] = None) -> bool:
     """Verify with a 1-frame ffmpeg test that @encoder opens on this system."""
     enc = str(encoder or "").strip()
     if not enc:
@@ -275,9 +274,7 @@ def probe_encoder_available(
 
     ok = False
     try:
-        res = subprocess.run(
-            cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3.0
-        )
+        res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3.0)
         ok = res.returncode == 0
     except (OSError, subprocess.SubprocessError):
         ok = False
@@ -286,9 +283,7 @@ def probe_encoder_available(
     return ok
 
 
-def resolve_encoder(
-    requested: str, vaapi_device: Optional[str] = None
-) -> str:
+def resolve_encoder(requested: str, vaapi_device: Optional[str] = None) -> str:
     """Resolve a working video encoder with automatic HW -> SW fallback."""
     req = str(requested or "auto").strip()
     dev = vaapi_device if vaapi_device is not None else find_vaapi_device()
@@ -466,10 +461,13 @@ def _supports_input_thread_queue(ffmpeg_bin: str) -> bool:
     try:
         proc = subprocess.run(
             [ffmpeg_bin, "-hide_banner", "-version"],
-            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            text=True, timeout=3, check=False)
-        match = re.search(r"ffmpeg version (?:n)?(\d+)",
-                          proc.stdout or "")
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            timeout=3,
+            check=False,
+        )
+        match = re.search(r"ffmpeg version (?:n)?(\d+)", proc.stdout or "")
         if match:
             supported = int(match.group(1)) < 9
     except (OSError, subprocess.SubprocessError, ValueError):
@@ -516,8 +514,10 @@ def build_recording_plan(
     even_w = max(2, int(width) & ~1)
     even_h = max(2, int(height) & ~1)
     fps = resolve_recording_fps(
-        fps_setting, source_fps=source_fps,
-        framegen_mode=framegen_mode, fg_multiplier=fg_multiplier,
+        fps_setting,
+        source_fps=source_fps,
+        framegen_mode=framegen_mode,
+        fg_multiplier=fg_multiplier,
     )
     framegen_active = str(framegen_mode or "off").strip().lower() not in ("off", "", "none")
     source = resolve_capture_source(
@@ -533,8 +533,12 @@ def build_recording_plan(
     container = "mp4" if str(container_format).lower() == "mp4" else "mkv"
     out_path = _unique_output_path(output_dir, model, fps, container, filename=filename)
 
-    gsr = gsr_bin if gsr_bin is not None else (
-        find_gpu_screen_recorder() if (source == "window" and window_rect is not None) else None
+    gsr = (
+        gsr_bin
+        if gsr_bin is not None
+        else (
+            find_gpu_screen_recorder() if (source == "window" and window_rect is not None) else None
+        )
     )
     if source == "window" and window_rect is not None and gsr:
         rx, ry, rw, rh = (int(v) for v in window_rect)
@@ -544,12 +548,18 @@ def build_recording_plan(
         gsr_qual = "ultra" if qual == "ultra" else ("medium" if qual == "balanced" else "high")
         gsr_cmd: List[str] = [
             gsr,
-            "-w", f"{rw}x{rh}+{rx}+{ry}",
-            "-c", container,
-            "-f", str(fps),
-            "-k", gsr_codec,
-            "-q", gsr_qual,
-            "-cursor", "no",
+            "-w",
+            f"{rw}x{rh}+{rx}+{ry}",
+            "-c",
+            container,
+            "-f",
+            str(fps),
+            "-k",
+            gsr_codec,
+            "-q",
+            gsr_qual,
+            "-cursor",
+            "no",
         ]
         if audio_source:
             gsr_cmd.extend(["-a", audio_source])
@@ -570,8 +580,7 @@ def build_recording_plan(
 
     env: Dict[str, str] = {}
     cmd: List[str] = [ffmpeg_bin, "-hide_banner", "-loglevel", "warning"]
-    queue_args = (["-thread_queue_size", "1024"]
-                  if _supports_input_thread_queue(ffmpeg_bin) else [])
+    queue_args = ["-thread_queue_size", "1024"] if _supports_input_thread_queue(ffmpeg_bin) else []
 
     if encoder in ("h264_vaapi", "hevc_vaapi"):
         va_node = vdev or "/dev/dri/renderD128"
@@ -579,50 +588,77 @@ def build_recording_plan(
 
     if source == "window":
         disp = display if display is not None else os.environ.get("DISPLAY", ":0")
-        cmd.extend([
-            "-f", "x11grab",
-            *queue_args,
-            "-draw_mouse", "0",
-            "-framerate", str(fps),
-            "-window_id", str(int(window_id or 0)),
-            "-i", disp,
-        ])
+        cmd.extend(
+            [
+                "-f",
+                "x11grab",
+                *queue_args,
+                "-draw_mouse",
+                "0",
+                "-framerate",
+                str(fps),
+                "-window_id",
+                str(int(window_id or 0)),
+                "-i",
+                disp,
+            ]
+        )
     else:
         if vfio_mode:
             node = _shm_v4l2_node(model, duo_input, v4l2_device)
             if preload_library:
                 env["LD_PRELOAD"] = preload_library
-            cmd.extend([
-                "-f", "v4l2",
-                *queue_args,
-                "-input_format", "yuyv422",
-                "-framerate", str(fps),
-                "-video_size", f"{even_w}x{even_h}",
-                "-i", node,
-            ])
+            cmd.extend(
+                [
+                    "-f",
+                    "v4l2",
+                    *queue_args,
+                    "-input_format",
+                    "yuyv422",
+                    "-framerate",
+                    str(fps),
+                    "-video_size",
+                    f"{even_w}x{even_h}",
+                    "-i",
+                    node,
+                ]
+            )
         else:
             node = v4l2_device or "/dev/video0"
-            cmd.extend([
-                "-f", "v4l2",
-                *queue_args,
-                "-framerate", str(fps),
-                "-video_size", f"{even_w}x{even_h}",
-                "-i", node,
-            ])
+            cmd.extend(
+                [
+                    "-f",
+                    "v4l2",
+                    *queue_args,
+                    "-framerate",
+                    str(fps),
+                    "-video_size",
+                    f"{even_w}x{even_h}",
+                    "-i",
+                    node,
+                ]
+            )
 
     if pip is not None:
         # Input 1: the webcam bridge's virtual camera.  Its preload DSO is
         # stacked after the card's (both are built with -Bsymbolic).
         if pip.preload_library:
             env["LD_PRELOAD"] = ":".join(
-                p for p in (env.get("LD_PRELOAD"), pip.preload_library) if p)
-        cmd.extend([
-            "-f", "v4l2",
-            *queue_args,
-            "-input_format", "yuyv422",
-            "-framerate", str(max(1, int(pip.fps))),
-            "-i", pip.node,
-        ])
+                p for p in (env.get("LD_PRELOAD"), pip.preload_library) if p
+            )
+        cmd.extend(
+            [
+                "-f",
+                "v4l2",
+                *queue_args,
+                "-input_format",
+                "yuyv422",
+                "-framerate",
+                str(max(1, int(pip.fps))),
+                "-i",
+                pip.node,
+            ]
+        )
 
     if audio_source:
         cmd.extend(["-f", "pulse", *queue_args, "-i", audio_source])
@@ -664,29 +700,44 @@ def build_recording_plan(
         return args
 
     if encoder in ("h264_vaapi", "hevc_vaapi"):
-        cmd.extend([
-            *video_filter(
-                "scale=trunc(iw/2)*2:trunc(ih/2)*2,format=nv12,hwupload",
-                use_vaapi_overlay=True,
-            ),
-            "-c:v", encoder,
-            "-qp", str(qp_val),
-        ])
+        cmd.extend(
+            [
+                *video_filter(
+                    "scale=trunc(iw/2)*2:trunc(ih/2)*2,format=nv12,hwupload",
+                    use_vaapi_overlay=True,
+                ),
+                "-c:v",
+                encoder,
+                "-qp",
+                str(qp_val),
+            ]
+        )
     elif encoder in ("h264_nvenc", "hevc_nvenc"):
-        cmd.extend([
-            *video_filter("scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p"),
-            "-c:v", encoder,
-            "-preset", "p4",
-            "-rc", "constqp",
-            "-qp", str(qp_val),
-        ])
+        cmd.extend(
+            [
+                *video_filter("scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p"),
+                "-c:v",
+                encoder,
+                "-preset",
+                "p4",
+                "-rc",
+                "constqp",
+                "-qp",
+                str(qp_val),
+            ]
+        )
     else:
-        cmd.extend([
-            *video_filter("scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p"),
-            "-c:v", encoder,
-            "-preset", "veryfast",
-            "-crf", str(crf_val),
-        ])
+        cmd.extend(
+            [
+                *video_filter("scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p"),
+                "-c:v",
+                encoder,
+                "-preset",
+                "veryfast",
+                "-crf",
+                str(crf_val),
+            ]
+        )
 
     cmd.extend(["-r", str(fps)])
 

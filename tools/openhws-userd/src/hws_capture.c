@@ -58,6 +58,10 @@ static unsigned int pick_slot_locked(struct hws_capture *c, unsigned int busy)
 {
 	unsigned int n = c->dev.nslots;
 
+	/* P2-3 / #103: an unstarted device has no slots; avoid % 0. */
+	if (n == 0)
+		return 0;
+
 	for (unsigned int k = 1; k <= n; k++) {
 		unsigned int s = (busy + k) % n;
 		bool used = s == busy || (int)s == c->latest_slot;

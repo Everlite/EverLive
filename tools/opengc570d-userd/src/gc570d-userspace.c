@@ -1504,7 +1504,9 @@ static void on_audio_process(void *data)
 	n_bytes = (size_t)n_frames * bytes_per_frame;
 
 	size_t s16_bytes_needed = (size_t)n_frames * 4;
-	uint8_t s16_temp[8192 * 4];
+	/* P2-3 / #103: keep the analyzer (and underruns) from reading
+	 * uninitialised samples when no data was copied from the ring. */
+	uint8_t s16_temp[8192 * 4] = { 0 };
 	if (s16_bytes_needed > sizeof(s16_temp)) {
 		s16_bytes_needed = sizeof(s16_temp);
 		n_frames = 8192;
@@ -1540,6 +1542,9 @@ static void on_audio_process(void *data)
 
 	if (is_f32) {
 		const int16_t *src16 = (const int16_t *)s16_temp;
+		/* cppcheck-suppress invalidPointerCast -- P2-3 / #103: this
+		 * branch only runs for negotiated F32 buffers, which PipeWire
+		 * allocates 4-byte aligned. */
 		float *dst32 = (float *)dst;
 		size_t total_samples = n_frames * 2;
 		for (size_t i = 0; i < total_samples; i++) {
@@ -1571,7 +1576,8 @@ static void on_audio_param_changed(void *data, uint32_t id, const struct spa_pod
 	if (!param || id != SPA_PARAM_Format)
 		return;
 
-	struct spa_audio_info_raw ainfo;
+	/* P2-3 / #103: the parsed pod may omit channels; zero-init first. */
+	struct spa_audio_info_raw ainfo = { 0 };
 	if (spa_format_audio_raw_parse(param, &ainfo) < 0)
 		return;
 
@@ -1982,7 +1988,10 @@ void video_unregister_device(struct video_device *vdev)
 			vs->vq->ops->stop_streaming(vs->vq);
 	}
 	if (vs->shared_dma_vaddr) {
-		dma_free_coherent(vs->vq->dev, GC570D_DMA_FRAME_SIZE,
+		/* P2-3 / #103: vq may be NULL during reinit; the allocator
+		 * falls back to the global PCI device in that case. */
+		dma_free_coherent(vs->vq ? vs->vq->dev : NULL,
+				  GC570D_DMA_FRAME_SIZE,
 				  vs->shared_dma_vaddr, vs->shared_dma_iova);
 		vs->shared_dma_vaddr = NULL;
 		vs->shared_dma_iova = 0;
@@ -2398,9 +2407,14 @@ static void gc570d_handle_ctl_client(int client_fd, uid_t peer_uid,
 	while (n > 0 && (cmd[n - 1] == '\n' || cmd[n - 1] == '\r'))
 		cmd[--n] = '\0';
 
-	FILE *fp = fdopen(dup(client_fd), "w");
-	if (!fp)
+	int out_fd = dup(client_fd);
+	if (out_fd < 0)
 		return;
+	FILE *fp = fdopen(out_fd, "w");
+	if (!fp) {
+		close(out_fd);
+		return;
+	}
 
 	if (gc570d_debug_command(cmd)) {
 		if (!everlive_ipc_debug_control_enabled()) {
@@ -2445,11 +2459,11 @@ static void gc570d_handle_ctl_client(int client_fd, uid_t peer_uid,
 				READ_ONCE(g_gc->audio_recovering) ? "yes" : "no",
 				(unsigned long long)g_astreams[1].periods_published);
 			fprintf(fp, "irq_totals:        total=%lld dma0=%lld dma1=%lld audio0=%lld audio1=%lld\n",
-				(long long)atomic64_read(&g_gc->irq_total),
-				(long long)atomic64_read(&g_gc->irq_dma0),
-				(long long)atomic64_read(&g_gc->irq_dma1),
-				(long long)atomic64_read(&g_gc->irq_audio0),
-				(long long)atomic64_read(&g_gc->irq_audio));
+				atomic64_read(&g_gc->irq_total),
+				atomic64_read(&g_gc->irq_dma0),
+				atomic64_read(&g_gc->irq_dma1),
+				atomic64_read(&g_gc->irq_audio0),
+				atomic64_read(&g_gc->irq_audio));
 		}
 	} else if (strcmp(cmd, "list") == 0) {
 		for (size_t i = 0; i < g_diag_count; i++) {
@@ -3216,10 +3230,9 @@ int main(int argc, char **argv)
 			want_studio = true;
 			live.osd = false;
 		} else if (strcmp(arg, "--streamer-mode") == 0 ||
-			   strcmp(arg, "--clean") == 0) {
+			   strcmp(arg, "--clean") == 0 ||
+			   strcmp(arg, "--no-osd") == 0) {
 			/* Clean gaming feed: keep the SDL window, hide the OSD. */
-			live.osd = false;
-		} else if (strcmp(arg, "--no-osd") == 0) {
 			live.osd = false;
 		} else if (strcmp(arg, "--osd") == 0) {
 			live.osd = true;
@@ -3517,7 +3530,7 @@ int main(int argc, char **argv)
 			if (boot_delta > mono_delta + 2000000000ULL) {
 				fprintf(stderr,
 					"[gc570d INFO] System resume from sleep detected (sleep=%llums); re-initializing hardware...\n",
-					(unsigned long long)((boot_delta - mono_delta) / 1000000ULL));
+					(boot_delta - mono_delta) / 1000000ULL);
 				g_reinit_requested = true;
 			} else if (g_gc && g_gc->bar0) {
 				u32 irq_mode = readl(g_gc->bar0 + GC570D_REG_IRQ_MODE);

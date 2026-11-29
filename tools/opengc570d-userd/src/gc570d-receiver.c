@@ -629,7 +629,7 @@ static int gc570d_it6802_audio_status_show(struct seq_file *s, void *unused)
 			"yes" : "no",
 		   regaa & BIT(6) ? "yes" : "no",
 		   regaa & BIT(5) ? "yes" : "no",
-		   regaa & 0x0f, rate_code, rate);
+		   (unsigned int)(regaa & 0x0f), rate_code, rate);
 	seq_printf(s,
 		   "raw 0a=%02x aa=%02x ab=%02x ae=%02x 10=%02x 52=%02x 54=%02x 7d=%02x\n",
 		   reg0a, regaa, regab, regae, reg10, reg52, reg54, reg7d);
@@ -2589,7 +2589,7 @@ static int gc570d_receiver_registers_show(struct seq_file *s, void *unused)
 		int ret = 0;
 		u8 address;
 
-		for (address = 0; address < ARRAY_SIZE(signature); address++) {
+		for (address = 0; address < (u8)ARRAY_SIZE(signature); address++) {
 			ret = gc570d_receiver_read8(gc, bus,
 						   address, &signature[address],
 						   &last_irq, &last_status);
@@ -2601,7 +2601,8 @@ static int gc570d_receiver_registers_show(struct seq_file *s, void *unused)
 						   4, &revision, &last_irq,
 						   &last_status);
 		if (!ret) {
-			for (address = 0; address < ARRAY_SIZE(link_registers);
+			for (address = 0;
+			     address < (u8)ARRAY_SIZE(link_registers);
 			     address++) {
 				ret = gc570d_receiver_read8(gc, bus,
 							   link_registers[address],

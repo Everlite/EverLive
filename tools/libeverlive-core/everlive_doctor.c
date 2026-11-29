@@ -293,9 +293,14 @@ static void check_cards_and_vfio_nodes(const struct everlive_doctor_env *env,
 			grp = grp ? grp + 1 : iommu_target;
 			char vfio_node[PATH_MAX];
 			struct stat st;
-			snprintf(vfio_node, sizeof(vfio_node), "%s/vfio/%s",
-				 env->dev_root, grp);
-			if (stat(vfio_node, &st) == 0) {
+			int vfio_len = snprintf(vfio_node, sizeof(vfio_node),
+						"%s/vfio/%s", env->dev_root, grp);
+			if (vfio_len < 0 || (size_t)vfio_len >= sizeof(vfio_node)) {
+				/* P2-3 / #103: refuse to stat a truncated path. */
+				doctor_add(r, "vfio.group_node", EVERLIVE_CHECK_WARN,
+					   "Cannot check VFIO group node for %s: path too long",
+					   "", slug);
+			} else if (stat(vfio_node, &st) == 0) {
 				if ((st.st_mode & 0660) == 0660) {
 					doctor_add(r, "vfio.group_node", EVERLIVE_CHECK_PASS,
 						   "%s present (mode %04o)", "",

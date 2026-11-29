@@ -84,8 +84,7 @@ class ServiceStatus:
 
 def _run(cmd: Sequence[str], timeout: float = 4.0):
     try:
-        return subprocess.run(
-            list(cmd), capture_output=True, text=True, timeout=timeout)
+        return subprocess.run(list(cmd), capture_output=True, text=True, timeout=timeout)
     except (OSError, subprocess.SubprocessError):
         return None
 
@@ -120,30 +119,28 @@ def _user_unit_path() -> Path:
 
 
 def unit_fragment_path() -> str:
-    out = _run(["systemctl", "--user", "show", "-p", "FragmentPath",
-                UNIT_NAME], timeout=2.0)
+    out = _run(["systemctl", "--user", "show", "-p", "FragmentPath", UNIT_NAME], timeout=2.0)
     if out is not None and out.returncode == 0:
         for line in out.stdout.splitlines():
             if line.startswith("FragmentPath="):
                 return line.split("=", 1)[1].strip()
     for candidate in (
-            _user_unit_path(),
-            Path("/usr/local/lib/systemd/user") / UNIT_NAME,
-            Path("/usr/lib/systemd/user") / UNIT_NAME):
+        _user_unit_path(),
+        Path("/usr/local/lib/systemd/user") / UNIT_NAME,
+        Path("/usr/lib/systemd/user") / UNIT_NAME,
+    ):
         if candidate.is_file():
             return str(candidate)
     return ""
 
 
 def _is_enabled(unit: str = UNIT_NAME) -> bool:
-    out = _run(["systemctl", "--user", "is-enabled", "--quiet", unit],
-               timeout=2.0)
+    out = _run(["systemctl", "--user", "is-enabled", "--quiet", unit], timeout=2.0)
     return out is not None and out.returncode == 0
 
 
 def _is_active(unit: str = UNIT_NAME) -> bool:
-    out = _run(["systemctl", "--user", "is-active", "--quiet", unit],
-               timeout=2.0)
+    out = _run(["systemctl", "--user", "is-active", "--quiet", unit], timeout=2.0)
     return out is not None and out.returncode == 0
 
 
@@ -179,8 +176,8 @@ def install_unit() -> Tuple[bool, str]:
     service = find_service_script()
     if not service:
         return False, (
-            "everlive-service was not found. Reinstall EverLive or run "
-            "make install first.")
+            "everlive-service was not found. Reinstall EverLive or run make install first."
+        )
     USER_UNIT_DIR.mkdir(parents=True, exist_ok=True)
     path = _user_unit_path()
     path.write_text(render_unit(service), encoding="utf-8")
@@ -191,24 +188,24 @@ def install_unit() -> Tuple[bool, str]:
 
 
 def enable() -> Tuple[bool, str]:
-    out = _run(["systemctl", "--user", "enable", "--now", UNIT_NAME],
-               timeout=8.0)
+    out = _run(["systemctl", "--user", "enable", "--now", UNIT_NAME], timeout=8.0)
     if out is not None and out.returncode == 0:
         return True, "Background service enabled at login and started."
     if out is not None and out.returncode != 0:
-        return False, (out.stderr or out.stdout or
-                       "Failed to enable the background service.").strip()
+        return False, (
+            out.stderr or out.stdout or "Failed to enable the background service."
+        ).strip()
     return False, "systemctl --user is unavailable."
 
 
 def disable() -> Tuple[bool, str]:
-    out = _run(["systemctl", "--user", "disable", "--now", UNIT_NAME],
-               timeout=8.0)
+    out = _run(["systemctl", "--user", "disable", "--now", UNIT_NAME], timeout=8.0)
     if out is not None and out.returncode == 0:
         return True, "Background service stopped and disabled."
     if out is not None and out.returncode != 0:
-        return False, (out.stderr or out.stdout or
-                       "Failed to disable the background service.").strip()
+        return False, (
+            out.stderr or out.stdout or "Failed to disable the background service."
+        ).strip()
     return False, "systemctl --user is unavailable."
 
 
@@ -217,8 +214,9 @@ def start() -> Tuple[bool, str]:
     if out is not None and out.returncode == 0:
         return True, "Background service started."
     if out is not None and out.returncode != 0:
-        return False, (out.stderr or out.stdout or
-                       "Failed to start the background service.").strip()
+        return False, (
+            out.stderr or out.stdout or "Failed to start the background service."
+        ).strip()
     return False, "systemctl --user is unavailable."
 
 
@@ -227,8 +225,7 @@ def stop() -> Tuple[bool, str]:
     if out is not None and out.returncode == 0:
         return True, "Background service stopped."
     if out is not None and out.returncode != 0:
-        return False, (out.stderr or out.stdout or
-                       "Failed to stop the background service.").strip()
+        return False, (out.stderr or out.stdout or "Failed to stop the background service.").strip()
     return False, "systemctl --user is unavailable."
 
 
@@ -241,7 +238,8 @@ def uninstall_unit() -> Tuple[bool, str]:
     if path.parent != USER_UNIT_DIR:
         return False, (
             "The unit is owned by the package. Disable it instead, or "
-            "remove it with your package manager.")
+            "remove it with your package manager."
+        )
     stop()
     _run(["systemctl", "--user", "disable", UNIT_NAME], timeout=5.0)
     try:
@@ -253,12 +251,13 @@ def uninstall_unit() -> Tuple[bool, str]:
 
 
 def logs(lines: int = 120) -> str:
-    out = _run(["journalctl", "--user", "-u", UNIT_NAME,
-                "-n", str(max(1, lines)), "--no-pager"], timeout=5.0)
+    out = _run(
+        ["journalctl", "--user", "-u", UNIT_NAME, "-n", str(max(1, lines)), "--no-pager"],
+        timeout=5.0,
+    )
     if out is not None and out.stdout.strip():
         return out.stdout.strip()
-    out = _run(["systemctl", "--user", "status", UNIT_NAME, "--no-pager"],
-               timeout=5.0)
+    out = _run(["systemctl", "--user", "status", UNIT_NAME, "--no-pager"], timeout=5.0)
     if out is not None and (out.stdout.strip() or out.stderr.strip()):
         return (out.stdout or out.stderr).strip()
     return "No service log is available yet."
@@ -306,8 +305,9 @@ def write_service_args(v4l2_device: str = "", audio_tap: bool = False) -> str:
     args = " ".join(shlex.quote(p) for p in parts)
     CONFIG_DIR.mkdir(parents=True, exist_ok=True)
     SERVICE_ENV.write_text(
-        "# Managed by the EverLive Console Hub.\n"
-        f'EVERLIVE_SERVICE_ARGS="{args}"\n', encoding="utf-8")
+        f'# Managed by the EverLive Console Hub.\nEVERLIVE_SERVICE_ARGS="{args}"\n',
+        encoding="utf-8",
+    )
     return args
 
 

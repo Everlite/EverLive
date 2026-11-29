@@ -452,7 +452,6 @@ static int count_open_fds(void)
 
 static void test_reqbufs_rollback(void)
 {
-	struct everlive_v4l2_buffer zero_bufs[EVERLIVE_V4L2_MAX_BUFS] = { 0 };
 	struct everlive_v4l2_test_counters counters;
 	struct everlive_v4l2_handle *h;
 	struct v4l2_requestbuffers rb;
@@ -480,7 +479,12 @@ static void test_reqbufs_rollback(void)
 	CHECK(errno == ENOMEM);
 	CHECK(rb.count == 4);
 	CHECK(h->req_count == 0);
-	CHECK(memcmp(h->bufs, zero_bufs, sizeof(zero_bufs)) == 0);
+	for (uint32_t i = 0; i < EVERLIVE_V4L2_MAX_BUFS; i++) {
+		CHECK(h->bufs[i].addr == NULL);
+		CHECK(h->bufs[i].size == 0);
+		CHECK(!h->bufs[i].queued);
+		CHECK(!h->bufs[i].done);
+	}
 
 	everlive_v4l2_test_get_counters(&counters);
 	CHECK(counters.mmap_calls == 3);

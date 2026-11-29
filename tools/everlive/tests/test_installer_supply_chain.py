@@ -1,7 +1,5 @@
 import os
 import re
-import shutil
-import stat
 import subprocess
 import tarfile
 import tempfile
@@ -17,7 +15,7 @@ RELEASE_SUMS = REPO_ROOT / "packaging" / "arch" / "everlive" / "SHA256SUMS"
 def _extract_lsfg_vk_helper() -> str:
     text = INSTALL_SH.read_text(encoding="utf-8")
     m = re.search(
-        r'(LSFG_VK_VERSION=.*?^_install_pinned_lsfg_vk\(\)\s*\{.*?^\})',
+        r"(LSFG_VK_VERSION=.*?^_install_pinned_lsfg_vk\(\)\s*\{.*?^\})",
         text,
         re.MULTILINE | re.DOTALL,
     )
@@ -52,7 +50,9 @@ class TestInstallerSupplyChain(unittest.TestCase):
         expected_line = f"{m_pkg.group(1)}  everlive-{m_ver.group(1)}.tar.gz"
         self.assertEqual(sums, expected_line)
 
-    def _run_pinned_helper(self, archive_bytes: bytes, sha256_override: str, target_home: Path) -> subprocess.CompletedProcess:
+    def _run_pinned_helper(
+        self, archive_bytes: bytes, sha256_override: str, target_home: Path
+    ) -> subprocess.CompletedProcess:
         helper_src = _extract_lsfg_vk_helper()
         with tempfile.TemporaryDirectory() as td:
             td_path = Path(td)
@@ -66,7 +66,7 @@ class TestInstallerSupplyChain(unittest.TestCase):
                 f"#!/usr/bin/env bash\n"
                 f"out=''\n"
                 f"while [ $# -gt 0 ]; do\n"
-                f"  if [ \"$1\" = '-o' ]; then out=\"$2\"; shift 2; else shift; fi\n"
+                f'  if [ "$1" = \'-o\' ]; then out="$2"; shift 2; else shift; fi\n'
                 f"done\n"
                 f"cp '{src_tar}' \"$out\"\n",
                 encoding="utf-8",

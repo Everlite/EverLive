@@ -241,8 +241,10 @@ static void test_socket_lock(void)
 	printf("[*] IPC socket lock file...\n");
 	make_temp_dir(dir, sizeof(dir));
 	assert(setenv("XDG_RUNTIME_DIR", dir, 1) == 0);
-	assert(snprintf(path, sizeof(path), "%s/everlive.sock", dir) > 0);
-	assert(snprintf(lock_path, sizeof(lock_path), "%s.lock", path) > 0);
+	int path_len = snprintf(path, sizeof(path), "%s/everlive.sock", dir);
+	int lock_len = snprintf(lock_path, sizeof(lock_path), "%s.lock", path);
+	assert(path_len > 0 && (size_t)path_len < sizeof(path));
+	assert(lock_len > 0 && (size_t)lock_len < sizeof(lock_path));
 
 	assert(everlive_ipc_acquire_socket_lock(path, &lock_fd) == 0);
 	assert(everlive_ipc_acquire_socket_lock(path, &second_fd) == -EADDRINUSE);

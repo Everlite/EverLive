@@ -97,8 +97,7 @@ def find_camd(tools_dir: Path = TOOLS_DIR) -> Optional[str]:
     return shutil.which(CAMD_BINARY)
 
 
-def find_cam_preload(tools_dir: Path = TOOLS_DIR,
-                     extra_dirs: Sequence[str] = ()) -> Optional[str]:
+def find_cam_preload(tools_dir: Path = TOOLS_DIR, extra_dirs: Sequence[str] = ()) -> Optional[str]:
     candidates = [
         tools_dir / "everlive-cam" / CAM_PRELOAD,
         Path("/usr/local/lib") / CAM_PRELOAD,
@@ -129,15 +128,13 @@ def list_webcams(camd: Optional[str] = None) -> List[Tuple[str, str]]:
     if not camd:
         return []
     try:
-        out = subprocess.run([camd, "--list"], capture_output=True, text=True,
-                             timeout=5).stdout
+        out = subprocess.run([camd, "--list"], capture_output=True, text=True, timeout=5).stdout
     except (OSError, subprocess.SubprocessError):
         return []
     return parse_device_list(out)
 
 
-def build_camd_command(camd: str, device: str = "", mode: str = "1280x720@30"
-                       ) -> List[str]:
+def build_camd_command(camd: str, device: str = "", mode: str = "1280x720@30") -> List[str]:
     w, h, fps = parse_mode(mode)
     cmd = [camd, "--size", f"{w}x{h}", "--fps", str(fps)]
     if device:
@@ -145,8 +142,9 @@ def build_camd_command(camd: str, device: str = "", mode: str = "1280x720@30"
     return cmd
 
 
-def pip_overlay(settings: Dict[str, object],
-                preload_library: Optional[str]) -> everlive_recorder.PipOverlay:
+def pip_overlay(
+    settings: Dict[str, object], preload_library: Optional[str]
+) -> everlive_recorder.PipOverlay:
     cfg = normalize_settings(settings)
     _w, _h, fps = parse_mode(str(cfg["pip_mode"]))
     return everlive_recorder.PipOverlay(
@@ -208,8 +206,8 @@ def query_camera_controls(device: str = "") -> Dict[str, dict]:
         return {}
     try:
         res = subprocess.run(
-            [v4l2_ctl, "-d", dev, "-L"],
-            capture_output=True, text=True, timeout=2.0)
+            [v4l2_ctl, "-d", dev, "-L"], capture_output=True, text=True, timeout=2.0
+        )
         if res.returncode == 0:
             return parse_v4l2_controls(res.stdout)
     except Exception:
@@ -231,7 +229,10 @@ def set_camera_control(device: str, name: str, value: int) -> bool:
     try:
         res = subprocess.run(
             [v4l2_ctl, "-d", dev, f"--set-ctrl={name}={int(value)}"],
-            capture_output=True, text=True, timeout=2.0)
+            capture_output=True,
+            text=True,
+            timeout=2.0,
+        )
         return res.returncode == 0
     except Exception:
         return False
@@ -259,8 +260,8 @@ def reset_camera_controls(device: str = "") -> bool:
         return True
     try:
         res = subprocess.run(
-            [v4l2_ctl, "-d", dev] + args,
-            capture_output=True, text=True, timeout=3.0)
+            [v4l2_ctl, "-d", dev] + args, capture_output=True, text=True, timeout=3.0
+        )
         return res.returncode == 0
     except Exception:
         return False
@@ -272,11 +273,13 @@ PREVIEW_SIZE = (640, 360)
 PREVIEW_FPS = 60
 
 
-def build_preview_command(preload_library: str,
-                          width: int = PREVIEW_SIZE[0],
-                          height: int = PREVIEW_SIZE[1],
-                          fps: int = PREVIEW_FPS, ffmpeg: str = "ffmpeg"
-                          ) -> Tuple[List[str], Dict[str, str]]:
+def build_preview_command(
+    preload_library: str,
+    width: int = PREVIEW_SIZE[0],
+    height: int = PREVIEW_SIZE[1],
+    fps: int = PREVIEW_FPS,
+    ffmpeg: str = "ffmpeg",
+) -> Tuple[List[str], Dict[str, str]]:
     """ffmpeg argv/env that writes the camera to stdout as raw RGB24 frames.
 
     The shim scales to ``width`` x ``height``; the Hub paints each frame
@@ -284,14 +287,36 @@ def build_preview_command(preload_library: str,
     player and no GPU context.
     """
     cmd = [
-        ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin",
-        "-probesize", "32", "-analyzeduration", "0",
-        "-fflags", "nobuffer", "-flags", "low_delay",
-        "-f", "v4l2", "-input_format", "yuyv422",
-        "-video_size", f"{int(width)}x{int(height)}",
-        "-framerate", str(int(fps)),
-        "-i", CAM_NODE,
-        "-an", "-f", "rawvideo", "-pix_fmt", "rgb24", "-fps_mode", "passthrough",
+        ffmpeg,
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-nostdin",
+        "-probesize",
+        "32",
+        "-analyzeduration",
+        "0",
+        "-fflags",
+        "nobuffer",
+        "-flags",
+        "low_delay",
+        "-f",
+        "v4l2",
+        "-input_format",
+        "yuyv422",
+        "-video_size",
+        f"{int(width)}x{int(height)}",
+        "-framerate",
+        str(int(fps)),
+        "-i",
+        CAM_NODE,
+        "-an",
+        "-f",
+        "rawvideo",
+        "-pix_fmt",
+        "rgb24",
+        "-fps_mode",
+        "passthrough",
         "pipe:1",
     ]
     return cmd, {"LD_PRELOAD": preload_library}
@@ -337,8 +362,7 @@ class CameraBridge:
     def preview_running(self) -> bool:
         return self.preview is not None and self.preview.poll() is None
 
-    def start(self, device: str = "", mode: str = "1280x720@30",
-              wait: float = 3.0) -> bool:
+    def start(self, device: str = "", mode: str = "1280x720@30", wait: float = 3.0) -> bool:
         """Start (or restart for a new device/mode) the bridge.
 
         Returns once the frame store exists, the bridge exits, or ``wait``
@@ -348,8 +372,9 @@ class CameraBridge:
             return True
         self.stop()
         if not self.available:
-            self.last_error = ("Webcam bridge not built (make cam): "
-                               f"{CAMD_BINARY} / {CAM_PRELOAD} missing.")
+            self.last_error = (
+                f"Webcam bridge not built (make cam): {CAMD_BINARY} / {CAM_PRELOAD} missing."
+            )
             return False
         cmd = build_camd_command(self.camd or CAMD_BINARY, device, mode)
         log = None
@@ -358,8 +383,11 @@ class CameraBridge:
                 os.makedirs(os.path.dirname(self.log_path), exist_ok=True)
                 log = open(self.log_path, "ab")
             self.proc = subprocess.Popen(
-                cmd, stdout=log or subprocess.DEVNULL,
-                stderr=subprocess.STDOUT, start_new_session=True)
+                cmd,
+                stdout=log or subprocess.DEVNULL,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
         except OSError as exc:
             self.last_error = f"Cannot start {CAMD_BINARY}: {exc}"
             return False
@@ -370,8 +398,9 @@ class CameraBridge:
         deadline = time.monotonic() + wait
         while time.monotonic() < deadline:
             if self.proc.poll() is not None:
-                self.last_error = (f"{CAMD_BINARY} exited (code "
-                                   f"{self.proc.returncode}); see {self.log_path}")
+                self.last_error = (
+                    f"{CAMD_BINARY} exited (code {self.proc.returncode}); see {self.log_path}"
+                )
                 self.proc = None
                 return False
             if os.path.exists(CAM_SHM):
@@ -380,9 +409,9 @@ class CameraBridge:
             time.sleep(0.05)
         return self.running
 
-    def start_preview(self, width: int = PREVIEW_SIZE[0],
-                      height: int = PREVIEW_SIZE[1],
-                      fps: int = PREVIEW_FPS) -> bool:
+    def start_preview(
+        self, width: int = PREVIEW_SIZE[0], height: int = PREVIEW_SIZE[1], fps: int = PREVIEW_FPS
+    ) -> bool:
         """Start the preview reader; frames arrive on ``self.preview.stdout``."""
         self.stop_preview()
         ffmpeg = shutil.which("ffmpeg")
@@ -390,13 +419,17 @@ class CameraBridge:
             if not ffmpeg:
                 self.last_error = "ffmpeg is needed for the webcam preview."
             return False
-        cmd, env = build_preview_command(self.preload_library, width, height,
-                                         fps, ffmpeg)
+        cmd, env = build_preview_command(self.preload_library, width, height, fps, ffmpeg)
         try:
             self.preview = subprocess.Popen(
-                cmd, env=dict(os.environ, **env), stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                bufsize=0, start_new_session=True)
+                cmd,
+                env=dict(os.environ, **env),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                bufsize=0,
+                start_new_session=True,
+            )
         except OSError as exc:
             self.last_error = f"Cannot start the preview: {exc}"
             return False
@@ -412,5 +445,4 @@ class CameraBridge:
         self.proc = None
 
     def pids(self) -> List[int]:
-        return [p.pid for p in (self.proc, self.preview)
-                if p is not None and p.poll() is None]
+        return [p.pid for p in (self.proc, self.preview) if p is not None and p.poll() is None]

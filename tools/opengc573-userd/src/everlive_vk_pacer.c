@@ -329,9 +329,7 @@ static VkResult everlive_QueuePresentKHR(void *queue, const void *pPresentInfo)
 		pthread_mutex_lock(&g_pacer_lock);
 		uint64_t now = pacer_now_ns();
 
-		if (g_next_present_ns == 0 || now >= g_next_present_ns + period_ns) {
-			g_next_present_ns = now + period_ns;
-		} else if (now < g_next_present_ns) {
+		if (g_next_present_ns != 0 && now < g_next_present_ns) {
 			sleep_until = g_next_present_ns;
 			g_next_present_ns = sleep_until + period_ns;
 		} else {
