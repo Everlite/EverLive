@@ -268,11 +268,13 @@ static void test_card_ops_binding(void)
 	/* 2. The copied vtable is visible and outlives the caller's stack. */
 	bound = everlive_card_ops_for(gc573_desc);
 	assert(bound != NULL);
-	assert(bound->probe == mock_custom_probe);
+	int (*expected_probe)(struct everlive_device *) = mock_custom_probe;
+	assert(bound->probe == expected_probe);
 
 	memset(&dev, 0, sizeof(dev));
 	g_custom_probe_called = 0;
-	assert(bound->probe(&dev) == 0);
+	int probe_rc = bound->probe(&dev);
+	assert(probe_rc == 0);
 	assert(g_custom_probe_called == 1);
 	TEST_PASS("Registered vtable is copied and outlives the caller's stack");
 
