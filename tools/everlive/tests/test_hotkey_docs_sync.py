@@ -17,7 +17,6 @@ engine keys that are not user-facing need not be documented.
 from __future__ import annotations
 
 import re
-import sys
 import unittest
 from pathlib import Path
 
