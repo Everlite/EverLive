@@ -384,7 +384,8 @@ static void test_rebind_after_busy_name(void)
 			_exit(2);
 		if (write(ready[1], "r", 1) != 1)
 			_exit(3);
-		(void)read(release[0], &byte, 1);
+		if (read(release[0], &byte, 1) < 0)
+			_exit(4);
 		close(lfd);
 		_exit(0);
 	}
