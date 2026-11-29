@@ -75,6 +75,29 @@ else ifneq (,$(findstring -fsanitize=thread,$(CFLAGS)))
 SANITIZER_RUNTIME := $(shell $(CC) -print-file-name=libtsan.so)
 endif
 
+# ---------------------------------------------------------------------------
+# libFuzzer harnesses (tests/fuzz/)
+# ---------------------------------------------------------------------------
+#
+# The core archive must be compiled with -fsanitize=fuzzer-no-link and then
+# cleaned again after the harnesses are linked, exactly like the sanitizer
+# flow above.  Otherwise instrumented .o/.a files could leak into a normal
+# `make test` or `make` run.
+FUZZ_CC       ?= clang
+FUZZ_TIME     ?= 15
+FUZZ_JOBS     ?= 1
+FUZZ_SANITIZE := address,undefined
+FUZZ_CFLAGS   := -O2 -g -fsanitize=fuzzer,$(FUZZ_SANITIZE) \
+                 -fno-omit-frame-pointer -Wall -Wextra \
+                 -Wno-unused-parameter -std=gnu11 -D_GNU_SOURCE
+FUZZ_CORE_CFLAGS := -O1 -g -fsanitize=fuzzer-no-link,$(FUZZ_SANITIZE) \
+                    -fno-omit-frame-pointer -Wall -Wextra \
+                    -Wno-unused-parameter -std=gnu11 -D_GNU_SOURCE
+FUZZ_DIR      := fuzz
+FUZZ_TARGETS  := everlive_json everlive_ctl_proto edid v4l2_ioctl osd_utf8
+FUZZ_BINS     := $(addprefix $(FUZZ_DIR)/fuzz_,$(FUZZ_TARGETS))
+FUZZ_JOBS_FLAG := $(if $(filter 1,$(FUZZ_JOBS)),,-jobs=$(FUZZ_JOBS))
+
 TARGETS := test_card_registry test_frame_convert test_framestore test_ctl_proto \
            test_json_rpc test_v4l2_shim test_v4l2_preload test_handoff \
            test_ipc test_edid test_config test_framegen test_audio_probe \
@@ -223,6 +246,79 @@ test_doctor: test_doctor.c $(CORE_DIR)/everlive_doctor.c $(CORE_DIR)/everlive_do
 	$(CC) $(CFLAGS) $(INCLUDES) $(DEPFLAGS) -o $@ \
 		test_doctor.c $(CORE_DIR)/everlive_doctor.c $(CORE_LIB)
 
+# --- libFuzzer harnesses --------------------------------------------------
+# The stamp forces a fresh instrumented archive for every fuzz link and is
+# removed (together with the archive objects) once the binaries exist.
+FUZZ_CORE_STAMP := $(FUZZ_DIR)/.core-built
+
+$(FUZZ_CORE_STAMP): FORCE
+	$(MAKE) -C $(CORE_DIR) clean
+	$(MAKE) -C $(CORE_DIR) libeverlive_core.a CC="$(FUZZ_CC)" \
+		CFLAGS="$(FUZZ_CORE_CFLAGS)"
+	@touch $@
+
+$(FUZZ_DIR)/fuzz_everlive_json: $(FUZZ_DIR)/fuzz_everlive_json.c $(FUZZ_CORE_STAMP)
+	$(FUZZ_CC) $(FUZZ_CFLAGS) $(INCLUDES) -o $@ $< $(CORE_LIB)
+
+$(FUZZ_DIR)/fuzz_everlive_ctl_proto: $(FUZZ_DIR)/fuzz_everlive_ctl_proto.c $(FUZZ_CORE_STAMP)
+	$(FUZZ_CC) $(FUZZ_CFLAGS) $(INCLUDES) -o $@ $< $(CORE_LIB)
+
+$(FUZZ_DIR)/fuzz_v4l2_ioctl: $(FUZZ_DIR)/fuzz_v4l2_ioctl.c \
+		$(CORE_V4L2_DIR)/everlive_v4l2_state.c $(FUZZ_CORE_STAMP)
+	$(FUZZ_CC) $(FUZZ_CFLAGS) $(INCLUDES) -I$(CORE_V4L2_DIR) \
+		-o $@ $(FUZZ_DIR)/fuzz_v4l2_ioctl.c \
+		$(CORE_V4L2_DIR)/everlive_v4l2_state.c $(CORE_LIB) -pthread
+
+$(FUZZ_DIR)/fuzz_edid: $(FUZZ_DIR)/fuzz_edid.c \
+		$(GC573_DIR)/src/gc573_user_edid.c \
+		$(GC570D_SRC)/gc570d-receiver.c \
+		$(GC570D_SRC)/gc570d-splitter.c $(FUZZ_CORE_STAMP)
+	$(FUZZ_CC) $(FUZZ_CFLAGS) $(INCLUDES) $(DEFS_GC570D) \
+		-Wno-sign-compare -o $@ \
+		$(FUZZ_DIR)/fuzz_edid.c \
+		$(GC573_DIR)/src/gc573_user_edid.c \
+		$(GC570D_SRC)/gc570d-receiver.c \
+		$(GC570D_SRC)/gc570d-splitter.c
+
+$(FUZZ_DIR)/fuzz_osd_utf8: $(FUZZ_DIR)/fuzz_osd_utf8.c \
+		$(CORE_DIR)/osd/everlive_utf8.h $(FUZZ_CORE_STAMP)
+	$(FUZZ_CC) $(FUZZ_CFLAGS) $(INCLUDES) -o $@ \
+		$(FUZZ_DIR)/fuzz_osd_utf8.c
+
+fuzz-build: $(FUZZ_BINS)
+	$(MAKE) -C $(CORE_DIR) clean
+	@rm -f $(FUZZ_CORE_STAMP)
+
+# Fuzz each target for FUZZ_TIME seconds.  New inputs are written to an
+# ignored generated/ corpus so the committed seed corpus stays curated;
+# crashes land in tests/fuzz/.
+fuzz: fuzz-build
+	@set -e; \
+	mkdir -p $(addprefix $(FUZZ_DIR)/generated/,$(FUZZ_TARGETS)); \
+	for t in $(FUZZ_TARGETS); do \
+		echo "=== fuzzing $$t for $(FUZZ_TIME)s ==="; \
+		./$(FUZZ_DIR)/fuzz_$$t \
+			$(FUZZ_DIR)/generated/$$t \
+			$(FUZZ_DIR)/corpus/$$t \
+			$(FUZZ_DIR)/regressions/$$t \
+			-max_total_time=$(FUZZ_TIME) \
+			$(FUZZ_JOBS_FLAG) \
+			-artifact_prefix=$(FUZZ_DIR)/; \
+	done
+
+# Deterministic corpus + regression replay for unit-test/ASan CI runs.
+fuzz-regressions: fuzz-build
+	@set -e; \
+	for t in $(FUZZ_TARGETS); do \
+		echo "=== replaying $$t corpus and regressions ==="; \
+		ASAN_OPTIONS="$(ASAN_OPTIONS)" UBSAN_OPTIONS="$(UBSAN_OPTIONS)" \
+		./$(FUZZ_DIR)/fuzz_$$t -runs=0 \
+			-max_len=65536 \
+			$(FUZZ_DIR)/corpus/$$t \
+			$(FUZZ_DIR)/regressions/$$t \
+			-artifact_prefix=$(FUZZ_DIR)/; \
+	done
+
 -include $(TARGETS:=.d)
 
 test: all
@@ -312,8 +408,9 @@ endif
 
 clean:
 	rm -f $(TARGETS) $(TARGETS:=.d) $(V4L2_TEST_DSOS) \
-		$(V4L2_TEST_DSOS:.so=.d)
+		$(V4L2_TEST_DSOS:.so=.d) $(FUZZ_BINS) $(FUZZ_DIR)/*.d \
+		$(FUZZ_CORE_STAMP)
 	$(MAKE) -C $(CORE_DIR) clean
 
 .PHONY: all test asan tsan tsan-v4l2 v4l2-preload v4l2-tsan v4l2-tsan-run \
-	verify-sanitizer clean
+	verify-sanitizer fuzz fuzz-build fuzz-regressions clean

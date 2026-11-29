@@ -361,10 +361,7 @@ static void elide_text(const char *text, TTF_Font *font, int size,
 	ellipsis_w = text_width(ellipsis, font, size);
 	len = strlen(out);
 	while (len > 0) {
-		do {
-			len--;
-		} while (len > 0 &&
-			 ((unsigned char)out[len] & 0xc0) == 0x80);
+		len = everlive_utf8_prev(out, len);
 		out[len] = '\0';
 		if (text_width(out, font, size) + ellipsis_w <= max_width) {
 			if (strlen(out) + sizeof(ellipsis) <= out_size)

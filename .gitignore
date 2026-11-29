@@ -72,6 +72,19 @@ tests/test_osd_utf8
 tests/test_sigpipe
 tests/test_doctor
 
+# libFuzzer harness binaries and transient artifacts.  Keep the sources and
+# the committed corpora/regressions tracked.
+tests/fuzz/fuzz_*
+!tests/fuzz/fuzz_*.c
+tests/fuzz/crash-*
+tests/fuzz/leak-*
+tests/fuzz/timeout-*
+tests/fuzz/oom-*
+tests/fuzz/slow-unit-*
+tests/fuzz/.core-built
+tests/fuzz/*.log
+tests/fuzz/generated/
+
 # libeverlive-core build outputs
 tools/libeverlive-core/*.a
 tools/libeverlive-core/*.so*
