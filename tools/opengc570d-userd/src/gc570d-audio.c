@@ -2,6 +2,13 @@
 /*
  * ALSA PCM capture integration and audio DMA handling for both HDMI inputs.
  */
+/*
+ * P2-3 / #103: cppcheck does not expand the GNU statement-expression
+ * readl_poll_timeout() macro, so it cannot see that the macro assigns its
+ * out-parameter before the condition reads it.  The lint target suppresses
+ * uninitvar for this file; gcc -Wmaybe-uninitialized and clang's analyzer do
+ * expand it and remain active.
+ */
 #include "gc570d.h"
 #ifndef GC570D_USERSPACE
 #include <sound/control.h>
@@ -208,7 +215,7 @@ static int gc570d_audio0_dma_capture_periods(struct gc570d_dev *gc,
 	wake_up_interruptible(&gc->audio0_wait);
 	readl_poll_timeout(gc->bar0 + GC570D_REG_IRQ_STATUS, irq_status,
 			   (irq_status & GC570D_AUDIO0_TERM_IRQ) ||
-			   atomic64_read(&gc->irq_audio0_term) != term_baseline,
+			   (u64)atomic64_read(&gc->irq_audio0_term) != term_baseline,
 			   100, 100000);
 	writel(GC570D_AUDIO0_IRQ | GC570D_AUDIO0_TERM_IRQ,
 	       gc->bar0 + GC570D_REG_IRQ_STATUS);
@@ -257,7 +264,7 @@ static ssize_t gc570d_audio0_dma_record_write(struct file *file,
 		return -EINVAL;
 	ret = gc570d_audio0_dma_capture_periods(gc,
 						GC570D_AUDIO_RECORD_PERIODS);
-	return ret ? ret : count;
+	return ret ? (ssize_t)ret : (ssize_t)count;
 }
 
 const struct file_operations gc570d_audio0_dma_record_fops = {
@@ -300,7 +307,8 @@ static int gc570d_audio0_dma_status_show(struct seq_file *s, void *unused)
 		   gc->audio0_capture_index, gc->audio0_capture_control,
 		   gc->audio0_capture_completed, gc->audio0_capture_requested,
 		   gc->audio0_capture_changed, gc->audio0_capture_size,
-		   GC570D_AUDIO_PERIOD_BYTES, gc->audio0_capture_elapsed_us);
+		   (unsigned int)GC570D_AUDIO_PERIOD_BYTES,
+		   gc->audio0_capture_elapsed_us);
 	mutex_unlock(&gc->capture_lock);
 	return 0;
 }
@@ -470,7 +478,7 @@ static ssize_t gc570d_audio_dma_capture_write(struct file *file,
 	if (!requested)
 		return -EINVAL;
 	ret = gc570d_audio_dma_capture_periods(gc, 1);
-	return ret ? ret : count;
+	return ret ? (ssize_t)ret : (ssize_t)count;
 }
 
 const struct file_operations gc570d_audio_dma_capture_fops = {
@@ -495,7 +503,7 @@ static ssize_t gc570d_audio_dma_record_write(struct file *file,
 		return -EINVAL;
 	ret = gc570d_audio_dma_capture_periods(gc,
 					       GC570D_AUDIO_RECORD_PERIODS);
-	return ret ? ret : count;
+	return ret ? (ssize_t)ret : (ssize_t)count;
 }
 
 const struct file_operations gc570d_audio_dma_record_fops = {
@@ -568,7 +576,8 @@ static int gc570d_audio_dma_status_show(struct seq_file *s, void *unused)
 		   gc->audio_capture_control, gc->audio_capture_completed,
 		   gc->audio_capture_requested,
 		   gc->audio_capture_changed, gc->audio_capture_size,
-		   GC570D_AUDIO_PERIOD_BYTES, gc->audio_capture_elapsed_us);
+		   (unsigned int)GC570D_AUDIO_PERIOD_BYTES,
+		   gc->audio_capture_elapsed_us);
 	mutex_unlock(&gc->capture_lock);
 	return 0;
 }
@@ -887,14 +896,14 @@ static int gc570d_audio_pcm_close(struct snd_pcm_substream *substream)
 
 static void gc570d_audio_finish_stop(struct gc570d_dev *gc)
 {
-	u32 status = readl(gc->bar0 + GC570D_REG_IRQ_STATUS);
+	u32 status;
 	int ret = 0;
 
 	if (gc->audio_stop_pending) {
 		ret = readl_poll_timeout(gc->bar0 + GC570D_REG_IRQ_STATUS,
 					 status,
 					 (status & GC570D_AUDIO_TERM_IRQ) ||
-					 atomic64_read(&gc->irq_audio_term) !=
+					 (u64)atomic64_read(&gc->irq_audio_term) !=
 					 gc->audio_term_baseline,
 					 100, 100000);
 		if (status & GC570D_AUDIO_TERM_IRQ)
@@ -1401,14 +1410,14 @@ static int gc570d_audio0_pcm_close(struct snd_pcm_substream *substream)
 
 static void gc570d_audio0_finish_stop(struct gc570d_dev *gc)
 {
-	u32 status = readl(gc->bar0 + GC570D_REG_IRQ_STATUS);
+	u32 status;
 	int ret = 0;
 
 	if (gc->audio0_stop_pending) {
 		ret = readl_poll_timeout(gc->bar0 + GC570D_REG_IRQ_STATUS,
 					 status,
 					 (status & GC570D_AUDIO0_TERM_IRQ) ||
-					 atomic64_read(&gc->irq_audio0_term) !=
+					 (u64)atomic64_read(&gc->irq_audio0_term) !=
 					 gc->audio0_term_baseline,
 					 100, 100000);
 		if (status & GC570D_AUDIO0_TERM_IRQ)

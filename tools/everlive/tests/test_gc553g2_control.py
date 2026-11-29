@@ -121,7 +121,9 @@ class TestGC553G2Control(unittest.TestCase):
         struct.pack_into("<HH", buf, 6, 1440, 2560)
         struct.pack_into("<H", buf, 14, 12000)
         timing = gc553.decode_hdmi_timing(bytes(buf))
-        self.assertEqual(timing, {"width": 2560, "height": 1440, "refresh_hz": 120.0, "interlaced": False})
+        self.assertEqual(
+            timing, {"width": 2560, "height": 1440, "refresh_hz": 120.0, "interlaced": False}
+        )
 
         buf[0] = 1
         struct.pack_into("<HH", buf, 6, 540, 1920)
@@ -132,10 +134,13 @@ class TestGC553G2Control(unittest.TestCase):
 
     def test_viewer_detect_gc573_driver_usb_fallback(self):
         fake_usb_path = Path("/sys/bus/usb/devices/2-1.4")
-        with mock.patch("glob.glob", return_value=[]), mock.patch.object(
-            everlive_viewer._gc553g2_control,
-            "find_gc553g2_devices",
-            return_value=[fake_usb_path],
+        with (
+            mock.patch("glob.glob", return_value=[]),
+            mock.patch.object(
+                everlive_viewer._gc553g2_control,
+                "find_gc553g2_devices",
+                return_value=[fake_usb_path],
+            ),
         ):
             info = everlive_viewer.detect_gc573_driver()
         self.assertEqual(info["mode"], "uvc")
@@ -162,8 +167,11 @@ class TestGC553G2Control(unittest.TestCase):
                 card_profile.MODEL_GC553G2,
             )
 
-            with mock.patch("os.listdir", return_value=[]), mock.patch.object(
-                card_profile, "_detect_usb_from_sysfs", return_value=card_profile.MODEL_GC553G2
+            with (
+                mock.patch("os.listdir", return_value=[]),
+                mock.patch.object(
+                    card_profile, "_detect_usb_from_sysfs", return_value=card_profile.MODEL_GC553G2
+                ),
             ):
                 self.assertEqual(card_profile._detect_from_sysfs(), card_profile.MODEL_GC553G2)
 
@@ -174,8 +182,10 @@ class TestGC553G2Control(unittest.TestCase):
             "model": everlive_viewer.MODEL_GC553G2,
             "usb_port": "2-1.4",
         }
-        with mock.patch.object(everlive_viewer, "detect_gc573_driver", return_value=hw), \
-             mock.patch.object(everlive_viewer, "find_pipewire_source_node", return_value=None):
+        with (
+            mock.patch.object(everlive_viewer, "detect_gc573_driver", return_value=hw),
+            mock.patch.object(everlive_viewer, "find_pipewire_source_node", return_value=None),
+        ):
             streamer = everlive_viewer.GameStreamer(vdev="/dev/video4", adev="none")
 
         self.assertTrue(streamer.uvc_mode)
@@ -183,12 +193,14 @@ class TestGC553G2Control(unittest.TestCase):
         fake_proc = mock.Mock()
         fake_proc.pid = 4242
         fake_proc.poll.return_value = 0
-        with mock.patch("os.path.exists", side_effect=lambda p: p == "/dev/video4"), \
-             mock.patch("os.path.isfile", return_value=True), \
-             mock.patch("os.access", return_value=True), \
-             mock.patch("shutil.which", return_value="/usr/bin/mpv"), \
-             mock.patch("subprocess.run") as mock_run, \
-             mock.patch("subprocess.Popen", return_value=fake_proc) as mock_popen:
+        with (
+            mock.patch("os.path.exists", side_effect=lambda p: p == "/dev/video4"),
+            mock.patch("os.path.isfile", return_value=True),
+            mock.patch("os.access", return_value=True),
+            mock.patch("shutil.which", return_value="/usr/bin/mpv"),
+            mock.patch("subprocess.run") as mock_run,
+            mock.patch("subprocess.Popen", return_value=fake_proc) as mock_popen,
+        ):
             ok = streamer.start(preset_name="3840x2160 @ 120 FPS", fullscreen=True, vsync=False)
             self.assertTrue(ok)
             v4l2_cmd = mock_run.call_args_list[0][0][0]
@@ -212,13 +224,13 @@ class TestGC553G2Control(unittest.TestCase):
             mock_run.reset_mock()
             ok_auto = streamer.start(preset_name="Auto (HDMI Signal)")
             self.assertTrue(ok_auto)
-            self.assertFalse(
-                any("--set-dv-bt-timings" in c[0][0] for c in mock_run.call_args_list)
-            )
+            self.assertFalse(any("--set-dv-bt-timings" in c[0][0] for c in mock_run.call_args_list))
             streamer.stop()
 
-        with mock.patch("os.path.exists", side_effect=lambda p: p == "/dev/video4"), \
-             mock.patch("shutil.which", return_value=None):
+        with (
+            mock.patch("os.path.exists", side_effect=lambda p: p == "/dev/video4"),
+            mock.patch("shutil.which", return_value=None),
+        ):
             ok_missing = streamer.start(preset_name="3840x2160 @ 120 FPS")
             self.assertFalse(ok_missing)
             self.assertIn("mpv", streamer.last_error)
@@ -226,17 +238,25 @@ class TestGC553G2Control(unittest.TestCase):
     def test_gc553g2_cli_subcommands(self):
         buf = io.StringIO()
         status_payload = {"port": "2-1.4", "video_node": "/dev/video4", "speed_mbps": 10000}
-        with mock.patch.object(gc553, "query_device_status", return_value=status_payload) as m_st, \
-             redirect_stdout(buf):
+        with (
+            mock.patch.object(gc553, "query_device_status", return_value=status_payload) as m_st,
+            redirect_stdout(buf),
+        ):
             rc = gc553.main(["--port", "2-1.4", "--json", "status", "--no-at"])
         self.assertEqual(rc, 0)
         m_st.assert_called_once_with(port="2-1.4", include_at=False)
         self.assertEqual(json.loads(buf.getvalue()), status_payload)
 
-        with mock.patch.object(gc553, "set_descriptor_index", return_value={"descriptor_index": 1}) as m_hi, \
-             mock.patch.object(gc553, "set_edid_mode", return_value={"edid_mode": "internal"}) as m_ed, \
-             mock.patch.object(gc553, "set_rgb_mode", return_value={"rgb": "#38bdf8"}) as m_rgb, \
-             redirect_stdout(io.StringIO()):
+        with (
+            mock.patch.object(
+                gc553, "set_descriptor_index", return_value={"descriptor_index": 1}
+            ) as m_hi,
+            mock.patch.object(
+                gc553, "set_edid_mode", return_value={"edid_mode": "internal"}
+            ) as m_ed,
+            mock.patch.object(gc553, "set_rgb_mode", return_value={"rgb": "#38bdf8"}) as m_rgb,
+            redirect_stdout(io.StringIO()),
+        ):
             self.assertEqual(gc553.main(["high-fps"]), 0)
             self.assertEqual(gc553.main(["default-fps"]), 0)
             self.assertEqual(gc553.main(["edid", "internal"]), 0)
@@ -248,8 +268,10 @@ class TestGC553G2Control(unittest.TestCase):
         m_rgb.assert_called_once_with("#38BDF8", brightness=80, port=None)
 
         err_buf = io.StringIO()
-        with mock.patch.object(gc553, "set_descriptor_index", side_effect=PermissionError("denied")), \
-             mock.patch("sys.stderr", err_buf):
+        with (
+            mock.patch.object(gc553, "set_descriptor_index", side_effect=PermissionError("denied")),
+            mock.patch("sys.stderr", err_buf),
+        ):
             self.assertEqual(gc553.main(["high-fps"]), 1)
         self.assertIn("install.sh", err_buf.getvalue())
 

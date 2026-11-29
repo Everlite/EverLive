@@ -22,6 +22,7 @@ class WidgetTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         from PySide6.QtWidgets import QApplication
+
         cls.app = QApplication.instance() or QApplication([])
 
     def test_toggle_switch_round_trip(self):
@@ -50,6 +51,7 @@ class WidgetTests(unittest.TestCase):
 
     def test_toggle_row_switch_is_first(self):
         from PySide6.QtWidgets import QCheckBox
+
         checkbox = QCheckBox("HDR")
         row = ui_widgets.ToggleRow("HDR", checkbox=checkbox)
         first = row.layout().itemAt(0).widget()
@@ -58,6 +60,7 @@ class WidgetTests(unittest.TestCase):
 
     def test_toggle_row_mirrors_checkbox(self):
         from PySide6.QtWidgets import QCheckBox
+
         checkbox = QCheckBox("HDR")
         row = ui_widgets.ToggleRow("HDR", "Tonemap", checkbox=checkbox)
 
@@ -75,6 +78,7 @@ class WidgetTests(unittest.TestCase):
 
     def test_toggle_row_hides_with_checkbox(self):
         from PySide6.QtWidgets import QCheckBox
+
         checkbox = QCheckBox("Legacy")
         row = ui_widgets.ToggleRow("Legacy", checkbox=checkbox)
         checkbox.show()
@@ -83,8 +87,7 @@ class WidgetTests(unittest.TestCase):
         self.assertTrue(row.isHidden())
 
     def test_segmented_control_data_round_trip(self):
-        control = ui_widgets.SegmentedControl(
-            [("HDMI 1", 0), ("HDMI 2", 1)])
+        control = ui_widgets.SegmentedControl([("HDMI 1", 0), ("HDMI 2", 1)])
         seen = []
         control.currentDataChanged.connect(seen.append)
 
@@ -98,8 +101,7 @@ class WidgetTests(unittest.TestCase):
         self.assertEqual(seen, [1])
 
     def test_segmented_control_click_is_exclusive(self):
-        control = ui_widgets.SegmentedControl([("Simple", "simple"),
-                                               ("Advanced", "advanced")])
+        control = ui_widgets.SegmentedControl([("Simple", "simple"), ("Advanced", "advanced")])
         control._buttons[1].click()
         self.assertEqual(control.currentData(), "advanced")
         self.assertTrue(control._buttons[1].isChecked())
@@ -122,8 +124,7 @@ class WidgetTests(unittest.TestCase):
     def test_segmented_control_click_emits(self):
         # Regression: QButtonGroup checks the clicked button before the
         # clicked signal reaches us, so the change must be tracked.
-        control = ui_widgets.SegmentedControl(
-            [("Simple", "simple"), ("Advanced", "advanced")])
+        control = ui_widgets.SegmentedControl([("Simple", "simple"), ("Advanced", "advanced")])
         seen = []
         control.currentDataChanged.connect(seen.append)
 
@@ -141,14 +142,14 @@ class WidgetTests(unittest.TestCase):
         self.assertFalse(control._buttons[1].isEnabled())
 
     def test_segment_corner_positions(self):
-        control = ui_widgets.SegmentedControl(
-            [("A", 1), ("B", 2), ("C", 3)])
+        control = ui_widgets.SegmentedControl([("A", 1), ("B", 2), ("C", 3)])
         self.assertEqual(control._buttons[0].property("segmentPos"), "first")
         self.assertEqual(control._buttons[1].property("segmentPos"), "middle")
         self.assertEqual(control._buttons[2].property("segmentPos"), "last")
 
     def test_segmented_control_paints_group_background(self):
         from PySide6.QtCore import Qt
+
         control = ui_widgets.SegmentedControl([("A", 1), ("B", 2)])
         self.assertTrue(control.testAttribute(Qt.WA_StyledBackground))
 
@@ -159,8 +160,7 @@ class WidgetTests(unittest.TestCase):
         self.assertEqual(control._buttons[1].height(), 32)
 
     def test_segment_button_height(self):
-        control = ui_widgets.SegmentedControl(
-            [("A", 1), ("B", 2)], button_height=32)
+        control = ui_widgets.SegmentedControl([("A", 1), ("B", 2)], button_height=32)
         self.assertEqual(control._buttons[0].height(), 32)
         self.assertEqual(control._buttons[1].height(), 32)
 
@@ -219,12 +219,11 @@ class WidgetTests(unittest.TestCase):
 
     def test_icon_button_can_recolour_glyph(self):
         from PySide6.QtGui import QIcon
+
         button = ui_widgets.IconButton("mute", "Mute")
-        before = button.icon().pixmap(
-            16, 16, QIcon.Normal, QIcon.Off).toImage()
+        before = button.icon().pixmap(16, 16, QIcon.Normal, QIcon.Off).toImage()
         button.set_icon("mute", color=ui_theme.ON_ACCENT)
-        after = button.icon().pixmap(
-            16, 16, QIcon.Normal, QIcon.Off).toImage()
+        after = button.icon().pixmap(16, 16, QIcon.Normal, QIcon.Off).toImage()
         self.assertNotEqual(before, after)
 
 

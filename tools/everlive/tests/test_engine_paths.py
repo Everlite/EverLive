@@ -22,31 +22,36 @@ except ImportError as exc:  # pragma: no cover - Qt missing on the runner
 class EnginePathTests(unittest.TestCase):
     def test_prefers_executable_in_app_tree(self) -> None:
         local = "/app/tools/opengc573-userd/gc573_user_streamer"
-        with mock.patch.object(ev, "userd_dir",
-                              return_value="/app/tools/opengc573-userd"), \
-                mock.patch.object(ev.os.path, "isfile", return_value=True), \
-                mock.patch.object(ev.os, "access", return_value=True), \
-                mock.patch.object(ev.shutil, "which",
-                                  return_value="/usr/local/bin/gc573_user_streamer"):
+        with (
+            mock.patch.object(ev, "userd_dir", return_value="/app/tools/opengc573-userd"),
+            mock.patch.object(ev.os.path, "isfile", return_value=True),
+            mock.patch.object(ev.os, "access", return_value=True),
+            mock.patch.object(
+                ev.shutil, "which", return_value="/usr/local/bin/gc573_user_streamer"
+            ),
+        ):
             self.assertEqual(ev.userd_bin("gc573_user_streamer"), local)
 
     def test_falls_back_to_system_path(self) -> None:
-        with mock.patch.object(ev, "userd_dir",
-                              return_value="/app/tools/opengc573-userd"), \
-                mock.patch.object(ev.os.path, "isfile", return_value=False), \
-                mock.patch.object(ev.shutil, "which",
-                                  return_value="/usr/local/bin/gc573_user_streamer"):
-            self.assertEqual(ev.userd_bin("gc573_user_streamer"),
-                             "/usr/local/bin/gc573_user_streamer")
+        with (
+            mock.patch.object(ev, "userd_dir", return_value="/app/tools/opengc573-userd"),
+            mock.patch.object(ev.os.path, "isfile", return_value=False),
+            mock.patch.object(
+                ev.shutil, "which", return_value="/usr/local/bin/gc573_user_streamer"
+            ),
+        ):
+            self.assertEqual(
+                ev.userd_bin("gc573_user_streamer"), "/usr/local/bin/gc573_user_streamer"
+            )
 
     def test_returns_app_tree_path_when_missing_everywhere(self) -> None:
         local = os.path.join("/app/tools/opengc570d-userd", "opengc570d-userd")
-        with mock.patch.object(ev, "userd_dir",
-                              return_value="/app/tools/opengc570d-userd"), \
-                mock.patch.object(ev.os.path, "isfile", return_value=False), \
-                mock.patch.object(ev.shutil, "which", return_value=None):
-            self.assertEqual(ev.userd_bin("opengc570d-userd", ev.MODEL_GC570D),
-                             local)
+        with (
+            mock.patch.object(ev, "userd_dir", return_value="/app/tools/opengc570d-userd"),
+            mock.patch.object(ev.os.path, "isfile", return_value=False),
+            mock.patch.object(ev.shutil, "which", return_value=None),
+        ):
+            self.assertEqual(ev.userd_bin("opengc570d-userd", ev.MODEL_GC570D), local)
 
 
 if __name__ == "__main__":

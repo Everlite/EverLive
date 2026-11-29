@@ -17,12 +17,12 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import everlive_client  # noqa: E402
 
 
-@unittest.skipUnless(everlive_client.QSocketNotifier is not None,
-                     "PySide6 is not installed")
+@unittest.skipUnless(everlive_client.QSocketNotifier is not None, "PySide6 is not installed")
 class ClientCommandTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         from PySide6.QtWidgets import QApplication
+
         cls.app = QApplication.instance() or QApplication([])
 
     def test_set_osd_mode_sends_normalized_mode(self):
@@ -38,8 +38,11 @@ class ClientCommandTests(unittest.TestCase):
             client.set_recording(False)
             self.assertEqual(
                 request.call_args_list,
-                [mock.call("record.state", {"active": True}),
-                 mock.call("record.state", {"active": False})])
+                [
+                    mock.call("record.state", {"active": True}),
+                    mock.call("record.state", {"active": False}),
+                ],
+            )
 
     def test_set_osd_mode_preserves_auto_and_compact(self):
         client = everlive_client.EverLiveIpcClient()
@@ -48,8 +51,11 @@ class ClientCommandTests(unittest.TestCase):
             client.set_osd_mode("compact")
             self.assertEqual(
                 request.call_args_list,
-                [mock.call("osd.mode.set", {"mode": "auto"}),
-                 mock.call("osd.mode.set", {"mode": "compact"})])
+                [
+                    mock.call("osd.mode.set", {"mode": "auto"}),
+                    mock.call("osd.mode.set", {"mode": "compact"}),
+                ],
+            )
 
 
 class RuntimeDirectoryTests(unittest.TestCase):
@@ -61,29 +67,25 @@ class RuntimeDirectoryTests(unittest.TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def test_private_xdg_runtime_dir(self):
-        with mock.patch.dict(os.environ,
-                             {"XDG_RUNTIME_DIR": self.tmp}, clear=False):
+        with mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": self.tmp}, clear=False):
             self.assertEqual(everlive_client.runtime_dir(), self.tmp)
             self.assertEqual(
-                everlive_client.socket_path(),
-                os.path.join(self.tmp, everlive_client.SOCKET_NAME))
+                everlive_client.socket_path(), os.path.join(self.tmp, everlive_client.SOCKET_NAME)
+            )
 
     def test_permissive_xdg_runtime_dir_rejected(self):
         os.chmod(self.tmp, 0o755)
-        with mock.patch.dict(os.environ,
-                             {"XDG_RUNTIME_DIR": self.tmp}, clear=False):
+        with mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": self.tmp}, clear=False):
             with self.assertRaises(PermissionError):
                 everlive_client.runtime_dir()
             with self.assertRaises(PermissionError):
                 everlive_client.socket_path()
 
     def test_symlinked_xdg_runtime_dir_rejected(self):
-        link = os.path.join(tempfile.mkdtemp(prefix="everlive-link-"),
-                            "runtime")
+        link = os.path.join(tempfile.mkdtemp(prefix="everlive-link-"), "runtime")
         try:
             os.symlink(self.tmp, link)
-            with mock.patch.dict(os.environ,
-                                 {"XDG_RUNTIME_DIR": link}, clear=False):
+            with mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": link}, clear=False):
                 with self.assertRaises(PermissionError):
                     everlive_client.runtime_dir()
         finally:

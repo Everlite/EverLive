@@ -32,6 +32,7 @@ import os
 import socket
 import stat
 import time
+from typing import Dict, Optional
 
 SOCKET_NAME = "everlive.sock"
 PROTO_VERSION = 1
@@ -68,9 +69,12 @@ def _private_runtime_dir(path: str) -> bool:
         st = os.lstat(path)
     except OSError:
         return False
-    return (stat.S_ISDIR(st.st_mode) and not stat.S_ISLNK(st.st_mode)
-            and st.st_uid == os.geteuid()
-            and stat.S_IMODE(st.st_mode) == 0o700)
+    return (
+        stat.S_ISDIR(st.st_mode)
+        and not stat.S_ISLNK(st.st_mode)
+        and st.st_uid == os.geteuid()
+        and stat.S_IMODE(st.st_mode) == 0o700
+    )
 
 
 def _require_private_runtime_dir(path: str) -> None:
@@ -78,7 +82,8 @@ def _require_private_runtime_dir(path: str) -> None:
         raise PermissionError(
             f"{path} is not a private runtime directory "
             f"(expected owner uid {os.geteuid()}, mode 0700); "
-            "remove it or set XDG_RUNTIME_DIR to a safe directory")
+            "remove it or set XDG_RUNTIME_DIR to a safe directory"
+        )
 
 
 def runtime_dir() -> str:
@@ -268,8 +273,7 @@ if QSocketNotifier is not None:
             self._sock = sock
             self._buffer = b""
             self._out = b""
-            self._read_notifier = QSocketNotifier(
-                sock.fileno(), QSocketNotifier.Type.Read, self)
+            self._read_notifier = QSocketNotifier(sock.fileno(), QSocketNotifier.Type.Read, self)
             self._read_notifier.activated.connect(self._on_readable)
 
             self.connectedChanged.emit(True)
@@ -345,11 +349,14 @@ if QSocketNotifier is not None:
 
         def set_led(self, r: int, g: int, b: int) -> bool:
             """Set a static RGB colour (0-255 per channel)."""
-            return self.request("led.set", {
-                "r": max(0, min(255, int(r))),
-                "g": max(0, min(255, int(g))),
-                "b": max(0, min(255, int(b))),
-            })
+            return self.request(
+                "led.set",
+                {
+                    "r": max(0, min(255, int(r))),
+                    "g": max(0, min(255, int(g))),
+                    "b": max(0, min(255, int(b))),
+                },
+            )
 
         def set_led_mode(self, mode: str) -> bool:
             """mode: ``static`` | ``wave`` | ``rainbow`` | ``off``."""
@@ -357,8 +364,7 @@ if QSocketNotifier is not None:
 
         def set_volume(self, gain: float) -> bool:
             """Linear gain, 0.0 .. 1.5 (1.0 = unity). Applied with a ramp."""
-            return self.request("audio.volume.set",
-                                {"gain": max(0.0, min(1.5, float(gain)))})
+            return self.request("audio.volume.set", {"gain": max(0.0, min(1.5, float(gain)))})
 
         def set_mute(self, muted: bool) -> bool:
             return self.request("audio.mute.set", {"muted": bool(muted)})
@@ -370,8 +376,7 @@ if QSocketNotifier is not None:
             ``5.1`` or ``7.1``.  Only the SDL playback device is re-opened;
             the DMA ring, the V4L2 feed and the video pipeline keep running.
             """
-            return self.request("audio.channels.set",
-                                {"mode": str(mode).strip().lower()})
+            return self.request("audio.channels.set", {"mode": str(mode).strip().lower()})
 
         def set_osd(self, enabled: bool) -> bool:
             return self.request("osd.set", {"enabled": bool(enabled)})
@@ -387,8 +392,7 @@ if QSocketNotifier is not None:
             forces the stats readout, and ``card`` forces the fullscreen
             identity card even when the engine is embedded in the Hub.
             """
-            return self.request("osd.mode.set",
-                                {"mode": str(mode).strip().lower()})
+            return self.request("osd.mode.set", {"mode": str(mode).strip().lower()})
 
         def set_recording(self, active: bool) -> bool:
             """Mirror the Hub recorder state on the engine OSD."""
@@ -398,8 +402,7 @@ if QSocketNotifier is not None:
             """mode: ``auto`` | ``16:9`` | ``4:3`` | ``stretch``."""
             return self.request("aspect.set", {"mode": str(mode)})
 
-        def set_mode(self, mode: str,
-                     parent_winid: Optional[int] = None) -> bool:
+        def set_mode(self, mode: str, parent_winid: Optional[int] = None) -> bool:
             """Switch the running engine between ``gaming`` and ``headless``.
 
             The engine swaps only its presentation layer: the DMA ring, the
@@ -413,9 +416,9 @@ if QSocketNotifier is not None:
                 params["parent_winid"] = int(parent_winid)
             return self.request("mode.set", params)
 
-        def set_mode_async(self, mode: str,
-                           parent_winid: Optional[int] = None,
-                           callback=None) -> bool:
+        def set_mode_async(
+            self, mode: str, parent_winid: Optional[int] = None, callback=None
+        ) -> bool:
             """Like :meth:`set_mode` but delivers the JSON-RPC reply.
 
             ``callback`` receives the raw reply dict, so the Hub can offer a
@@ -442,10 +445,13 @@ if QSocketNotifier is not None:
 
             ``exposure_ev`` biases the ACES curve, -2.0 .. +2.0 EV.
             """
-            return self.request("hdr.set", {
-                "mode": "auto" if enabled else "off",
-                "exposure": max(-2.0, min(2.0, float(exposure_ev))),
-            })
+            return self.request(
+                "hdr.set",
+                {
+                    "mode": "auto" if enabled else "off",
+                    "exposure": max(-2.0, min(2.0, float(exposure_ev))),
+                },
+            )
 
         def set_scale(self, mode: str) -> bool:
             """Scaling mode: ``fit`` (bilinear) or ``integer`` (nearest).
@@ -454,12 +460,16 @@ if QSocketNotifier is not None:
             """
             return self.request("scale.set", {"mode": str(mode)})
 
-        def set_framegen(self, mode: str = "off", flow_scale: float = 1.0,
-                         perf_mode: bool = False,
-                         low_latency: bool = True,
-                         multiplier: Optional[int] = None,
-                         dedup: Optional[bool] = None,
-                         backend: Optional[str] = None) -> bool:
+        def set_framegen(
+            self,
+            mode: str = "off",
+            flow_scale: float = 1.0,
+            perf_mode: bool = False,
+            low_latency: bool = True,
+            multiplier: Optional[int] = None,
+            dedup: Optional[bool] = None,
+            backend: Optional[str] = None,
+        ) -> bool:
             """Toggle lsfg-vk frame generation on a running engine.
 
             ``mode`` is ``off`` | ``2x`` | ``3x`` | ``4x`` | ``60to120`` |
@@ -528,7 +538,8 @@ if QSocketNotifier is not None:
                 return
             if enable and self._write_notifier is None:
                 self._write_notifier = QSocketNotifier(
-                    self._sock.fileno(), QSocketNotifier.Type.Write, self)
+                    self._sock.fileno(), QSocketNotifier.Type.Write, self
+                )
                 self._write_notifier.activated.connect(self._on_writable)
             elif not enable and self._write_notifier is not None:
                 self._write_notifier.setEnabled(False)
@@ -582,8 +593,8 @@ if QSocketNotifier is not None:
             if "method" in message:  # server-initiated event
                 params = message.get("params")
                 self.eventReceived.emit(
-                    str(message["method"]),
-                    params if isinstance(params, dict) else {})
+                    str(message["method"]), params if isinstance(params, dict) else {}
+                )
                 return
 
             req_id = message.get("id")
@@ -592,8 +603,8 @@ if QSocketNotifier is not None:
             error = message.get("error")
             if isinstance(error, dict):
                 self.errorRaised.emit(
-                    f"{error.get('message', 'request failed')} "
-                    f"({error.get('code', 0)})")
+                    f"{error.get('message', 'request failed')} ({error.get('code', 0)})"
+                )
 
             result = message.get("result")
             if method == "status.get" and isinstance(result, dict):
@@ -618,5 +629,4 @@ else:  # pragma: no cover - PySide6 is a hard dependency of the hub
         """Placeholder that fails loudly when Qt is missing."""
 
         def __init__(self, *args, **kwargs):
-            raise RuntimeError(
-                "EverLiveIpcClient requires PySide6 (install python3-pyside6)")
+            raise RuntimeError("EverLiveIpcClient requires PySide6 (install python3-pyside6)")

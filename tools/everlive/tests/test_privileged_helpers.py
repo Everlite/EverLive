@@ -4,7 +4,6 @@
 
 from __future__ import annotations
 
-import os
 import stat
 import subprocess
 import sys
@@ -26,10 +25,12 @@ VFIO_BIND = REPO_ROOT / "packaging" / "libexec" / "everlive-vfio-bind"
 class TrustedHelperTests(unittest.TestCase):
     def test_accepts_root_owned_0755_usr_binary(self) -> None:
         st = SimpleNamespace(st_mode=stat.S_IFREG | 0o755, st_uid=0)
-        with mock.patch("os.path.islink", return_value=False), \
-                mock.patch("os.path.realpath", return_value="/usr/local/libexec/vfio_pci_bind.sh"), \
-                mock.patch("os.lstat", return_value=st), \
-                mock.patch("os.access", return_value=True):
+        with (
+            mock.patch("os.path.islink", return_value=False),
+            mock.patch("os.path.realpath", return_value="/usr/local/libexec/vfio_pci_bind.sh"),
+            mock.patch("os.lstat", return_value=st),
+            mock.patch("os.access", return_value=True),
+        ):
             self.assertTrue(ev._trusted_helper("/usr/local/libexec/vfio_pci_bind.sh"))
 
     def test_rejects_symlinks_writable_nonroot_and_checkout_paths(self) -> None:
@@ -38,24 +39,30 @@ class TrustedHelperTests(unittest.TestCase):
         with mock.patch("os.path.islink", return_value=True):
             self.assertFalse(ev._trusted_helper("/usr/local/libexec/vfio_pci_bind.sh"))
 
-        with mock.patch("os.path.islink", return_value=False), \
-                mock.patch("os.path.realpath", return_value="/home/user/checkout/bind.sh"), \
-                mock.patch("os.lstat", return_value=good_st), \
-                mock.patch("os.access", return_value=True):
+        with (
+            mock.patch("os.path.islink", return_value=False),
+            mock.patch("os.path.realpath", return_value="/home/user/checkout/bind.sh"),
+            mock.patch("os.lstat", return_value=good_st),
+            mock.patch("os.access", return_value=True),
+        ):
             self.assertFalse(ev._trusted_helper("/home/user/checkout/bind.sh"))
 
         nonroot_st = SimpleNamespace(st_mode=stat.S_IFREG | 0o755, st_uid=1000)
-        with mock.patch("os.path.islink", return_value=False), \
-                mock.patch("os.path.realpath", return_value="/usr/local/libexec/vfio_pci_bind.sh"), \
-                mock.patch("os.lstat", return_value=nonroot_st), \
-                mock.patch("os.access", return_value=True):
+        with (
+            mock.patch("os.path.islink", return_value=False),
+            mock.patch("os.path.realpath", return_value="/usr/local/libexec/vfio_pci_bind.sh"),
+            mock.patch("os.lstat", return_value=nonroot_st),
+            mock.patch("os.access", return_value=True),
+        ):
             self.assertFalse(ev._trusted_helper("/usr/local/libexec/vfio_pci_bind.sh"))
 
         writable_st = SimpleNamespace(st_mode=stat.S_IFREG | 0o775, st_uid=0)
-        with mock.patch("os.path.islink", return_value=False), \
-                mock.patch("os.path.realpath", return_value="/usr/local/libexec/vfio_pci_bind.sh"), \
-                mock.patch("os.lstat", return_value=writable_st), \
-                mock.patch("os.access", return_value=True):
+        with (
+            mock.patch("os.path.islink", return_value=False),
+            mock.patch("os.path.realpath", return_value="/usr/local/libexec/vfio_pci_bind.sh"),
+            mock.patch("os.lstat", return_value=writable_st),
+            mock.patch("os.access", return_value=True),
+        ):
             self.assertFalse(ev._trusted_helper("/usr/local/libexec/vfio_pci_bind.sh"))
 
 
@@ -102,8 +109,10 @@ class V4l2ValidationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             reg = Path(td) / "regular"
             reg.write_text("not a char dev", encoding="utf-8")
-            with mock.patch("os.path.lexists", return_value=True), \
-                    mock.patch("os.path.realpath", return_value=str(reg)):
+            with (
+                mock.patch("os.path.lexists", return_value=True),
+                mock.patch("os.path.realpath", return_value=str(reg)),
+            ):
                 with self.assertRaises(ValueError):
                     sm.validate_v4l2_device("/dev/video10")
 

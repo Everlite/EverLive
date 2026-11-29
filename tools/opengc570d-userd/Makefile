@@ -7,20 +7,29 @@
 
 CC ?= gcc
 PKG_CONFIG ?= pkg-config
-CFLAGS ?= -O2 -g -Wall -Wextra -pthread
+CFLAGS ?= -O2 -g
 LDFLAGS ?= -pthread
 DEPFLAGS := -MMD -MP
+
+# P2-3 / #103: callback and V4L2-style parameters are unused by design.
+WARN_CFLAGS := -Wall -Wextra -Wno-unused-parameter
+ifeq ($(STRICT),1)
+WARN_CFLAGS += -Werror
+endif
 
 CORE_DIR := ../libeverlive-core
 CORE_LIB := $(CORE_DIR)/libeverlive_core.a
 CORE_V4L2_DIR := $(CORE_DIR)/v4l2
 
-USER_CFLAGS := $(CFLAGS) -O2 -g -Wall -Wextra -Wno-unused-parameter \
-	-Wno-sign-compare -std=gnu11 \
+USER_CFLAGS := $(CFLAGS) $(WARN_CFLAGS) -std=gnu11 \
 	-D_GNU_SOURCE -DGC570D_USERSPACE -DGC570D_DEVELOPER_DEBUGFS \
 	-Isrc -I. -I$(CORE_DIR) -I$(CORE_DIR)/osd
 override LDFLAGS += -pthread
 USER_LDFLAGS := $(LDFLAGS) -lm -lrt
+
+# P2-3 / #103: these two files are kernel-derived and compare signed Linux
+# types against unsigned loop bounds; keep the suppression scoped to them.
+src/gc570d-receiver.o src/gc570d-splitter.o: USER_CFLAGS += -Wno-sign-compare
 
 SDL_CFLAGS := $(shell $(PKG_CONFIG) --cflags sdl2 2>/dev/null)
 SDL_LIBS   := $(shell $(PKG_CONFIG) --libs sdl2 2>/dev/null)
@@ -89,7 +98,7 @@ $(OSD_OBJ): $(OSD_DIR)/everlive_osd.c $(OSD_DIR)/everlive_osd.h \
 	$(CC) $(USER_CFLAGS) $(DEPFLAGS) -c -o $@ $<
 
 gc570d-ctl: src/gc570d-ctl.c $(CORE_LIB)
-	$(CC) -O2 -g -Wall -Wextra -std=gnu11 -D_GNU_SOURCE \
+	$(CC) $(CFLAGS) $(WARN_CFLAGS) -std=gnu11 -D_GNU_SOURCE \
 		-I$(CORE_DIR) -o $@ src/gc570d-ctl.c $(CORE_LIB)
 	@chmod 0755 $@
 
@@ -100,8 +109,8 @@ libgc570d-v4l2.so: src/gc570d-v4l2.c \
 		$(CORE_V4L2_DIR)/everlive_v4l2_preload.c \
 		$(CORE_DIR)/everlive_framestore.h \
 		$(CORE_LIB)
-	$(CC) -O2 -g -Wall -Wextra -Wno-unused-parameter \
-		-std=gnu11 -D_GNU_SOURCE -shared -fPIC -Wl,-Bsymbolic \
+	$(CC) $(CFLAGS) $(WARN_CFLAGS) -std=gnu11 -D_GNU_SOURCE \
+		-shared -fPIC -Wl,-Bsymbolic \
 		-Isrc -I$(CORE_DIR) -I$(CORE_V4L2_DIR) \
 		-o $@ src/gc570d-v4l2.c \
 		$(CORE_V4L2_DIR)/everlive_v4l2_state.c \

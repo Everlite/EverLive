@@ -18,8 +18,13 @@ import everlive_multi as em  # noqa: E402
 
 
 def _card(pci: str, model: str, mode: str = "vfio") -> dict:
-    return {"pci": pci, "model": model, "mode": mode,
-            "driver": "vfio-pci" if mode == "vfio" else None, "subsystem": None}
+    return {
+        "pci": pci,
+        "model": model,
+        "mode": mode,
+        "driver": "vfio-pci" if mode == "vfio" else None,
+        "subsystem": None,
+    }
 
 
 GC573 = _card("0000:85:00.0", "gc573")
@@ -38,8 +43,7 @@ class NamingTests(unittest.TestCase):
         self.assertEqual(a, "/run/user/1000/everlive-gc573-85-00-0.sock")
         self.assertNotEqual(a, b)
         self.assertNotIn("everlive.sock", (os.path.basename(a), os.path.basename(b)))
-        self.assertEqual(em.audio_tap_name("hwsuhd", HWS["pci"]),
-                         "everlive-hwsuhd-84-00-0-audio")
+        self.assertEqual(em.audio_tap_name("hwsuhd", HWS["pci"]), "everlive-hwsuhd-84-00-0-audio")
         self.assertLess(len(a), 108)
 
     def test_take_filenames_share_stamp_and_differ(self) -> None:
@@ -54,8 +58,9 @@ class NamingTests(unittest.TestCase):
 class EngineCommandTests(unittest.TestCase):
     def test_gc573(self) -> None:
         cmd, env = em.build_engine_command(GC573, "/bin/gc573", socket="/s.sock")
-        self.assertEqual(cmd, ["/bin/gc573", "0000:85:00.0",
-                               "--audio-tap=everlive-gc573-85-00-0-audio"])
+        self.assertEqual(
+            cmd, ["/bin/gc573", "0000:85:00.0", "--audio-tap=everlive-gc573-85-00-0-audio"]
+        )
         self.assertEqual(env, {"EVERLIVE_SOCKET": "/s.sock"})
 
     def test_hws_headless(self) -> None:
@@ -73,10 +78,10 @@ class EngineCommandTests(unittest.TestCase):
 
 class EmbedAndAudioTests(unittest.TestCase):
     def test_parent_winid(self) -> None:
-        cmd, env = em.build_engine_command(HWS, "/bin/hws", socket="/s", parent_winid=0x3a00007)
-        self.assertEqual(cmd[-2:], ["--parent-winid", str(0x3a00007)])
+        cmd, env = em.build_engine_command(HWS, "/bin/hws", socket="/s", parent_winid=0x3A00007)
+        self.assertEqual(cmd[-2:], ["--parent-winid", str(0x3A00007)])
         self.assertIn("--no-osd", cmd)
-        self.assertEqual(env["EVERLIVE_PARENT_WINID"], str(0x3a00007))
+        self.assertEqual(env["EVERLIVE_PARENT_WINID"], str(0x3A00007))
         self.assertEqual(env["SDL_VIDEODRIVER"], "x11")
         # The GC570D engine reads the environment only.
         cmd, env = em.build_engine_command(GC570D, "/bin/duo", socket="/s", parent_winid=42)
@@ -85,8 +90,9 @@ class EmbedAndAudioTests(unittest.TestCase):
         self.assertEqual(env["EVERLIVE_PARENT_WINID"], "42")
 
     def test_headless_ignores_parent(self) -> None:
-        cmd, env = em.build_engine_command(GC573, "/bin/gc", socket="/s",
-                                           headless=True, parent_winid=42)
+        cmd, env = em.build_engine_command(
+            GC573, "/bin/gc", socket="/s", headless=True, parent_winid=42
+        )
         self.assertNotIn("--parent-winid", cmd)
         self.assertNotIn("EVERLIVE_PARENT_WINID", env)
 
@@ -107,8 +113,10 @@ class EmbedAndAudioTests(unittest.TestCase):
             {"id": "11", "pid": 4242, "sink": "alsa_output.speakers", "mute": False},
             {"id": "12", "pid": 999, "sink": "alsa_output.speakers", "mute": False},
         ]
-        with mock.patch.object(em, "list_sink_inputs", return_value=streams), \
-                mock.patch.object(em, "_pactl") as pactl:
+        with (
+            mock.patch.object(em, "list_sink_inputs", return_value=streams),
+            mock.patch.object(em, "_pactl") as pactl,
+        ):
             runner.apply_playback_mute()
             pactl.assert_called_once_with("set-sink-input-mute", "11", "1")
             pactl.reset_mock()
@@ -124,13 +132,19 @@ class VolumeTests(unittest.TestCase):
         sess.proc = mock.Mock(pid=4242, poll=mock.Mock(return_value=None))
         sess.listening = True
         streams = [
-            {"id": "10", "pid": 4242, "sink": "everlive-hwsuhd-84-00-0-audio",
-             "mute": False, "volume": 100},
-            {"id": "11", "pid": 4242, "sink": "alsa_output.speakers",
-             "mute": False, "volume": 100},
+            {
+                "id": "10",
+                "pid": 4242,
+                "sink": "everlive-hwsuhd-84-00-0-audio",
+                "mute": False,
+                "volume": 100,
+            },
+            {"id": "11", "pid": 4242, "sink": "alsa_output.speakers", "mute": False, "volume": 100},
         ]
-        with mock.patch.object(em, "list_sink_inputs", return_value=streams), \
-                mock.patch.object(em, "_pactl") as pactl:
+        with (
+            mock.patch.object(em, "list_sink_inputs", return_value=streams),
+            mock.patch.object(em, "_pactl") as pactl,
+        ):
             self.assertTrue(runner.set_volume(HWS["pci"], 60))
             pactl.assert_called_once_with("set-sink-input-volume", "11", "60%")
             self.assertEqual(runner.playback_stream_ids(), ["10", "11"])
@@ -151,26 +165,32 @@ class RecordingSourceTests(unittest.TestCase):
     def test_duo_has_two_inputs(self) -> None:
         srcs = em.recording_sources(GC570D)
         self.assertEqual([s.camera_node for s in srcs], ["/dev/video60", "/dev/video61"])
-        self.assertEqual([s.audio_source for s in srcs],
-                         ["gc570d_hdmi1_audio", "gc570d_hdmi2_audio"])
+        self.assertEqual(
+            [s.audio_source for s in srcs], ["gc570d_hdmi1_audio", "gc570d_hdmi2_audio"]
+        )
 
 
 class TakeNameTests(unittest.TestCase):
     def test_take_filename_for(self) -> None:
         self.assertEqual(
             em.take_filename_for("gc573", "0000:85:00.0", 0, "20261119_120000", 120, "mp4"),
-            "EverLive_20261119_120000_GC573_85-00-0_120fps.mp4")
+            "EverLive_20261119_120000_GC573_85-00-0_120fps.mp4",
+        )
         self.assertEqual(
             em.take_filename_for("gc570d", "0000:03:00.0", 1, "S", 60, "mkv"),
-            "EverLive_S_GC570D_03-00-0_HDMI2_60fps.mkv")
+            "EverLive_S_GC570D_03-00-0_HDMI2_60fps.mkv",
+        )
 
     def test_configure_recording_resets_encoder(self) -> None:
         runner = em.MultiCardRunner([GC573])
         runner._resolved_encoder = "libx264"
-        runner.configure_recording(rec_dir="/r", encoder="hevc_vaapi",
-                                   quality="ultra", container="mp4")
-        self.assertEqual((runner.rec_dir, runner.encoder_setting, runner.quality,
-                          runner.container), ("/r", "hevc_vaapi", "ultra", "mp4"))
+        runner.configure_recording(
+            rec_dir="/r", encoder="hevc_vaapi", quality="ultra", container="mp4"
+        )
+        self.assertEqual(
+            (runner.rec_dir, runner.encoder_setting, runner.quality, runner.container),
+            ("/r", "hevc_vaapi", "ultra", "mp4"),
+        )
         self.assertIsNone(runner._resolved_encoder)
 
 
@@ -189,16 +209,19 @@ class PlanTests(unittest.TestCase):
     def test_plans_per_card(self) -> None:
         runner = em.MultiCardRunner([GC573, HWS], rec_dir="/tmp/rec", encoder="libx264")
         statuses = {
-            runner.sessions[0].socket: {"signal": {"locked": True, "width": 1920,
-                                                   "height": 1080, "rate_hz": 120.0}},
-            runner.sessions[1].socket: {"signal": {"locked": True, "width": 3840,
-                                                   "height": 2160, "rate_hz": 60.0}},
+            runner.sessions[0].socket: {
+                "signal": {"locked": True, "width": 1920, "height": 1080, "rate_hz": 120.0}
+            },
+            runner.sessions[1].socket: {
+                "signal": {"locked": True, "width": 3840, "height": 2160, "rate_hz": 60.0}
+            },
         }
         for sess in runner.sessions:
             sess.sources = em.recording_sources(sess.card, "/lib/x.so")
             sess.proc = mock.Mock(poll=mock.Mock(return_value=None))
-        with mock.patch.object(em.everlive_client, "call",
-                               side_effect=lambda m, path=None, timeout=0: statuses[path]):
+        with mock.patch.object(
+            em.everlive_client, "call", side_effect=lambda m, path=None, timeout=0: statuses[path]
+        ):
             plans = runner.build_plans(stamp="20261119_120000")
         self.assertEqual(len(plans), 2)
         (_, _, p1), (_, _, p2) = plans
@@ -237,20 +260,25 @@ class DetectPciCardsTests(unittest.TestCase):
     def _dev(self, bdf, vendor, device, subsystem, driver) -> None:
         path = os.path.join(self.devs, bdf)
         os.makedirs(path)
-        for name, value in (("vendor", vendor), ("device", device),
-                            ("subsystem_device", subsystem)):
+        for name, value in (
+            ("vendor", vendor),
+            ("device", device),
+            ("subsystem_device", subsystem),
+        ):
             with open(os.path.join(path, name), "w") as f:
                 f.write(value + "\n")
         if driver:
-            os.symlink(os.path.join(self.root, "drivers", driver),
-                       os.path.join(path, "driver"))
+            os.symlink(os.path.join(self.root, "drivers", driver), os.path.join(path, "driver"))
 
     def test_detect(self) -> None:
         cards = card_profile.detect_pci_cards(self.devs)
-        self.assertEqual([(c["pci"], c["model"], c["mode"]) for c in cards], [
-            ("0000:84:00.0", "hwsuhd", "unknown"),
-            ("0000:85:00.0", "gc573", "vfio"),
-        ])
+        self.assertEqual(
+            [(c["pci"], c["model"], c["mode"]) for c in cards],
+            [
+                ("0000:84:00.0", "hwsuhd", "unknown"),
+                ("0000:85:00.0", "gc573", "vfio"),
+            ],
+        )
 
 
 if __name__ == "__main__":

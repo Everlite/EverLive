@@ -456,8 +456,8 @@ struct everlive_framestore *everlive_framestore_attach(const char *name)
 
 void everlive_framestore_destroy(struct everlive_framestore *fs)
 {
-	struct stat created;
-	struct stat current;
+	struct stat created = { 0 };
+	struct stat current = { 0 };
 	bool ours = false;
 	int probe;
 

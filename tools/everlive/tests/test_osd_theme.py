@@ -16,8 +16,7 @@ import fa_icons  # noqa: E402
 import gen_osd_theme  # noqa: E402
 import ui_theme  # noqa: E402
 
-OSD_DIR = os.path.join(
-    os.path.dirname(EVERLIVE_DIR), "libeverlive-core", "osd")
+OSD_DIR = os.path.join(os.path.dirname(EVERLIVE_DIR), "libeverlive-core", "osd")
 HEADER = os.path.join(OSD_DIR, "everlive_osd.h")
 THEME = os.path.join(OSD_DIR, "everlive_osd_theme.h")
 
@@ -26,8 +25,7 @@ def _defines(path: str) -> dict[str, int]:
     values: dict[str, int] = {}
     with open(path, encoding="utf-8") as fh:
         for line in fh:
-            match = re.match(
-                r"#define\s+EVERLIVE_OSD_(\w+)\s+0x([0-9A-Fa-f]+)", line)
+            match = re.match(r"#define\s+EVERLIVE_OSD_(\w+)\s+0x([0-9A-Fa-f]+)", line)
             if match:
                 values[match.group(1)] = int(match.group(2), 16)
     return values
@@ -57,7 +55,7 @@ class OsdThemeTests(unittest.TestCase):
         with open(source, encoding="utf-8") as fh:
             text = fh.read()
         start = text.index("DRAW_ICON_BUTTON(EVERLIVE_OSD_ACTION_STATS")
-        block = text[start:text.index(");", start) + 2]
+        block = text[start : text.index(");", start) + 2]
         self.assertIn("EVERLIVE_OSD_BLUE", block)
         self.assertNotIn("EVERLIVE_OSD_MINT", block)
 
@@ -65,8 +63,8 @@ class OsdThemeTests(unittest.TestCase):
         with open(THEME, encoding="utf-8") as fh:
             current = fh.read()
         self.assertEqual(
-            gen_osd_theme.build_header(), current,
-            "run python3 tools/everlive/gen_osd_theme.py")
+            gen_osd_theme.build_header(), current, "run python3 tools/everlive/gen_osd_theme.py"
+        )
 
     def test_hub_scale_lands_on_hub_pixels_at_720p(self):
         self.assertEqual(gen_osd_theme.HUB_SCALE, 1.0)
@@ -112,8 +110,7 @@ class OsdThemeTests(unittest.TestCase):
         }
         for name, gui_value in expected.items():
             self.assertIn(name, values, name)
-            self.assertEqual(values[name], int(gui_value.lstrip("#"), 16),
-                             name)
+            self.assertEqual(values[name], int(gui_value.lstrip("#"), 16), name)
 
 
 if __name__ == "__main__":

@@ -25,14 +25,18 @@ def _write_desktop(directory: Path, name: str, text: str) -> Path:
 class ParsingTests(unittest.TestCase):
     def test_parse_native_app(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            path = _write_desktop(Path(tmp), "com.obsproject.Studio.desktop", """
+            path = _write_desktop(
+                Path(tmp),
+                "com.obsproject.Studio.desktop",
+                """
 [Desktop Entry]
 Type=Application
 Name=OBS Studio
 Exec=obs %F
 Icon=obs
 TryExec=/bin/sh
-""")
+""",
+            )
             entry = ai._parse_desktop(path)
             self.assertIsNotNone(entry)
             assert entry is not None
@@ -42,14 +46,18 @@ TryExec=/bin/sh
 
     def test_parse_flatpak_app(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            path = _write_desktop(Path(tmp), "com.discordapp.Discord.desktop", """
+            path = _write_desktop(
+                Path(tmp),
+                "com.discordapp.Discord.desktop",
+                """
 [Desktop Entry]
 Type=Application
 Name=Discord
 Exec=/usr/bin/flatpak run --branch=stable com.discordapp.Discord %U
 Icon=com.discordapp.Discord
 X-Flatpak=com.discordapp.Discord
-""")
+""",
+            )
             entry = ai._parse_desktop(path)
             self.assertIsNotNone(entry)
             assert entry is not None
@@ -58,13 +66,17 @@ X-Flatpak=com.discordapp.Discord
 
     def test_parse_brave_app(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            path = _write_desktop(Path(tmp), "brave-browser.desktop", """
+            path = _write_desktop(
+                Path(tmp),
+                "brave-browser.desktop",
+                """
 [Desktop Entry]
 Type=Application
 Name=Brave Web Browser
 Exec=/usr/bin/brave-browser-stable %U
 Icon=brave-browser
-""")
+""",
+            )
             entry = ai._parse_desktop(path)
             self.assertIsNotNone(entry)
             assert entry is not None
@@ -72,12 +84,16 @@ Icon=brave-browser
 
     def test_ignores_discord_game_entries(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
-            path = _write_desktop(Path(tmp), "discord-123.desktop", """
+            path = _write_desktop(
+                Path(tmp),
+                "discord-123.desktop",
+                """
 [Desktop Entry]
 Type=Application
 Name=Game 123
 Exec=/usr/bin/game %u
-""")
+""",
+            )
             entry = ai._parse_desktop(path)
             self.assertIsNotNone(entry)
             assert entry is not None
@@ -158,8 +174,7 @@ class LauncherTests(unittest.TestCase):
                 snap=False,
             )
             with mock.patch.object(Path, "home", return_value=home):
-                results = ai.install_launchers(
-                    str(library), apps=[native, sandboxed])
+                results = ai.install_launchers(str(library), apps=[native, sandboxed])
                 self.assertTrue(results[0][1], results[0][2])
                 self.assertFalse(results[1][1])
                 self.assertIn("sandbox", results[1][2].lower())
@@ -172,9 +187,9 @@ class LauncherTests(unittest.TestCase):
 
     def test_preload_library_lookup(self) -> None:
         from types import SimpleNamespace
+
         with tempfile.TemporaryDirectory() as tmp:
-            profile = SimpleNamespace(
-                preload_library="libeverlive-test-camera.so")
+            profile = SimpleNamespace(preload_library="libeverlive-test-camera.so")
             library = Path(tmp) / profile.preload_library
             library.write_bytes(b"\x7fELF")
             found = ai.find_preload_library(profile, [tmp])

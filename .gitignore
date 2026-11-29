@@ -70,6 +70,7 @@ tests/test_hws_vfio
 tests/test_gc573_edid
 tests/test_osd_utf8
 tests/test_sigpipe
+tests/test_doctor
 
 # libeverlive-core build outputs
 tools/libeverlive-core/*.a
@@ -89,6 +90,10 @@ driver_dump/
 
 # Worktree for upstream staging refactoring
 refactor/
+
+# P2-3 / #103: transient lint artefacts
+.lint/
+compile_commands.json
 
 # Chronik / Notizen
 crhonic.md

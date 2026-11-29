@@ -65,7 +65,10 @@ static int run_closed_pipe_writer(bool ignore_sigpipe)
 			signal(SIGPIPE, SIG_DFL);
 
 		/* Wait until the parent has closed the read end. */
-		(void)read(sync[0], &gate, 1);
+		if (read(sync[0], &gate, 1) != 1) {
+			close(sync[0]);
+			_exit(1);
+		}
 		close(sync[0]);
 
 		errno = 0;
@@ -81,7 +84,10 @@ static int run_closed_pipe_writer(bool ignore_sigpipe)
 	close(data[0]);	/* reader gone: next write must fail with EPIPE */
 	close(data[1]);
 	close(sync[0]);
-	(void)write(sync[1], "g", 1);
+	if (write(sync[1], "g", 1) != 1) {
+		close(sync[1]);
+		return -1;
+	}
 	close(sync[1]);
 
 	if (waitpid(pid, &status, 0) != pid)

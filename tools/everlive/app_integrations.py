@@ -29,6 +29,7 @@ def application_dirs() -> Tuple[Path, ...]:
         Path("/var/lib/snapd/desktop/applications"),
     )
 
+
 # Exact desktop IDs and display names, plus a few stable prefixes.  Matching
 # on arbitrary substrings catches Discord game activity entries and launchers
 # such as "OBS Now Playing", which are not camera apps.
@@ -193,8 +194,7 @@ def find_preload_library(profile, extra_dirs: Sequence[str] = ()) -> Optional[st
 
 
 def launcher_path(app: AppEntry) -> Path:
-    return Path.home() / ".local/share/applications" / (
-        f"{app.desktop_id}-everlive.desktop")
+    return Path.home() / ".local/share/applications" / (f"{app.desktop_id}-everlive.desktop")
 
 
 def launcher_exists(app: AppEntry) -> bool:
@@ -210,7 +210,8 @@ def create_launcher(app: AppEntry, library: str) -> Tuple[bool, str]:
         return False, (
             f"{app.name} is a {app.badge} app. LD_PRELOAD cannot cross its "
             "sandbox; install EverLive inside the sandbox or use the "
-            "v4l2loopback node instead.")
+            "v4l2loopback node instead."
+        )
     if not Path(library).is_file():
         return False, f"Preload library not found: {library}"
     path = launcher_path(app)
@@ -238,8 +239,8 @@ def create_launcher(app: AppEntry, library: str) -> Tuple[bool, str]:
 
 
 def install_launchers(
-        library: str,
-        apps: Optional[Sequence[AppEntry]] = None,
+    library: str,
+    apps: Optional[Sequence[AppEntry]] = None,
 ) -> List[Tuple[AppEntry, bool, str]]:
     """Create camera shortcuts for every supported native app.
 
@@ -248,7 +249,7 @@ def install_launchers(
     installer and the Console Hub can be run in either order.
     """
     results: List[Tuple[AppEntry, bool, str]] = []
-    for app in (find_camera_apps() if apps is None else apps):
+    for app in find_camera_apps() if apps is None else apps:
         if launcher_exists(app):
             results.append((app, True, "EverLive camera launcher already exists."))
             continue
@@ -262,8 +263,7 @@ def remove_launcher(app: AppEntry) -> Tuple[bool, str]:
     if not path.is_file():
         return False, "No EverLive shortcut exists for this app."
     try:
-        if "X-EverLive-Preload=true" not in path.read_text(
-                encoding="utf-8", errors="replace"):
+        if "X-EverLive-Preload=true" not in path.read_text(encoding="utf-8", errors="replace"):
             return False, "That shortcut was not created by EverLive."
     except OSError:
         return False, "Could not read the existing shortcut."
@@ -282,8 +282,10 @@ def _refresh_desktop_database() -> None:
     try:
         subprocess.run(
             [updater, str(Path.home() / ".local/share/applications")],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            timeout=3.0)
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=3.0,
+        )
     except (OSError, subprocess.SubprocessError):
         pass
 
@@ -299,13 +301,23 @@ def test_camera(library: str, node: str, timeout: float = 5.0) -> Tuple[bool, st
     if shutil.which("v4l2-ctl"):
         cmd = ["v4l2-ctl", "-d", node, "--all"]
     elif shutil.which("ffmpeg"):
-        cmd = ["ffmpeg", "-hide_banner", "-f", "v4l2", "-i", node,
-               "-frames:v", "1", "-f", "null", "-"]
+        cmd = [
+            "ffmpeg",
+            "-hide_banner",
+            "-f",
+            "v4l2",
+            "-i",
+            node,
+            "-frames:v",
+            "1",
+            "-f",
+            "null",
+            "-",
+        ]
     else:
         return False, "Install v4l2-ctl or ffmpeg to test the camera."
     try:
-        out = subprocess.run(
-            cmd, capture_output=True, text=True, timeout=timeout, env=env)
+        out = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env)
     except (OSError, subprocess.SubprocessError) as exc:
         return False, str(exc)
     text = ((out.stdout or "") + (out.stderr or "")).strip()

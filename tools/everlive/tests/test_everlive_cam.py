@@ -21,10 +21,17 @@ CAM_LIB = "/usr/local/lib/libeverlive-cam-v4l2.so"
 
 def _plan(tmp: str, **kw) -> rec.RecordingPlan:
     args = dict(
-        output_dir=tmp, model="gc573", vfio_mode=True,
-        preload_library=CARD_LIB, width=3840, height=2160, source_fps=60.0,
-        source_setting="shm", encoder_setting="libx264",
-        resolved_encoder="libx264", container_format="mkv",
+        output_dir=tmp,
+        model="gc573",
+        vfio_mode=True,
+        preload_library=CARD_LIB,
+        width=3840,
+        height=2160,
+        source_fps=60.0,
+        source_setting="shm",
+        encoder_setting="libx264",
+        resolved_encoder="libx264",
+        container_format="mkv",
     )
     args.update(kw)
     return rec.build_recording_plan(**args)
@@ -37,9 +44,15 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(cam.parse_mode("99999x1@30"), (1280, 720, 60))
 
     def test_normalize_settings_fills_and_repairs(self) -> None:
-        cfg = cam.normalize_settings({
-            "pip_enabled": 1, "pip_corner": "middle", "pip_size": 90,
-            "pip_mode": "bad", "unrelated": True})
+        cfg = cam.normalize_settings(
+            {
+                "pip_enabled": 1,
+                "pip_corner": "middle",
+                "pip_size": 90,
+                "pip_mode": "bad",
+                "unrelated": True,
+            }
+        )
         self.assertIs(cfg["pip_enabled"], True)
         self.assertEqual(cfg["pip_corner"], "br")
         self.assertEqual(cfg["pip_size"], 50)
@@ -51,23 +64,28 @@ class SettingsTests(unittest.TestCase):
         for _label, corner in cam.PIP_CORNER_OPTIONS:
             self.assertIn(corner, rec.PIP_CORNERS)
         for _label, mode in cam.PIP_MODE_OPTIONS:
-            self.assertEqual(f"{cam.parse_mode(mode)[0]}x{cam.parse_mode(mode)[1]}"
-                             f"@{cam.parse_mode(mode)[2]}", mode)
+            self.assertEqual(
+                f"{cam.parse_mode(mode)[0]}x{cam.parse_mode(mode)[1]}@{cam.parse_mode(mode)[2]}",
+                mode,
+            )
 
 
 class CommandTests(unittest.TestCase):
     def test_parse_device_list(self) -> None:
         text = "/dev/video0\tElgato Facecam 4K\n\njunk line\n/dev/video4\t\n"
-        self.assertEqual(cam.parse_device_list(text), [
-            ("/dev/video0", "Elgato Facecam 4K"),
-            ("/dev/video4", "/dev/video4"),
-        ])
+        self.assertEqual(
+            cam.parse_device_list(text),
+            [
+                ("/dev/video0", "Elgato Facecam 4K"),
+                ("/dev/video4", "/dev/video4"),
+            ],
+        )
 
     def test_camd_command(self) -> None:
         self.assertEqual(
             cam.build_camd_command("/x/everlive_camd", "/dev/video0", "1920x1080@60"),
-            ["/x/everlive_camd", "--size", "1920x1080", "--fps", "60",
-             "--device", "/dev/video0"])
+            ["/x/everlive_camd", "--size", "1920x1080", "--fps", "60", "--device", "/dev/video0"],
+        )
         self.assertNotIn("--device", cam.build_camd_command("camd", "", "1280x720@30"))
 
     def test_parse_v4l2_controls(self) -> None:
@@ -110,15 +128,18 @@ Camera Controls
         self.assertEqual(env, {"LD_PRELOAD": CAM_LIB})
 
     def test_pip_overlay_from_settings(self) -> None:
-        pip = cam.pip_overlay({"pip_corner": "tl", "pip_size": 33,
-                               "pip_mode": "1920x1080@60"}, CAM_LIB)
+        pip = cam.pip_overlay(
+            {"pip_corner": "tl", "pip_size": 33, "pip_mode": "1920x1080@60"}, CAM_LIB
+        )
         self.assertEqual((pip.corner, pip.size_pct, pip.fps), ("tl", 33, 60))
         self.assertEqual(pip.node, "/dev/video65")
         self.assertEqual(pip.preload_library, CAM_LIB)
 
     def test_bridge_unavailable_without_binaries(self) -> None:
-        with mock.patch.object(cam, "find_camd", return_value=None), \
-                mock.patch.object(cam, "find_cam_preload", return_value=None):
+        with (
+            mock.patch.object(cam, "find_camd", return_value=None),
+            mock.patch.object(cam, "find_cam_preload", return_value=None),
+        ):
             bridge = cam.CameraBridge()
         self.assertFalse(bridge.available)
         self.assertFalse(bridge.start())
@@ -129,6 +150,7 @@ class GeometryTests(unittest.TestCase):
     def test_corners(self) -> None:
         def at(corner: str):
             return rec.pip_geometry(rec.PipOverlay(corner=corner, size_pct=25), 1920, 1080)
+
         x, y, w, h = at("br")
         self.assertEqual((w, h), (480, 270))
         self.assertEqual((x + w, y + h), (1920 - 48, 1080 - 48))
@@ -188,9 +210,13 @@ class RecordingPlanTests(unittest.TestCase):
     def test_vaapi_chain_kept_after_overlay(self) -> None:
         pip = rec.PipOverlay(preload_library=CAM_LIB)
         with tempfile.TemporaryDirectory() as tmp:
-            plan = _plan(tmp, pip=pip, encoder_setting="h264_vaapi",
-                         resolved_encoder="h264_vaapi",
-                         vaapi_device="/dev/dri/renderD128")
+            plan = _plan(
+                tmp,
+                pip=pip,
+                encoder_setting="h264_vaapi",
+                resolved_encoder="h264_vaapi",
+                vaapi_device="/dev/dri/renderD128",
+            )
         graph = plan.cmd[plan.cmd.index("-filter_complex") + 1]
         self.assertIn("format=nv12,hwupload", graph)
         self.assertIn("overlay_vaapi=", graph)

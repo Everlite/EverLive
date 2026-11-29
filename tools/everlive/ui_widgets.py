@@ -13,13 +13,26 @@ try:
     import fa_icons
     import ui_theme
     from PySide6.QtCore import (
-        Property, QEasingCurve, QEvent, QPropertyAnimation, QSize, Qt, Signal,
+        Property,
+        QEasingCurve,
+        QEvent,
+        QPropertyAnimation,
+        QSize,
+        Qt,
+        Signal,
     )
     from PySide6.QtGui import QColor, QIcon, QPainter, QPen
     from PySide6.QtWidgets import (
-        QAbstractButton, QButtonGroup, QHBoxLayout, QLabel, QPushButton,
-        QSizePolicy, QVBoxLayout, QWidget,
+        QAbstractButton,
+        QButtonGroup,
+        QHBoxLayout,
+        QLabel,
+        QPushButton,
+        QSizePolicy,
+        QVBoxLayout,
+        QWidget,
     )
+
     HAS_QT = True
 except ImportError:  # allows --cli and CI runs without PySide6 installed
     HAS_QT = False
@@ -103,15 +116,13 @@ if HAS_QT:
             knob_d = self._h - 4
             travel = self._w - knob_d - 4
             knob_x = 2 + travel * self._position
-            painter.setBrush(self.KNOB if self.isEnabled()
-                             else self.KNOB_DISABLED)
+            painter.setBrush(self.KNOB if self.isEnabled() else self.KNOB_DISABLED)
             painter.drawEllipse(int(knob_x), 2, knob_d, knob_d)
 
             if self.hasFocus():
                 painter.setBrush(Qt.NoBrush)
                 painter.setPen(QPen(QColor("#C689F0"), 1))
-                painter.drawRoundedRect(0, 0, self._w - 1, self._h - 1,
-                                        radius, radius)
+                painter.drawRoundedRect(0, 0, self._w - 1, self._h - 1, radius, radius)
             painter.end()
 
     class ToggleRow(QWidget):
@@ -119,8 +130,7 @@ if HAS_QT:
 
         toggled = Signal(bool)
 
-        def __init__(self, text: str, hint: str = "", parent=None,
-                     *, checkbox=None):
+        def __init__(self, text: str, hint: str = "", parent=None, *, checkbox=None):
             super().__init__(parent)
             self._bound = None
             layout = QHBoxLayout(self)
@@ -188,8 +198,14 @@ if HAS_QT:
         currentIndexChanged = Signal(int)
         currentDataChanged = Signal(object)
 
-        def __init__(self, segments=None, parent=None, *,
-                     button_height: int = 32, object_name: str = "segmentedControl"):
+        def __init__(
+            self,
+            segments=None,
+            parent=None,
+            *,
+            button_height: int = 32,
+            object_name: str = "segmentedControl",
+        ):
             super().__init__(parent)
             self.setObjectName(object_name)
             # A bare QWidget needs this before QSS paints its background
@@ -219,8 +235,7 @@ if HAS_QT:
             button.setCursor(Qt.PointingHandCursor)
             button.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
             button.setFixedHeight(self._button_height)
-            button.clicked.connect(
-                lambda _checked=False, i=index: self._select(i, emit=True))
+            button.clicked.connect(lambda _checked=False, i=index: self._select(i, emit=True))
             self._group.addButton(button, index)
             self._buttons.append(button)
             self._data.append(data)
@@ -303,8 +318,7 @@ if HAS_QT:
             "accent": ("#2A2036", "#C689F0", "#4A3A63"),
         }
 
-        def __init__(self, text: str = "", tone: str = "idle", parent=None,
-                     *, dot: bool = False):
+        def __init__(self, text: str = "", tone: str = "idle", parent=None, *, dot: bool = False):
             super().__init__(parent)
             self.setObjectName("statusChip")
             self.setAlignment(Qt.AlignCenter)
@@ -314,8 +328,7 @@ if HAS_QT:
             self.set_state(text, tone)
 
         def set_state(self, text: str, tone: str = "idle"):  # noqa: N802
-            background, foreground, border = self.TONES.get(
-                tone, self.TONES["idle"])
+            background, foreground, border = self.TONES.get(tone, self.TONES["idle"])
             self._tone = tone
             self._text = str(text)
             self.setText(f"● {text}" if self._dot and text else str(text))
@@ -328,7 +341,8 @@ if HAS_QT:
                 "padding: 0px 12px;"
                 "font-size: 12.5px;"
                 "font-weight: 600;"
-                "}")
+                "}"
+            )
             self.setToolTip(self._text)
 
         def tone(self) -> str:
@@ -340,10 +354,18 @@ if HAS_QT:
     class IconButton(QPushButton):
         """Square, borderless Font Awesome icon button."""
 
-        def __init__(self, icon_name: str, tooltip: str = "", parent=None,
-                     *, checkable: bool = False, size: int = 34,
-                     icon_size: int = 18, color: str = ui_theme.TEXT_MUTED,
-                     active_color: str = ui_theme.TEXT):
+        def __init__(
+            self,
+            icon_name: str,
+            tooltip: str = "",
+            parent=None,
+            *,
+            checkable: bool = False,
+            size: int = 34,
+            icon_size: int = 18,
+            color: str = ui_theme.TEXT_MUTED,
+            active_color: str = ui_theme.TEXT,
+        ):
             super().__init__(parent)
             self.setObjectName("iconButton")
             self.setFixedSize(int(size), int(size))
@@ -358,8 +380,9 @@ if HAS_QT:
             if tooltip:
                 self.setToolTip(tooltip)
 
-        def set_icon(self, icon_name: str, *, color: str | None = None,
-                     active_color: str | None = None):
+        def set_icon(
+            self, icon_name: str, *, color: str | None = None, active_color: str | None = None
+        ):
             """Swap the glyph (normal/mute/fullscreen state changes)."""
             self._icon_name = str(icon_name)
             if color is not None:
@@ -367,17 +390,18 @@ if HAS_QT:
             if active_color is not None:
                 self._icon_active = active_color
             if fa_icons is not None and fa_icons.available():
-                self.setIcon(fa_icons.icon(
-                    self._icon_name, self._icon_color, self._icon_size,
-                    self._icon_active))
+                self.setIcon(
+                    fa_icons.icon(
+                        self._icon_name, self._icon_color, self._icon_size, self._icon_active
+                    )
+                )
                 self.setIconSize(QSize(self._icon_size, self._icon_size))
                 self.setText("")
             else:
                 self.setIcon(QIcon())
                 QPushButton.setText(
-                    self,
-                    fa_icons.fallback_text(self._icon_name)
-                    if fa_icons is not None else "?")
+                    self, fa_icons.fallback_text(self._icon_name) if fa_icons is not None else "?"
+                )
 
         def setText(self, text: str):  # noqa: N802
             """Keep icon-only controls icon-only.

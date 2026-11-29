@@ -69,12 +69,12 @@ jobs:
       - name: Compile everything (GCC)
         run: make -j"$(nproc)"
 
-      - name: Compile display renderer (GCC, -Werror for the audio probe)
+      - name: Compile display renderer (GCC, -Werror)
         run: |
           read -r -a sdl_flags <<< "$(pkg-config --cflags --libs sdl2)"
           gcc -O2 -Wall -Wextra -Werror -c -o /tmp/everlive_audio_probe.o \
             tools/everlive/everlive_audio_probe.c
-          gcc -O2 -Wall -Wextra -o /tmp/everlive_display \
+          gcc -O2 -Wall -Wextra -Werror -o /tmp/everlive_display \
             -Itools/libeverlive-core \
             tools/everlive/everlive_display.c \
             tools/everlive/everlive_audio_probe.c \
@@ -151,7 +151,7 @@ jobs:
           make CC=clang hwsuhd
           make CC=clang -C tests clean test
           read -r -a sdl_flags <<< "$(pkg-config --cflags --libs sdl2)"
-          clang -O2 -Wall -Wextra -o /tmp/everlive_display_clang \
+          clang -O2 -Wall -Wextra -Werror -o /tmp/everlive_display_clang \
             -Itools/libeverlive-core \
             tools/everlive/everlive_display.c \
             tools/everlive/everlive_audio_probe.c \
@@ -231,3 +231,45 @@ jobs:
               tools/opengc570d-userd/99-gc570d-vfio.rules \
               tools/openhws-userd/99-hwsuhd-vfio.rules
           fi
+
+  lint:
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update -o Acquire::Retries=5
+          sudo apt-get install -y -o Acquire::Retries=5 --fix-missing \
+            build-essential \
+            clang \
+            clang-tools \
+            clang-tidy \
+            cppcheck \
+            shellcheck \
+            pkg-config \
+            libsdl2-dev \
+            libsdl2-ttf-dev \
+            libavcodec-dev \
+            libswresample-dev \
+            libswscale-dev \
+            libavutil-dev \
+            libpipewire-0.3-dev \
+            libx11-dev \
+            libgl-dev \
+            python3 \
+            python3-venv
+
+      - name: Install Python lint tools
+        run: |
+          python3 -m venv "$RUNNER_TEMP/lint-venv"
+          "$RUNNER_TEMP/lint-venv/bin/pip" install --disable-pip-version-check \
+            ruff==0.17.6 bandit==1.9.4
+          echo "$RUNNER_TEMP/lint-venv/bin" >> "$GITHUB_PATH"
+
+      - name: Run static analysis and linters
+        run: make lint

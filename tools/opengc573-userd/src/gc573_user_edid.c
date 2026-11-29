@@ -148,7 +148,7 @@ int gc573_user_edid_validate(const u8 *edid, size_t len)
 	blocks = (unsigned int)(len / EDID_BLOCK_SIZE);
 	if (blocks > GC573_EDID_MAX_BLOCKS) {
 		pr_err("EDID: %u blocks exceeds the %u supported",
-		       blocks, GC573_EDID_MAX_BLOCKS);
+		       blocks, (unsigned int)GC573_EDID_MAX_BLOCKS);
 		return -EINVAL;
 	}
 	if ((unsigned int)edid[126] + 1U != blocks) {
@@ -391,7 +391,7 @@ static int edid_load_file(const char *path)
 		if (extra != EOF || ferror(file)) {
 			fclose(file);
 			pr_err("EDID: '%s' is larger than %u bytes", path,
-			       GC573_EDID_SIZE);
+			       (unsigned int)GC573_EDID_SIZE);
 			return -EINVAL;
 		}
 	}
@@ -403,7 +403,7 @@ static int edid_load_file(const char *path)
 	fclose(file);
 	if (bytes != sizeof(buffer)) {
 		pr_err("EDID: '%s' has %zu bytes, expected %u", path, bytes,
-		       GC573_EDID_SIZE);
+		       (unsigned int)GC573_EDID_SIZE);
 		return -EINVAL;
 	}
 
@@ -718,7 +718,7 @@ int gc573_user_program_edid(void *bar0)
 
 	ret = gc573_user_verify_edid(bar0, &mismatches, &first);
 	if (ret < 0) {
-		pr_err("EDID verification failed: %d mismatches (first at %u)",
+		pr_err("EDID verification failed: %u mismatches (first at %u)",
 		       mismatches, first);
 		goto out;
 	}

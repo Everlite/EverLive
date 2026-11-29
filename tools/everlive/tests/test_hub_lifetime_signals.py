@@ -27,6 +27,7 @@ class PipLifetimeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         from PySide6.QtWidgets import QApplication
+
         cls._app = QApplication.instance() or QApplication([])
 
     def test_100_pip_cycles_keep_qimage_memory_valid(self) -> None:
@@ -54,7 +55,9 @@ class PipLifetimeTests(unittest.TestCase):
 class SignalHandlingTests(unittest.TestCase):
     def test_sig_handler_is_minimal_and_recorder_stops_on_wakeup(self) -> None:
         src = (REPO_ROOT / "tools" / "everlive" / "everlive_viewer.py").read_text(encoding="utf-8")
-        m = re.search(r"def sig_handler\(sig, frame\):(.*?)signal\.signal\(signal\.SIGINT", src, re.DOTALL)
+        m = re.search(
+            r"def sig_handler\(sig, frame\):(.*?)signal\.signal\(signal\.SIGINT", src, re.DOTALL
+        )
         self.assertIsNotNone(m)
         handler_body = m.group(1)
         self.assertNotIn("sys.exit", handler_body)

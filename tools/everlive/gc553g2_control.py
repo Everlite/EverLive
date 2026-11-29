@@ -18,7 +18,6 @@ import ctypes.util
 import fcntl
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import struct
@@ -45,9 +44,7 @@ HDMI_PRESET_NAMES: Dict[int, str] = {
     3: "1.4",
 }
 
-LAMP_DESCRIPTOR_SHA256 = (
-    "82475fa450cf24b689ecebcf0b342470412c19ac4f1970ff6a4fad66840b6d39"
-)
+LAMP_DESCRIPTOR_SHA256 = "82475fa450cf24b689ecebcf0b342470412c19ac4f1970ff6a4fad66840b6d39"
 
 _LIBUSB_NO_DEVICE = -4
 
@@ -59,6 +56,7 @@ def _read_sysfs_text(device: Path, name: str) -> str:
 # ---------------------------------------------------------------------------
 # Sysfs USB & V4L2 discovery
 # ---------------------------------------------------------------------------
+
 
 def find_gc553g2_devices(
     port: Optional[str] = None,
@@ -91,9 +89,7 @@ def find_gc553g2_device(
         raise RuntimeError("No GC553G2 (07ca:2553) USB device detected.")
     if len(devices) > 1:
         ports = ", ".join(d.name for d in devices)
-        raise RuntimeError(
-            f"Multiple GC553G2 devices detected ({ports}); select a USB port."
-        )
+        raise RuntimeError(f"Multiple GC553G2 devices detected ({ports}); select a USB port.")
     return devices[0]
 
 
@@ -127,6 +123,7 @@ def read_usb_identity(
     sys_video: Path = SYS_VIDEO_DEFAULT,
 ) -> Dict[str, Any]:
     """Read sysfs USB identity, link speed, serial, and /dev/video* node."""
+
     def _opt_int(name: str) -> Optional[int]:
         try:
             return int(_read_sysfs_text(device, name))
@@ -155,6 +152,7 @@ def read_usb_identity(
 # ---------------------------------------------------------------------------
 # V4L2 format parsing
 # ---------------------------------------------------------------------------
+
 
 def parse_v4l2_formats(output: str) -> List[Dict[str, Any]]:
     """Parse `v4l2-ctl --list-formats-ext` output into structured mode entries."""
@@ -229,6 +227,7 @@ def has_high_fps_4k_mjpeg(modes: List[Dict[str, Any]]) -> bool:
 # Pure-Python AVerMedia 0xA1 AT packet protocol
 # ---------------------------------------------------------------------------
 
+
 def build_at_packet(command: int, data: bytes = b"") -> bytes:
     """Encode an AVerMedia 0xA1 AT command packet with two's-complement checksum."""
     body = command.to_bytes(4, "little") + data
@@ -291,6 +290,7 @@ def decode_hdmi_timing(data: bytes) -> Dict[str, Any]:
 # ---------------------------------------------------------------------------
 # libusb-1.0 UVC Extension Unit 4 transport
 # ---------------------------------------------------------------------------
+
 
 def _load_libusb():
     path = ctypes.util.find_library("usb-1.0")
@@ -386,8 +386,7 @@ def open_uvc_control(
         try:
             _usb_check(usb, usb.libusb_wrap_sys_device(ctx, usb_file.fileno(), C.byref(handle)))
             active = {
-                i: _usb_check(usb, usb.libusb_kernel_driver_active(handle, i))
-                for i in (0, 1)
+                i: _usb_check(usb, usb.libusb_kernel_driver_active(handle, i)) for i in (0, 1)
             }
             if active[0]:
                 _usb_check(usb, usb.libusb_detach_kernel_driver(handle, 0))
@@ -454,9 +453,7 @@ def _write_at_setting(
     raw = _exchange_at(usb, handle, build_at_packet(command, data))
     resp = decode_at_response(raw, allow_short=True)
     if resp != b"" and resp not in expected_echoes:
-        raise RuntimeError(
-            f"AT write {command:#04x} acknowledgement mismatch: {resp.hex(' ')}"
-        )
+        raise RuntimeError(f"AT write {command:#04x} acknowledgement mismatch: {resp.hex(' ')}")
 
 
 def _require_supported_firmware(usb, handle) -> str:
@@ -471,6 +468,7 @@ def _require_supported_firmware(usb, handle) -> str:
 # ---------------------------------------------------------------------------
 # High-level device queries & controls
 # ---------------------------------------------------------------------------
+
 
 def query_device_status(
     port: Optional[str] = None,
@@ -494,8 +492,15 @@ def query_device_status(
         with open_uvc_control(device, sys_video=sys_video) as (usb, handle):
             fw = _read_at_reply(usb, handle, 0x77).split(b"\x00", 1)[0].decode("ascii", "replace")
             idx_data = _read_at_reply(usb, handle, 0xB1)
-            desc_index = idx_data[4] if len(idx_data) == 132 and idx_data[:4] == b"\x01\x00\x00\x00" else None
-            stable = int.from_bytes(_read_at_reply(usb, handle, 0x38, allow_short=True)[:4], "little") == 1
+            desc_index = (
+                idx_data[4]
+                if len(idx_data) == 132 and idx_data[:4] == b"\x01\x00\x00\x00"
+                else None
+            )
+            stable = (
+                int.from_bytes(_read_at_reply(usb, handle, 0x38, allow_short=True)[:4], "little")
+                == 1
+            )
             edid_code = _read_at_reply(usb, handle, 0x4E, allow_short=True)[0]
             preset_code = _read_at_reply(usb, handle, 0x56, allow_short=True)[0]
             hdcp = bool(_read_at_reply(usb, handle, 0x76, allow_short=True)[0])
@@ -665,6 +670,7 @@ def set_descriptor_index(
 # HID LampArray RGB control
 # ---------------------------------------------------------------------------
 
+
 def find_lamp_hidraw(
     device: Path,
     sys_hidraw: Path = SYS_HIDRAW_DEFAULT,
@@ -682,7 +688,9 @@ def find_lamp_hidraw(
                 continue
             attrs = dict(
                 line.split("=", 1)
-                for line in (hid / "uevent").read_text(encoding="utf-8", errors="ignore").splitlines()
+                for line in (hid / "uevent")
+                .read_text(encoding="utf-8", errors="ignore")
+                .splitlines()
                 if "=" in line
             )
             if attrs.get("HID_UNIQ") != serial:
@@ -747,7 +755,10 @@ def set_rgb_mode(
             updates = bytearray()
             for r_max, g_max, b_max, i_max, prog in group:
                 levels = (r_max, g_max, b_max) if prog else (0, 0, 0)
-                chans = [(c * m * brightness + 12_750) // 25_500 for c, m in zip(rgb, levels)]
+                chans = [
+                    (c * m * brightness + 12_750) // 25_500
+                    for c, m in zip(rgb, levels, strict=True)
+                ]
                 updates.extend(chans)
                 updates.append(i_max if any(chans) else 0)
             finish = start + len(group)
@@ -762,6 +773,7 @@ def set_rgb_mode(
 # ---------------------------------------------------------------------------
 # Standalone CLI
 # ---------------------------------------------------------------------------
+
 
 def _build_arg_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(

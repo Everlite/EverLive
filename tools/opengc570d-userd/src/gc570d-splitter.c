@@ -6375,12 +6375,9 @@ static bool gc570d_splitter_windows_scdc_hdmi2(struct gc570d_dev *gc,
 		ret = gc570d_splitter_scdc_byte(gc, port, 0x20, &value, false,
 						 ddc_status, last_irq, last_status);
 		read_ok = !ret;
-		if (!read_ok)
-			*retried = true;
-		else if ((value & 0x03) == desired)
+		if (read_ok && (value & 0x03) == desired)
 			break;
-		else
-			*retried = true;
+		*retried = true;
 	}
 	if (*attempts > 11)
 		*attempts = 11;
@@ -6523,7 +6520,6 @@ static int gc570d_splitter_stable_worker_output_setup_port(struct gc570d_dev *gc
 	ret = gc570d_splitter_aux_update8(gc, port, 0x1a, 0x0b, 0x0b);
 	if (ret)
 		goto out;
-	stage = "first-windows-scdc-negotiation";
 	scdc_value = 0;
 	if (hdmi2) {
 		if (!gc570d_splitter_windows_scdc_hdmi2(gc, port, 0x03,
@@ -6562,7 +6558,6 @@ static int gc570d_splitter_stable_worker_output_setup_port(struct gc570d_dev *gc
 	msleep(100);
 
 	/* The official driver repeats the SCDC decision after enabling the output. */
-	stage = "second-windows-scdc-negotiation";
 	scdc_value = 0;
 	if (hdmi2)
 		second_scdc_ok =

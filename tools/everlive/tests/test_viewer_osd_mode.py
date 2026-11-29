@@ -73,8 +73,7 @@ class OsdModeTests(unittest.TestCase):
             _vfio_saw_output=False,
             _pending_hub_actions=[],
         )
-        everlive_viewer.GameStreamer._parse_streamer_line(
-            window, "[HUB] TOGGLE_RECORD")
+        everlive_viewer.GameStreamer._parse_streamer_line(window, "[HUB] TOGGLE_RECORD")
         self.assertEqual(window._pending_hub_actions, ["toggle_record"])
 
     def test_no_ipc_connection_is_a_no_op(self):
@@ -152,11 +151,13 @@ class RecordingUiTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         from PySide6.QtWidgets import QApplication
+
         cls.app = QApplication.instance() or QApplication([])
 
     def _window(self, active=True):
         from PySide6.QtWidgets import QLabel
         from ui_widgets import IconButton, StatusChip
+
         return SimpleNamespace(
             recorder=self.FakeRecorder(active),
             _osd_recording_state=not active,

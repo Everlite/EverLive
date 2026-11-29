@@ -1569,7 +1569,7 @@ static int it6664_verify_upstream_edid(void *bar0, const u8 *edid)
 		return -EIO;
 	}
 	pr_info("IT6664 upstream EDID verified: %u bytes match.",
-		IT6664_EDID_SIZE);
+		(unsigned int)IT6664_EDID_SIZE);
 	return 0;
 }
 
@@ -1718,7 +1718,7 @@ int gc573_user_it6664_enable_source(void *bar0)
 		(void)it6664_arm_tx2(bar0);
 
 	pr_info("Programming IT6664 upstream EDID (%u bytes)...",
-		IT6664_EDID_SIZE);
+		(unsigned int)IT6664_EDID_SIZE);
 	ret = it6664_apply_upstream_edid(bar0, edid);
 	if (ret < 0) {
 		pr_err("IT6664 upstream EDID programming failed: %d", ret);
@@ -2365,7 +2365,7 @@ static int it6664_assert_tx2_gate(void *bar0)
 	ret = gc573_user_get_tx_hpd_gate(bar0, 2, &high);
 	if (ret == 0 && !high)
 		pr_warn("IT6664 TX2 HPD gate (GPIO%u) was low; re-asserting",
-			GC573_GPIO_TX2_HPD_GATE);
+			(unsigned int)GC573_GPIO_TX2_HPD_GATE);
 	return gc573_user_set_tx_hpd_gate(bar0, 2, true);
 }
 

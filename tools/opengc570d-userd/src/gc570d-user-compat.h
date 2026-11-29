@@ -85,7 +85,10 @@ static inline int __fls(unsigned int word)
 
 #define GENMASK(h, l) \
 	(((~0UL) - (1UL << (l)) + 1) & (~0UL >> (sizeof(unsigned long) * 8 - 1 - (h))))
-#define DMA_BIT_MASK(n) (((n) == 64) ? ~0ULL : ((1ULL << (n)) - 1))
+/* P2-3 / #103: DMA_BIT_MASK(64) must not evaluate the 1ULL << 64 branch
+ * (UB that cppcheck reports even though the ternary selects ~0ULL). */
+#define DMA_BIT_MASK(n) \
+	(((n) >= 64) ? ~0ULL : ((1ULL << ((n) & 63)) - 1))
 
 #define ARRAY_SIZE(arr) (sizeof(arr) / sizeof((arr)[0]))
 

@@ -61,8 +61,7 @@ ENGINE_BINARIES = {
     MODEL_HWSUHD: ("openhws-userd", "hws_user_streamer"),
 }
 
-SHORT_NAMES = {MODEL_GC573: "GC573", MODEL_GC570D: "GC570D",
-               MODEL_HWSUHD: "HWS UHD"}
+SHORT_NAMES = {MODEL_GC573: "GC573", MODEL_GC570D: "GC570D", MODEL_HWSUHD: "HWS UHD"}
 
 # GC570D inputs publish fixed PipeWire sinks (see resolve_pulse_monitor).
 GC570D_AUDIO_SOURCES = ("gc570d_hdmi1_audio", "gc570d_hdmi2_audio")
@@ -70,12 +69,12 @@ GC570D_AUDIO_SOURCES = ("gc570d_hdmi1_audio", "gc570d_hdmi2_audio")
 FALLBACK_GEOMETRY = (1920, 1080, 60.0)
 
 
-
 def log(msg: str) -> None:
     print(f"[multi] {msg}", flush=True)
 
 
 # ---- naming ------------------------------------------------------------------
+
 
 def pci_slug(pci: str) -> str:
     """``0000:84:00.0`` -> ``84-00-0``; a non-zero domain is kept."""
@@ -85,8 +84,7 @@ def pci_slug(pci: str) -> str:
     return re.sub(r"[^0-9a-z]+", "-", text).strip("-") or "card"
 
 
-def session_socket_path(model: str, pci: str,
-                        runtime_dir: Optional[str] = None) -> str:
+def session_socket_path(model: str, pci: str, runtime_dir: Optional[str] = None) -> str:
     base = runtime_dir or everlive_client.runtime_dir()
     return os.path.join(base, f"everlive-{model}-{pci_slug(pci)}.sock")
 
@@ -103,6 +101,7 @@ def card_label(card: Dict[str, Optional[str]]) -> str:
 
 
 # ---- engines -----------------------------------------------------------------
+
 
 def find_engine_binary(model: str, tools_dir: str = TOOLS_DIR) -> Optional[str]:
     entry = ENGINE_BINARIES.get(model)
@@ -171,8 +170,7 @@ def _pactl(*args: str, timeout: float = 3.0) -> Optional[str]:
     if not pactl:
         return None
     try:
-        res = subprocess.run([pactl, *args], capture_output=True, text=True,
-                             timeout=timeout)
+        res = subprocess.run([pactl, *args], capture_output=True, text=True, timeout=timeout)
     except (OSError, subprocess.SubprocessError):
         return None
     return res.stdout.strip() if res.returncode == 0 else None
@@ -187,8 +185,12 @@ def list_sink_inputs() -> List[Dict[str, object]]:
     if not pactl:
         return []
     try:
-        res = subprocess.run([pactl, "--format=json", "list", "sink-inputs"],
-                             capture_output=True, text=True, timeout=3.0)
+        res = subprocess.run(
+            [pactl, "--format=json", "list", "sink-inputs"],
+            capture_output=True,
+            text=True,
+            timeout=3.0,
+        )
         items = json.loads(res.stdout or "[]") if res.returncode == 0 else []
     except (OSError, subprocess.SubprocessError, ValueError):
         return []
@@ -213,13 +215,15 @@ def list_sink_inputs() -> List[Dict[str, object]]:
                 volume = int(str(first.get("value_percent", "100%")).rstrip("%"))
             except (AttributeError, TypeError, ValueError):
                 pass
-        streams.append({
-            "id": str(item.get("index")),
-            "pid": pid,
-            "sink": sinks.get(str(item.get("sink")), str(item.get("sink"))),
-            "mute": bool(item.get("mute")),
-            "volume": volume,
-        })
+        streams.append(
+            {
+                "id": str(item.get("index")),
+                "pid": pid,
+                "sink": sinks.get(str(item.get("sink")), str(item.get("sink"))),
+                "mute": bool(item.get("mute")),
+                "volume": volume,
+            }
+        )
     return streams
 
 
@@ -238,9 +242,9 @@ class RecordingSource:
     active: bool = False
 
 
-def recording_sources(card: Dict[str, Optional[str]],
-                      preload_library: Optional[str] = None
-                      ) -> List[RecordingSource]:
+def recording_sources(
+    card: Dict[str, Optional[str]], preload_library: Optional[str] = None
+) -> List[RecordingSource]:
     model = card["model"]
     pci = card["pci"]
     profile = static_profile(model)
@@ -252,10 +256,17 @@ def recording_sources(card: Dict[str, Optional[str]],
         else:
             audio = f"{audio_tap_name(model, pci)}.monitor"
             label = card_label(card)
-        sources.append(RecordingSource(
-            label=label, model=model, pci=pci, input_index=idx,
-            camera_node=node, preload_library=preload_library,
-            audio_source=audio))
+        sources.append(
+            RecordingSource(
+                label=label,
+                model=model,
+                pci=pci,
+                input_index=idx,
+                camera_node=node,
+                preload_library=preload_library,
+                audio_source=audio,
+            )
+        )
     return sources
 
 
@@ -281,8 +292,7 @@ class CardSession:
         return self.proc is not None and self.proc.poll() is None
 
     def status(self, timeout: float = 0.5) -> Optional[dict]:
-        return everlive_client.call("status.get", path=self.socket,
-                                    timeout=timeout)
+        return everlive_client.call("status.get", path=self.socket, timeout=timeout)
 
 
 def signal_geometry(status: Optional[dict]) -> Tuple[int, int, float, bool]:
@@ -305,8 +315,9 @@ def signal_geometry(status: Optional[dict]) -> Tuple[int, int, float, bool]:
     return w, h, (fps if fps >= 24.0 else FALLBACK_GEOMETRY[2]), True
 
 
-def take_filename_for(model: str, pci: str, input_index: int, stamp: str,
-                      fps: int, container: str) -> str:
+def take_filename_for(
+    model: str, pci: str, input_index: int, stamp: str, fps: int, container: str
+) -> str:
     """File name inside one take: ``EverLive_<stamp>_<MODEL>_<pci>[_HDMIn]_<fps>fps``."""
     ext = "mp4" if container == "mp4" else "mkv"
     slug = everlive_recorder.re_sub_slug(model)
@@ -314,10 +325,8 @@ def take_filename_for(model: str, pci: str, input_index: int, stamp: str,
     return f"EverLive_{stamp}_{slug}_{pci_slug(pci)}{suffix}_{fps}fps.{ext}"
 
 
-def take_filename(source: RecordingSource, stamp: str, fps: int,
-                  container: str) -> str:
-    return take_filename_for(source.model, source.pci, source.input_index,
-                             stamp, fps, container)
+def take_filename(source: RecordingSource, stamp: str, fps: int, container: str) -> str:
+    return take_filename_for(source.model, source.pci, source.input_index, stamp, fps, container)
 
 
 def take_stamp() -> str:
@@ -327,16 +336,20 @@ def take_stamp() -> str:
 class MultiCardRunner:
     """Start one engine per card and record all of them together."""
 
-    def __init__(self, cards: Sequence[Dict[str, Optional[str]]], *,
-                 headless: bool = False,
-                 rec_dir: str = "",
-                 encoder: str = "auto",
-                 quality: str = "high",
-                 container: str = "mkv",
-                 log_dir: Optional[str] = None,
-                 parent_winids: Optional[Dict[str, int]] = None,
-                 silent_playback: bool = False,
-                 extra_args: Sequence[str] = ()):
+    def __init__(
+        self,
+        cards: Sequence[Dict[str, Optional[str]]],
+        *,
+        headless: bool = False,
+        rec_dir: str = "",
+        encoder: str = "auto",
+        quality: str = "high",
+        container: str = "mkv",
+        log_dir: Optional[str] = None,
+        parent_winids: Optional[Dict[str, int]] = None,
+        silent_playback: bool = False,
+        extra_args: Sequence[str] = (),
+    ):
         self.headless = headless
         self.silent_playback = silent_playback
         self._last_mute_check = 0.0
@@ -348,8 +361,7 @@ class MultiCardRunner:
         self.log_dir = log_dir or os.path.expanduser("~/.config/everlive/multi")
         self.extra_args = list(extra_args)
         self.sessions: List[CardSession] = [
-            CardSession(card=dict(card),
-                        socket=session_socket_path(card["model"], card["pci"]))
+            CardSession(card=dict(card), socket=session_socket_path(card["model"], card["pci"]))
             for card in cards
         ]
         for sess in self.sessions:
@@ -375,9 +387,11 @@ class MultiCardRunner:
                 log(f"{sess.label}: engine binary not found; skipped.")
                 continue
             if sess.card.get("mode") != "vfio":
-                log(f"{sess.label}: not bound to vfio-pci (driver: "
+                log(
+                    f"{sess.label}: not bound to vfio-pci (driver: "
                     f"{sess.card.get('driver') or 'none'}); skipped. "
-                    "Run play.sh --all to bind it.")
+                    "Run play.sh --all to bind it."
+                )
                 continue
             if everlive_client.probe(path=sess.socket) is not None:
                 log(f"{sess.label}: an engine already serves {sess.socket}; skipped.")
@@ -385,12 +399,15 @@ class MultiCardRunner:
             preload = app_integrations.find_preload_library(static_profile(model))
             sess.sources = recording_sources(sess.card, preload)
             sess.cmd, sess.env = build_engine_command(
-                sess.card, binary, socket=sess.socket,
-                headless=self.headless, parent_winid=sess.parent_winid,
+                sess.card,
+                binary,
+                socket=sess.socket,
+                headless=self.headless,
+                parent_winid=sess.parent_winid,
                 silent_playback=self.silent_playback,
-                extra_args=self.extra_args)
-            sess.log_path = os.path.join(
-                self.log_dir, f"{model}-{pci_slug(sess.card['pci'])}.log")
+                extra_args=self.extra_args,
+            )
+            sess.log_path = os.path.join(self.log_dir, f"{model}-{pci_slug(sess.card['pci'])}.log")
             env = os.environ.copy()
             env.update(sess.env)
             try:
@@ -399,9 +416,13 @@ class MultiCardRunner:
                 log_file = subprocess.DEVNULL
             try:
                 sess.proc = subprocess.Popen(
-                    sess.cmd, env=env, stdin=subprocess.DEVNULL,
-                    stdout=log_file, stderr=subprocess.STDOUT,
-                    start_new_session=True)
+                    sess.cmd,
+                    env=env,
+                    stdin=subprocess.DEVNULL,
+                    stdout=log_file,
+                    stderr=subprocess.STDOUT,
+                    start_new_session=True,
+                )
             except OSError as exc:
                 log(f"{sess.label}: failed to start engine: {exc}")
                 continue
@@ -409,8 +430,10 @@ class MultiCardRunner:
                 if log_file is not subprocess.DEVNULL:
                     log_file.close()
             started += 1
-            log(f"{sess.label}: engine pid {sess.proc.pid}, socket "
-                f"{sess.socket}, log {sess.log_path}")
+            log(
+                f"{sess.label}: engine pid {sess.proc.pid}, socket "
+                f"{sess.socket}, log {sess.log_path}"
+            )
         return started
 
     def wait_for_sockets(self, timeout: float = 15.0) -> None:
@@ -426,8 +449,10 @@ class MultiCardRunner:
             if pending:
                 time.sleep(0.2)
         for sess in pending:
-            log(f"{sess.label}: control socket not ready after {timeout:.0f}s "
-                "(recording falls back to 1920x1080@60).")
+            log(
+                f"{sess.label}: control socket not ready after {timeout:.0f}s "
+                "(recording falls back to 1920x1080@60)."
+            )
 
     # -- local listening ---------------------------------------------------
 
@@ -507,10 +532,14 @@ class MultiCardRunner:
 
     # -- recording ---------------------------------------------------------
 
-    def configure_recording(self, *, rec_dir: Optional[str] = None,
-                            encoder: Optional[str] = None,
-                            quality: Optional[str] = None,
-                            container: Optional[str] = None) -> None:
+    def configure_recording(
+        self,
+        *,
+        rec_dir: Optional[str] = None,
+        encoder: Optional[str] = None,
+        quality: Optional[str] = None,
+        container: Optional[str] = None,
+    ) -> None:
         if rec_dir:
             self.rec_dir = rec_dir
         if encoder and encoder != self.encoder_setting:
@@ -528,13 +557,13 @@ class MultiCardRunner:
     def _encoder(self) -> str:
         if self._resolved_encoder is None:
             self._resolved_encoder = everlive_recorder.resolve_encoder(
-                self.encoder_setting,
-                vaapi_device=everlive_recorder.find_vaapi_device())
+                self.encoder_setting, vaapi_device=everlive_recorder.find_vaapi_device()
+            )
         return self._resolved_encoder
 
-    def build_plans(self, stamp: Optional[str] = None
-                    ) -> List[Tuple[CardSession, RecordingSource,
-                                    everlive_recorder.RecordingPlan]]:
+    def build_plans(
+        self, stamp: Optional[str] = None
+    ) -> List[Tuple[CardSession, RecordingSource, everlive_recorder.RecordingPlan]]:
         stamp = stamp or take_stamp()
         plans = []
         for sess in self.sessions:
@@ -547,11 +576,9 @@ class MultiCardRunner:
                 # 1080p60 at most.
                 w, h, fps = FALLBACK_GEOMETRY
             elif not locked:
-                log(f"{sess.label}: no input signal; recording at "
-                    f"{w}x{h}@{fps:.0f}.")
+                log(f"{sess.label}: no input signal; recording at {w}x{h}@{fps:.0f}.")
             for src in sess.sources:
-                rec_fps = everlive_recorder.resolve_recording_fps(
-                    "auto", source_fps=fps)
+                rec_fps = everlive_recorder.resolve_recording_fps("auto", source_fps=fps)
                 plan = everlive_recorder.build_recording_plan(
                     output_dir=self.rec_dir,
                     model=src.model,
@@ -577,18 +604,21 @@ class MultiCardRunner:
         if self.is_recording:
             return 0
         started = 0
-        for sess, src, plan in self.build_plans(stamp):
+        for _sess, src, plan in self.build_plans(stamp):
             if src.recorder is None:
                 src.recorder = everlive_recorder.EverLiveRecorder(
                     log_path=os.path.join(
-                        self.log_dir,
-                        f"rec-{src.model}-{pci_slug(src.pci)}-{src.input_index}.log"))
+                        self.log_dir, f"rec-{src.model}-{pci_slug(src.pci)}-{src.input_index}.log"
+                    )
+                )
             ok, msg = src.recorder.start(plan)
             src.active = ok
             if ok:
                 started += 1
-                log(f"{src.label}: recording {plan.width}x{plan.height}@{plan.fps} "
-                    f"({plan.encoder}) -> {plan.output_path}")
+                log(
+                    f"{src.label}: recording {plan.width}x{plan.height}@{plan.fps} "
+                    f"({plan.encoder}) -> {plan.output_path}"
+                )
             else:
                 log(f"{src.label}: recording failed: {msg}")
         return started
@@ -625,8 +655,10 @@ class MultiCardRunner:
             for src in sess.sources:
                 if src.active and not src.recorder.poll():
                     src.active = False
-                    log(f"{src.label}: recording stopped: "
-                        f"{src.recorder.last_error or 'ffmpeg exited'}")
+                    log(
+                        f"{src.label}: recording stopped: "
+                        f"{src.recorder.last_error or 'ffmpeg exited'}"
+                    )
         return any(s.alive for s in self.sessions)
 
     def print_status(self) -> None:
@@ -646,8 +678,10 @@ class MultiCardRunner:
 
 # ---- CLI ---------------------------------------------------------------------
 
-def select_cards(cards: List[Dict[str, Optional[str]]],
-                 wanted: Sequence[str]) -> List[Dict[str, Optional[str]]]:
+
+def select_cards(
+    cards: List[Dict[str, Optional[str]]], wanted: Sequence[str]
+) -> List[Dict[str, Optional[str]]]:
     """Filter by PCI address (``84:00.0`` or full) or model slug."""
     if not wanted:
         return list(cards)
@@ -666,24 +700,32 @@ def select_cards(cards: List[Dict[str, Optional[str]]],
 def parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     p = argparse.ArgumentParser(
         prog="everlive_multi",
-        description="Display and record every installed capture card at once.")
-    p.add_argument("--list", action="store_true",
-                   help="list supported cards and exit")
-    p.add_argument("--cards", default="",
-                   help="comma-separated PCI addresses or models (default: all)")
-    p.add_argument("--record", action="store_true",
-                   help="start recording all cards once the engines are up")
-    p.add_argument("--duration", type=float, default=0.0,
-                   help="with --record: stop and exit after N seconds")
-    p.add_argument("--headless", action="store_true",
-                   help="no engine windows (capture, audio tap and recording only)")
+        description="Display and record every installed capture card at once.",
+    )
+    p.add_argument("--list", action="store_true", help="list supported cards and exit")
+    p.add_argument(
+        "--cards", default="", help="comma-separated PCI addresses or models (default: all)"
+    )
+    p.add_argument(
+        "--record", action="store_true", help="start recording all cards once the engines are up"
+    )
+    p.add_argument(
+        "--duration", type=float, default=0.0, help="with --record: stop and exit after N seconds"
+    )
+    p.add_argument(
+        "--headless",
+        action="store_true",
+        help="no engine windows (capture, audio tap and recording only)",
+    )
     p.add_argument("--rec-dir", default="", help="recording directory")
-    p.add_argument("--encoder", default="auto",
-                   choices=sorted(everlive_recorder.REC_ENCODER_KEYS))
-    p.add_argument("--quality", default="high",
-                   choices=sorted(everlive_recorder.REC_QUALITY_KEYS))
-    p.add_argument("--format", dest="container", default="mkv",
-                   choices=sorted(everlive_recorder.REC_FORMAT_KEYS))
+    p.add_argument("--encoder", default="auto", choices=sorted(everlive_recorder.REC_ENCODER_KEYS))
+    p.add_argument("--quality", default="high", choices=sorted(everlive_recorder.REC_QUALITY_KEYS))
+    p.add_argument(
+        "--format",
+        dest="container",
+        default="mkv",
+        choices=sorted(everlive_recorder.REC_FORMAT_KEYS),
+    )
     return p.parse_args(argv)
 
 
@@ -698,8 +740,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         if not cards:
             print("No supported PCIe capture card found.")
         for card in cards:
-            print(f"{card['pci']}  {card['model']:<7} {card['mode']:<8} "
-                  f"driver={card['driver'] or 'none'}")
+            print(
+                f"{card['pci']}  {card['model']:<7} {card['mode']:<8} "
+                f"driver={card['driver'] or 'none'}"
+            )
         return 0
 
     cards = select_cards(cards, [c for c in args.cards.split(",") if c.strip()])
@@ -709,14 +753,21 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
     default = everlive_client.probe()
     if default is not None:
-        log("An EverLive engine is already running on the default socket "
+        log(
+            "An EverLive engine is already running on the default socket "
             f"({default.get('card') or 'card'} pid {default.get('pid')}). "
-            "Close the Console Hub / single-card session first.")
+            "Close the Console Hub / single-card session first."
+        )
         return 1
 
     runner = MultiCardRunner(
-        cards, headless=args.headless, rec_dir=args.rec_dir,
-        encoder=args.encoder, quality=args.quality, container=args.container)
+        cards,
+        headless=args.headless,
+        rec_dir=args.rec_dir,
+        encoder=args.encoder,
+        quality=args.quality,
+        container=args.container,
+    )
 
     stop = {"flag": False, "toggle": False}
 
@@ -743,8 +794,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     interactive = sys.stdin.isatty()
     if interactive:
         log(HELP_TEXT)
-    log(f"Running (pid {os.getpid()}); Ctrl-C stops recordings and engines, "
-        f"SIGUSR1 toggles recording.")
+    log(
+        f"Running (pid {os.getpid()}); Ctrl-C stops recordings and engines, "
+        f"SIGUSR1 toggles recording."
+    )
 
     try:
         while not stop["flag"]:

@@ -22,8 +22,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ui_theme  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-TARGET = (REPO_ROOT / "tools" / "libeverlive-core" / "osd" /
-          "everlive_osd_theme.h")
+TARGET = REPO_ROOT / "tools" / "libeverlive-core" / "osd" / "everlive_osd_theme.h"
 
 # The OSD is authored at 1080p with Hub measurements multiplied by this
 # factor.  At 720p (the common embedded/pop-out height) scale == 2/3, so the
@@ -142,12 +141,14 @@ def build_header() -> str:
     ]
     for name, value in _COLORS.items():
         lines.append(f"#define EVERLIVE_OSD_{name}\t0x{_rgb(value):06X}")
-    lines.extend([
-        f"#define EVERLIVE_OSD_CARD_ALPHA\t{round(ui_theme.OSD_CARD_ALPHA * 255)}"
-        "\t/* bar transparency */",
-        "",
-        "/* Hub geometry and typography (multiply by HUB_SCALE * scale). */",
-    ])
+    lines.extend(
+        [
+            f"#define EVERLIVE_OSD_CARD_ALPHA\t{round(ui_theme.OSD_CARD_ALPHA * 255)}"
+            "\t/* bar transparency */",
+            "",
+            "/* Hub geometry and typography (multiply by HUB_SCALE * scale). */",
+        ]
+    )
     for name, value, comment in _GEOMETRY:
         lines.append(f"#define EVERLIVE_OSD_{name}\t{value:.1f}f\t/* {comment} */")
     lines.extend(["", "#endif /* EVERLIVE_OSD_THEME_H */", ""])
@@ -156,8 +157,9 @@ def build_header() -> str:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check", action="store_true",
-                        help="exit non-zero when the checked-in header differs")
+    parser.add_argument(
+        "--check", action="store_true", help="exit non-zero when the checked-in header differs"
+    )
     args = parser.parse_args()
     header = build_header()
     if args.check:
@@ -166,8 +168,9 @@ def main() -> int:
         except FileNotFoundError:
             current = ""
         if current != header:
-            print(f"{TARGET} is stale; run "
-                  "python3 tools/everlive/gen_osd_theme.py", file=sys.stderr)
+            print(
+                f"{TARGET} is stale; run python3 tools/everlive/gen_osd_theme.py", file=sys.stderr
+            )
             return 1
         return 0
     TARGET.write_text(header, encoding="utf-8")

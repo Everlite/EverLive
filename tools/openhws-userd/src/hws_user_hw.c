@@ -99,7 +99,7 @@ int hws_user_open(struct hws_user_dev *dev, const char *bdf, unsigned int nslots
 			return -ENODEV;
 		}
 		snprintf(addr, sizeof(addr), "%s", bdf);
-	} else if ((ret = hws_vfio_resolve(NULL, addr, sizeof(addr), NULL)) < 0) {
+	} else if ((ret = hws_vfio_resolve(NULL, addr, sizeof(addr), NULL)) < 0) { // NOLINT(bugprone-assignment-in-if-condition) -- P2-3 / #103: intentional.
 		return ret;
 	}
 	if (read_sysfs_hex(addr, "device", &id) == 0)

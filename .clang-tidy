@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# P2-3 / #103: static-analysis policy for the userspace C sources.
+#
+# The check set favours real defects (bugprone, performance, cert) and stays
+# away from style churn.  Checks that are disabled because they do not fit
+# this codebase:
+#   * bugprone-easily-swappable-parameters: the V4L2/kernel-style APIs pass
+#     width/height, numerator/denominator, etc. in a fixed order.
+#   * bugprone-signed-bitwise: register masks are intentionally built from
+#     `1U << N`.
+#   * bugprone-narrowing-conversions / bugprone-implicit-widening-of-
+#     multiplication-result: kernel-derived register arithmetic relies on
+#     the usual C integer promotions; making every conversion explicit adds
+#     noise without fixing a defect.
+#   * bugprone-suspicious-string-compare: `!strcmp()` / `!strcasecmp()` is
+#     the established idiom in this tree.
+#   * bugprone-reserved-identifier (+ cert-dcl37-c/cert-dcl51-cpp): the V4L2
+#     preload DSO must export glibc interposition symbols such as __read_chk,
+#     and the kernel-derived code expands min/max to __min1/__max1.
+#   * bugprone-unchecked-string-to-number-conversion (+ cert-err34-c):
+#     numbers come from sysfs and the CLI; the fscanf/sscanf return value is
+#     checked wherever a failure matters.
+#   * cert-err33-c: diagnostics format/write calls intentionally ignore the
+#     return value; truncation is caught by -Wformat-truncation instead.
+#   * readability-redundant-nested-if: only style churn.
+#   * performance-no-int-to-ptr: the syscall(2) wrappers cast the return
+#     value to a pointer by design.
+Checks: >
+  -*,
+  bugprone-*,
+  performance-*,
+  readability-redundant-*,
+  cert-*,
+  -bugprone-easily-swappable-parameters,
+  -bugprone-signed-bitwise,
+  -bugprone-narrowing-conversions,
+  -bugprone-implicit-widening-of-multiplication-result,
+  -bugprone-suspicious-string-compare,
+  -bugprone-reserved-identifier,
+  -bugprone-unchecked-string-to-number-conversion,
+  -cert-err33-c,
+  -cert-err34-c,
+  -cert-dcl37-c,
+  -cert-dcl51-cpp,
+  -readability-redundant-nested-if,
+  -performance-no-int-to-ptr
+WarningsAsErrors: '*'
+HeaderFilterRegex: '^(tools/(libeverlive-core|opengc573-userd|opengc570d-userd|openhws-userd|everlive-cam|everlive)/|tests/)'
+FormatStyle: none
