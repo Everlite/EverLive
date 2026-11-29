@@ -62,6 +62,7 @@ tests/test_gc573-v4l2.so
 tests/test_gc570d-v4l2.so
 tests/test_handoff
 tests/test_ipc
+tests/test_ipc_server
 tests/test_framegen
 tests/test_fg_native
 tests/test_audio_probe
@@ -107,6 +108,14 @@ refactor/
 # P2-3 / #103: transient lint artefacts
 .lint/
 compile_commands.json
+
+# gcov / llvm coverage artefacts (make coverage cleans them as well)
+*.gcno
+*.gcda
+*.gcov
+*.profraw
+*.profdata
+*.lcov
 
 # Chronik / Notizen
 crhonic.md

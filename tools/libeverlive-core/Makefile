@@ -98,6 +98,6 @@ uninstall:
 clean:
 	rm -f $(CORE_OBJS) $(CTL_OBJS) $(CORE_OBJS:.o=.d) $(CTL_OBJS:.o=.d) \
 		$(TARGET_STATIC) $(TARGET_SHARED) $(SONAME) $(SHARED_REAL) \
-		$(TARGET_CLI)
+		$(TARGET_CLI) *.gcno *.gcda *.gcov
 
 .PHONY: all test selftest install uninstall clean

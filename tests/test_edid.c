@@ -4,6 +4,7 @@
  * dynamic 1440p60 bridge EDID generation, and CTA-861 block merging.
  */
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -36,6 +37,7 @@ void gc570d_set_reset_bit(void *gc, uint32_t bit, bool assert_high) {}
 extern const u8 gc570d_it68051_edid[256];
 void gc570d_splitter_build_bridge_edid(u8 *edid);
 void gc570d_splitter_merge_cta_data_blocks(u8 *dst_cta, const u8 *src_cta);
+int gc570d_splitter_edid_validate(const u8 *edid, size_t len);
 
 static int failures = 0;
 
@@ -127,6 +129,79 @@ static void test_bridge_edid_generation(void)
 	      "Bridge EDID Block 1 checksum is 0x88", "Checksum != 0x88");
 	check(calc_checksum(bridge_edid + 128) == 0,
 	      "Bridge EDID Block 1 sum mod 256 == 0", "Sum mod 256 != 0");
+}
+
+static void test_edid_validation_negatives(void)
+{
+	printf("\n--- Test: EDID Validation Negatives ---\n");
+
+	u8 edid[512];
+	u8 broken[512];
+
+	/* The bundled image is a valid two-block EDID. */
+	check(gc570d_splitter_edid_validate(gc570d_it68051_edid, 256) == 2,
+	      "Bundled GC570D EDID validates as two blocks",
+	      "Validator rejected the known-good image");
+
+	check(gc570d_splitter_edid_validate(NULL, 256) == -EINVAL,
+	      "NULL EDID rejected", "NULL was not rejected");
+	check(gc570d_splitter_edid_validate(gc570d_it68051_edid, 127) == -EINVAL,
+	      "Truncated base block rejected", "Short image was accepted");
+	check(gc570d_splitter_edid_validate(gc570d_it68051_edid, 128) == -EINVAL,
+	      "Missing advertised extension block rejected",
+	      "Ext count past the buffer was accepted");
+
+	/* Bad base-block checksum. */
+	memcpy(broken, gc570d_it68051_edid, 256);
+	broken[64] ^= 0xff;
+	check(gc570d_splitter_edid_validate(broken, 256) == -EILSEQ,
+	      "Bad base-block checksum rejected", "Checksum error was accepted");
+
+	/* Bad base-block header. */
+	memcpy(broken, gc570d_it68051_edid, 256);
+	broken[0] = 0x12;
+	check(gc570d_splitter_edid_validate(broken, 256) == -EILSEQ,
+	      "Bad base-block header rejected", "Header error was accepted");
+
+	/* Bad extension-block checksum. */
+	memcpy(broken, gc570d_it68051_edid, 256);
+	broken[128 + 32] ^= 0xff;
+	check(gc570d_splitter_edid_validate(broken, 256) == -EILSEQ,
+	      "Bad extension-block checksum rejected",
+	      "Extension checksum error was accepted");
+
+	/* Oversized extension count must clamp to four blocks, not wrap. */
+	memcpy(broken, gc570d_it68051_edid, 256);
+	broken[0x7e] = 0xff;
+	broken[127] = 0;
+	{
+		u8 sum = 0;
+
+		for (int i = 0; i < 128; i++)
+			sum += broken[i];
+		broken[127] = (u8)(0u - sum);
+	}
+	check(gc570d_splitter_edid_validate(broken, 256) == -EINVAL,
+	      "Oversized extension count is bounded and rejected when short",
+	      "Ext count 0xff wrapped or over-read");
+
+	/* Four complete, checksum-correct blocks pass with count 0x03. */
+	memset(edid, 0, sizeof(edid));
+	memcpy(edid, gc570d_it68051_edid, 256);
+	memcpy(edid + 256, gc570d_it68051_edid + 128, 128);
+	memcpy(edid + 384, gc570d_it68051_edid + 128, 128);
+	edid[0x7e] = 3;
+	for (int block = 0; block < 4; block++) {
+		u8 sum = 0;
+
+		edid[block * 128 + 127] = 0;
+		for (int i = 0; i < 128; i++)
+			sum += edid[block * 128 + i];
+		edid[block * 128 + 127] = (u8)(0u - sum);
+	}
+	check(gc570d_splitter_edid_validate(edid, 512) == 4,
+	      "Four complete extension blocks accepted",
+	      "Valid four-block EDID was rejected");
 }
 
 static void test_cta_block_merging(void)
@@ -249,6 +324,7 @@ int main(void)
 	printf("=== Running OpenGC570D EDID & CTA Unit Tests ===\n");
 	test_it68051_edid_bit_for_bit();
 	test_bridge_edid_generation();
+	test_edid_validation_negatives();
 	test_cta_block_merging();
 	test_cta_block_merging_malformed();
 

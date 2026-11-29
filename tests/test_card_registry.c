@@ -41,6 +41,28 @@ static void test_registry_enumeration(void)
 	assert(found_gc570d);
 	assert(found_gc573);
 	TEST_PASS("Registry includes both GC570D and GC573 descriptors");
+
+	/* Every registry entry must survive a PCI-ID round-trip.  Wildcard
+	 * entries (subsystem_id == 0) match through the second pass; exact
+	 * entries through the first. */
+	for (size_t i = 0; i < count; i++) {
+		const struct everlive_device_desc *desc = &registry[i];
+		const struct everlive_device_desc *match;
+
+		assert(desc->model_slug != NULL && desc->model_slug[0] != '\0');
+		assert(desc->name != NULL && desc->name[0] != '\0');
+		assert(desc->num_input_ports >= 1);
+
+		match = everlive_match_card(desc->vendor_id, desc->device_id,
+					    desc->subsystem_id);
+		assert(match != NULL);
+		assert(strcmp(match->model_slug, desc->model_slug) == 0);
+		assert(strcmp(match->name, desc->name) == 0);
+		/* Slugs may intentionally appear more than once (GC573 has two
+		 * PCI IDs), so lookup only has to resolve to the same model. */
+		assert(everlive_find_card_by_slug(desc->model_slug) != NULL);
+	}
+	TEST_PASS("Every registry entry round-trips through PCI matching");
 }
 
 static void test_card_matching(void)

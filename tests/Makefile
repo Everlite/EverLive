@@ -5,6 +5,7 @@
 # they exercise.
 
 CC ?= gcc
+PYTHON ?= python3
 CFLAGS ?= -O2 -g
 # P2-3 / #103: test stubs and kernel-style callbacks intentionally leave
 # parameters unused, so keep this suppression repo-wide for the test binaries.
@@ -54,6 +55,13 @@ endif
 
 override CFLAGS += $(SANITIZE_CFLAGS)
 
+# `make coverage` instruments every translation unit (including the core
+# archive, which is rebuilt with the same CFLAGS) and then runs the suite.
+COVERAGE ?= 0
+ifeq ($(COVERAGE),1)
+override CFLAGS += --coverage -O0
+endif
+
 # Strict sanitizer runtime options.  ?= lets callers override them temporarily
 # for debugging, and exporting makes them reach every test subshell (including
 # run_v4l2_preload.sh).
@@ -100,7 +108,8 @@ FUZZ_JOBS_FLAG := $(if $(filter 1,$(FUZZ_JOBS)),,-jobs=$(FUZZ_JOBS))
 
 TARGETS := test_card_registry test_frame_convert test_framestore test_ctl_proto \
            test_json_rpc test_v4l2_shim test_v4l2_preload test_handoff \
-           test_ipc test_edid test_config test_framegen test_audio_probe \
+           test_ipc test_ipc_server test_edid test_config test_framegen \
+           test_audio_probe \
            test_gc573_vfio test_hws_vfio \
            test_gc573_edid test_osd_utf8 test_sigpipe test_doctor
 
@@ -186,6 +195,14 @@ test_handoff: test_handoff.c $(CORE_LIB)
 
 test_ipc: test_ipc.c $(CORE_LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) $(DEPFLAGS) -o $@ $< $(CORE_LIB)
+
+# Drive the real GC573 control socket over AF_UNIX.  The server module is
+# host-testable on its own: its control thread never touches VFIO or SDL.
+test_ipc_server: test_ipc_server.c $(GC573_DIR)/src/gc573_user_ipc.c \
+		$(GC573_DIR)/src/gc573_user_ipc.h $(CORE_LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) $(DEPFLAGS) -o $@ \
+		test_ipc_server.c $(GC573_DIR)/src/gc573_user_ipc.c \
+		$(CORE_LIB) -pthread
 
 # --- GC570D -------------------------------------------------------------
 # These two provide their own kernel-shim stubs, so they must compile the
@@ -332,6 +349,7 @@ test: all
 	@$(MAKE) --no-print-directory v4l2-preload
 	@./test_handoff
 	@./test_ipc
+	@./test_ipc_server
 	@./test_doctor
 	@echo "=== everlive_display ==="
 	@./test_audio_probe
@@ -349,6 +367,20 @@ test: all
 	@echo "=== signal handling ==="
 	@./test_sigpipe
 	@echo "=== All EverLive tests passed ==="
+
+# Line coverage for libeverlive-core and the host-testable engine modules.
+# The tree is cleaned before and after so .gcno/.gcda never leak into a
+# normal build; the report fails when libeverlive-core drops below 70%.
+coverage:
+	+$(MAKE) clean
+	+@status=0; \
+	$(MAKE) COVERAGE=1 all && \
+	$(MAKE) COVERAGE=1 test && \
+	$(PYTHON) coverage_report.py --tests-dir . --core-dir $(CORE_DIR) \
+		|| status=$$?; \
+	$(MAKE) -C $(CORE_DIR) clean; \
+	$(MAKE) clean; \
+	exit $$status
 
 # Shared sanitizer flow:
 #   $(1) sanitizer kind (address|thread)
@@ -409,8 +441,8 @@ endif
 clean:
 	rm -f $(TARGETS) $(TARGETS:=.d) $(V4L2_TEST_DSOS) \
 		$(V4L2_TEST_DSOS:.so=.d) $(FUZZ_BINS) $(FUZZ_DIR)/*.d \
-		$(FUZZ_CORE_STAMP)
+		$(FUZZ_CORE_STAMP) *.gcno *.gcda *.gcov *.profraw *.profdata
 	$(MAKE) -C $(CORE_DIR) clean
 
 .PHONY: all test asan tsan tsan-v4l2 v4l2-preload v4l2-tsan v4l2-tsan-run \
-	verify-sanitizer fuzz fuzz-build fuzz-regressions clean
+	verify-sanitizer fuzz fuzz-build fuzz-regressions coverage clean

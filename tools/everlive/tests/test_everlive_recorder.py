@@ -313,6 +313,83 @@ class RecorderLifecycleTests(unittest.TestCase):
                 fake_proc.wait.assert_called()
                 self.assertFalse(recorder.is_recording)
 
+    def _plan(self, tmp: str) -> rec.RecordingPlan:
+        out_file = Path(tmp) / "edge.mkv"
+        out_file.write_bytes(b"\x00" * 32)
+        return rec.RecordingPlan(
+            cmd=["ffmpeg", "-y", str(out_file)],
+            env={},
+            output_path=str(out_file),
+            fps=60,
+            source="shm",
+            encoder="libx264",
+            width=1280,
+            height=720,
+            audio_source=None,
+        )
+
+    def test_start_is_idempotent_while_recording(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            recorder = rec.EverLiveRecorder(log_path=str(Path(tmp) / "rec.log"))
+            fake_proc = mock.MagicMock()
+            fake_proc.poll.return_value = None
+            fake_proc.stdin = mock.MagicMock()
+            with (
+                mock.patch("shutil.which", return_value="/usr/bin/ffmpeg"),
+                mock.patch("subprocess.Popen", return_value=fake_proc) as popen,
+                mock.patch.object(rec.time, "sleep", return_value=None),
+            ):
+                ok, _ = recorder.start(self._plan(tmp))
+                self.assertTrue(ok)
+                ok_again, msg = recorder.start(self._plan(tmp))
+                self.assertTrue(ok_again)
+                self.assertIn("already running", msg)
+                self.assertEqual(popen.call_count, 1)
+                recorder._close_log()
+
+    def test_stop_when_idle_is_safe(self) -> None:
+        recorder = rec.EverLiveRecorder(log_path="/tmp/everlive-recorder-idle.log")
+        ok, msg = recorder.stop()
+        self.assertFalse(ok)
+        self.assertIn("No active recording", msg)
+        self.assertFalse(recorder.poll())
+
+    def test_poll_reports_unexpected_exit(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "rec.log"
+            log.write_text("encoder exploded\n", encoding="utf-8")
+            recorder = rec.EverLiveRecorder(log_path=str(log))
+            fake_proc = mock.MagicMock()
+            fake_proc.poll.return_value = None
+            fake_proc.stdin = mock.MagicMock()
+            with (
+                mock.patch("shutil.which", return_value="/usr/bin/ffmpeg"),
+                mock.patch("subprocess.Popen", return_value=fake_proc),
+                mock.patch.object(rec.time, "sleep", return_value=None),
+            ):
+                ok, _ = recorder.start(self._plan(tmp))
+                self.assertTrue(ok)
+                fake_proc.poll.return_value = 7
+                self.assertFalse(recorder.poll())
+            self.assertFalse(recorder.is_recording)
+            self.assertIn("code 7", recorder.last_error)
+            # A stopped/crashed process cannot be stopped again.
+            ok_stop, _ = recorder.stop()
+            self.assertFalse(ok_stop)
+
+    def test_start_reports_launch_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            recorder = rec.EverLiveRecorder(log_path=str(Path(tmp) / "rec.log"))
+            with (
+                mock.patch("shutil.which", return_value="/usr/bin/ffmpeg"),
+                mock.patch("subprocess.Popen", side_effect=OSError("no exec")),
+                mock.patch.object(rec.time, "sleep", return_value=None),
+            ):
+                ok, msg = recorder.start(self._plan(tmp))
+            self.assertFalse(ok)
+            self.assertIn("Failed to launch ffmpeg", msg)
+            self.assertFalse(recorder.is_recording)
+
     @unittest.skipUnless(
         bool(shutil.which("ffmpeg")) and GC573_PRELOAD.is_file(),
         "requires ffmpeg and compiled libgc573-v4l2.so",

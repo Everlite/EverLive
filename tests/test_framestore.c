@@ -166,6 +166,62 @@ static void test_create_roundtrip(void)
 	unlink_name(name);
 }
 
+/*
+ * A crashed producer can leave its shm object behind.  create() must reuse and
+ * reinitialise it (it owns the same UID) rather than fail on the stale header
+ * or leak an incompatible mapping.
+ */
+static void test_stale_segment_reused(void)
+{
+	const uint32_t width = 32;
+	const uint32_t height = 16;
+	const size_t bytes = (size_t)width * height * 2U;
+	char name[128];
+	struct everlive_framestore_config cfg;
+	struct everlive_framestore *fs;
+	struct everlive_framestore *attached;
+	struct everlive_framestore_frame frame;
+	uint8_t stale[512];
+	uint8_t frame_buf[32 * 16 * 2];
+	uint32_t value = 0xdeadbeefU;
+	int fd;
+
+	printf("[*] Frame store reuses a stale shm segment...\n");
+	make_name(name, sizeof(name), "stale");
+
+	/* Pre-create an object with a bogus header, as a killed producer would. */
+	fd = shm_open(name, O_CREAT | O_RDWR, 0600);
+	assert(fd >= 0);
+	memset(stale, 0xa5, sizeof(stale));
+	assert(pwrite(fd, stale, sizeof(stale), 0) == (ssize_t)sizeof(stale));
+	assert(ftruncate(fd, (off_t)(sizeof(stale) + 4096)) == 0);
+	close(fd);
+
+	cfg.name = name;
+	cfg.pci_bdf = "0000:01:00.0";
+	cfg.port_count = 1;
+	cfg.slot_count = 3;
+	cfg.frame_stride = (unsigned int)bytes;
+	fs = everlive_framestore_create(&cfg);
+	assert(fs != NULL);
+
+	/* The new header must be valid enough for a second process to attach. */
+	attached = everlive_framestore_attach(name);
+	assert(attached != NULL);
+
+	fill_words(frame_buf, sizeof(frame_buf), value);
+	assert(everlive_framestore_publish(fs, 0, frame_buf, bytes, width, height,
+					 false, true));
+	assert(everlive_framestore_read_snapshot(attached, 0, frame_buf,
+						 sizeof(frame_buf), &frame));
+	assert(frame.width == width && frame.height == height);
+	assert(frame.bytes == bytes);
+
+	everlive_framestore_destroy(attached);
+	everlive_framestore_destroy(fs);
+	unlink_name(name);
+}
+
 static void test_multi_port(void)
 {
 	const uint32_t width = 32;
@@ -950,6 +1006,7 @@ int main(void)
 {
 	printf("=== Running Frame Store Tests ===\n");
 	test_create_roundtrip();
+	test_stale_segment_reused();
 	test_multi_port();
 	test_slot_rotation();
 	test_bad_attach();
