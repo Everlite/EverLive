@@ -184,9 +184,7 @@ class CameraBridgeLifecycleTests(unittest.TestCase):
         first.pid = 1
         second.pid = 2
         with (
-            mock.patch.object(
-                cam.subprocess, "Popen", side_effect=[first, second]
-            ) as popen,
+            mock.patch.object(cam.subprocess, "Popen", side_effect=[first, second]) as popen,
             mock.patch.object(cam, "CAM_SHM", __file__),
         ):
             self.assertTrue(bridge.start("/dev/video0", "1920x1080@60"))

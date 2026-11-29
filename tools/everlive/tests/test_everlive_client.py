@@ -147,7 +147,7 @@ class ClientTransportTests(unittest.TestCase):
     def test_valid_reply_returns_result_dict(self) -> None:
         def handler(conn):
             request = conn.recv(4096)
-            self.assertIn(b"\"method\": \"hello\"", request)
+            self.assertIn(b'"method": "hello"', request)
             conn.sendall(b'{"jsonrpc":"2.0","id":1,"result":{"proto":1}}\n')
 
         with _unix_server(self.sock, handler):

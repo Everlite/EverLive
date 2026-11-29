@@ -25,13 +25,7 @@ DOCS = REPO_ROOT / "docs" / "CONTROLS.md"
 VIEWER = REPO_ROOT / "tools" / "everlive" / "everlive_viewer.py"
 DISPLAY = REPO_ROOT / "tools" / "everlive" / "everlive_display.c"
 STREAMER = REPO_ROOT / "tools" / "opengc573-userd" / "src" / "gc573_user_streamer.c"
-GC570D = (
-    REPO_ROOT
-    / "tools"
-    / "opengc570d-userd"
-    / "src"
-    / "gc570d_everlive.c"
-)
+GC570D = REPO_ROOT / "tools" / "opengc570d-userd" / "src" / "gc570d_everlive.c"
 
 KBD_RE = re.compile(r"<kbd>(.*?)</kbd>", re.IGNORECASE)
 QKEY_RE = re.compile(r'QKeySequence\("([^"]+)"\)')
