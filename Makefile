@@ -92,9 +92,10 @@ GC570D_SED := sed -e 's|/usr/local/libexec/|$(GC570D_RUNDIR)/|g' \
 
 L := $(DESTDIR)$(EVERLIVE_LIBDIR)
 
-.PHONY: all core gc573 gc570d hwsuhd cam test check asan tsan clean \
-	install install-app install-system uninstall uninstall-app uninstall-system \
-	osd-theme lint lint-c lint-analyzer lint-tidy lint-shell lint-python
+.PHONY: all core gc573 gc570d hwsuhd cam test check asan tsan fuzz fuzz-build \
+	clean install install-app install-system uninstall uninstall-app \
+	uninstall-system osd-theme lint lint-c lint-analyzer lint-tidy lint-shell \
+	lint-python
 
 all: core gc573 gc570d cam
 
@@ -201,6 +202,13 @@ asan:
 
 tsan:
 	+$(MAKE) -C $(TESTS_DIR) tsan
+
+# libFuzzer harnesses (clang required).  FUZZ_TIME is seconds per target.
+fuzz:
+	+$(MAKE) -C $(TESTS_DIR) fuzz
+
+fuzz-build:
+	+$(MAKE) -C $(TESTS_DIR) fuzz-build
 
 clean:
 	+$(MAKE) -C $(CORE_DIR) clean

@@ -1,0 +1,53 @@
+name: Fuzz
+
+on:
+  schedule:
+    # Nightly at 03:00 UTC.
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+    inputs:
+      max_total_time:
+        description: 'Seconds to fuzz each target'
+        required: false
+        default: '600'
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install clang and build tools
+        run: |
+          sudo apt-get update -o Acquire::Retries=5
+          sudo apt-get install -y -o Acquire::Retries=5 --fix-missing \
+            build-essential \
+            clang
+
+      - name: Fuzz all targets
+        env:
+          MAX_TOTAL_TIME: ${{ github.event.inputs.max_total_time || '600' }}
+        run: make -C tests fuzz FUZZ_TIME="$MAX_TOTAL_TIME"
+
+      - name: Upload crash and reproducer artifacts
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: fuzz-artifacts
+          path: |
+            tests/fuzz/crash-*
+            tests/fuzz/leak-*
+            tests/fuzz/timeout-*
+            tests/fuzz/oom-*
+            tests/fuzz/slow-unit-*
+            tests/fuzz/*.log
+          if-no-files-found: ignore
+          retention-days: 14

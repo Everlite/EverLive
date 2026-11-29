@@ -49,4 +49,26 @@ static inline size_t everlive_utf8_next(const char *p)
 	return n;
 }
 
+/*
+ * everlive_utf8_prev - Byte offset of the previous UTF-8 code point
+ *
+ * Returns the largest offset < @len that does not point at a continuation
+ * byte, so truncating a NUL-terminated string at the result never splits a
+ * multi-byte sequence.  Returns 0 for @len == 0, for @s == NULL, or when the
+ * prefix consists only of continuation bytes.
+ */
+static inline size_t everlive_utf8_prev(const char *s, size_t len)
+{
+	const unsigned char *bytes = (const unsigned char *)s;
+
+	if (!bytes || len == 0)
+		return 0;
+
+	do {
+		len--;
+	} while (len > 0 && (bytes[len] & 0xc0) == 0x80);
+
+	return len;
+}
+
 #endif /* EVERLIVE_UTF8_H */
