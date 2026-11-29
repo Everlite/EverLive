@@ -76,7 +76,9 @@ static void rm_rf(const char *path)
 
 	snprintf(cmd, sizeof(cmd), "rm -rf -- '%s'", path);
 	// NOLINTNEXTLINE(bugprone-command-processor, cert-env33-c) -- P2-3 / #103: test fixture under mkdtemp, constant command.
-	(void)system(cmd);
+	if (system(cmd) != 0) {
+		/* Best-effort test fixture cleanup. */
+	}
 }
 
 int main(void)
