@@ -818,9 +818,13 @@ static bool parse_unit_float(const char *text, float *out)
 static void stop_led_daemon(void)
 {
 	// NOLINTNEXTLINE(bugprone-command-processor, cert-env33-c) -- P2-3 / #103: constant command, no user input.
-	(void)system("systemctl --user stop everlive-userd >/dev/null 2>&1");
+	if (system("systemctl --user stop everlive-userd >/dev/null 2>&1") != 0) {
+		/* Best-effort stop; daemon may not be running under systemd. */
+	}
 	// NOLINTNEXTLINE(bugprone-command-processor, cert-env33-c) -- P2-3 / #103: constant command, no user input.
-	(void)system("pkill -x everlive_userd >/dev/null 2>&1");
+	if (system("pkill -x everlive_userd >/dev/null 2>&1") != 0) {
+		/* Best-effort fallback if the daemon was started directly. */
+	}
 }
 
 /*

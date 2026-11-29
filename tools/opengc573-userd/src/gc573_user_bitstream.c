@@ -257,8 +257,9 @@ static int bitstream_convert_frame(struct gc573_bitstream_decoder *dec,
 
 	dst = out + *written;
 	in = (const uint8_t *const *)frame->extended_data;
-	got = swr_convert(dec->swr_ctx, &dst, out_samples, in,
-			  frame->nb_samples);
+	/* Cast away inner const for older FFmpeg (<7) swr_convert() prototypes. */
+	got = swr_convert(dec->swr_ctx, &dst, out_samples,
+			  (const uint8_t **)in, frame->nb_samples);
 	if (got < 0)
 		return got;
 

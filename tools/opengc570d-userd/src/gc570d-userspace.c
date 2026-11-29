@@ -614,8 +614,10 @@ int pcim_enable_device(struct pci_dev *pdev)
 								 "Waking PCI device from D%u to D0\n",
 								 pmcsr & PCI_PM_CTRL_STATE_MASK);
 							pmcsr = (pmcsr & ~PCI_PM_CTRL_STATE_MASK) | PCI_PM_CTRL_PME_STATUS;
-							pwrite(pdev->vfio_device_fd, &pmcsr, sizeof(pmcsr),
-							       pdev->config_offset + pos + PCI_PM_CTRL);
+							if (pwrite(pdev->vfio_device_fd, &pmcsr, sizeof(pmcsr),
+								   pdev->config_offset + pos + PCI_PM_CTRL) != sizeof(pmcsr)) {
+								/* Best-effort PCI PMCSR wake write. */
+							}
 							usleep(20000);
 						}
 						break;
@@ -629,8 +631,10 @@ int pcim_enable_device(struct pci_dev *pdev)
 			  pdev->config_offset + PCI_COMMAND) == sizeof(cmd)) {
 			cmd |= PCI_COMMAND_MEMORY | PCI_COMMAND_MASTER;
 			cmd &= ~PCI_COMMAND_INTX_DISABLE;
-			pwrite(pdev->vfio_device_fd, &cmd, sizeof(cmd),
-			       pdev->config_offset + PCI_COMMAND);
+			if (pwrite(pdev->vfio_device_fd, &cmd, sizeof(cmd),
+				   pdev->config_offset + PCI_COMMAND) != sizeof(cmd)) {
+				/* Best-effort PCI command register enable. */
+			}
 		}
 	}
 	return 0;
@@ -673,8 +677,10 @@ void pci_set_master(struct pci_dev *pdev)
 			cmd |= PCI_COMMAND_MEMORY | PCI_COMMAND_MASTER;
 			if (!pdev->msi_enabled)
 				cmd &= ~PCI_COMMAND_INTX_DISABLE;
-			pwrite(pdev->vfio_device_fd, &cmd, sizeof(cmd),
-			       pdev->config_offset + PCI_COMMAND);
+			if (pwrite(pdev->vfio_device_fd, &cmd, sizeof(cmd),
+				   pdev->config_offset + PCI_COMMAND) != sizeof(cmd)) {
+				/* Best-effort PCI bus-master enable. */
+			}
 		}
 	}
 }
