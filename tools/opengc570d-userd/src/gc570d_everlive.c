@@ -33,6 +33,9 @@
 #ifdef HAVE_SDL2
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_syswm.h>
+#if defined(SDL_VIDEO_DRIVER_X11)
+#include "everlive_x11_embed.h"
+#endif
 #include "everlive_osd.h"
 #ifdef None
 #undef None
@@ -2073,6 +2076,11 @@ static void sdl_poll_embedded_pointer(struct everlive_state *st,
 		return;
 	dpy = info.info.x11.display;
 	xwin = info.info.x11.window;
+	if (!everlive_x11_embed_pointer_hits_window(dpy, xwin)) {
+		g_embed_mouse_down = false;
+		g_embed_click_ns = 0;
+		return;
+	}
 	if (!XQueryPointer(dpy, DefaultRootWindow(dpy), &root_ret, &child_ret,
 			   &root_x, &root_y, &win_x, &win_y, &mask))
 		return;

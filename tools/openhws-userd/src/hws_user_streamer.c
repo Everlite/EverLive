@@ -33,6 +33,7 @@
 #endif
 #ifdef HAVE_X11
 #include <X11/Xlib.h>
+#include "everlive_x11_embed.h"
 #endif
 
 #include "hws_audio_tap.h"
@@ -1478,6 +1479,11 @@ static void hws_poll_pointer(SDL_Window *win)
 	}
 	if (!embed_info(win, &dpy, &self))
 		return;
+	if (!everlive_x11_embed_pointer_hits_window(dpy, self)) {
+		g_embed_mouse_down = false;
+		g_embed_click_ms = 0;
+		return;
+	}
 	if (!XQueryPointer(dpy, DefaultRootWindow(dpy), &root_ret, &child_ret,
 			   &root_x, &root_y, &win_x, &win_y, &mask))
 		return;

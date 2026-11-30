@@ -5954,7 +5954,8 @@ if HAS_QT:
             mult_to_key = {"0": "off", "2": "2x", "3": "3x", "4": "4x"}
             for act in pending:
                 if act == "toggle_fullscreen":
-                    self.toggle_cinema_fullscreen()
+                    if self.isVisible() and not self.isMinimized():
+                        self.toggle_cinema_fullscreen()
                 elif act == "toggle_record":
                     self.toggle_recording()
                 elif act == "exit_fullscreen":
