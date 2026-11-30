@@ -3308,6 +3308,53 @@ out:
 	return ret;
 }
 
+/*
+ * Validate a complete EDID image: base header and checksum, a bounded
+ * extension count (the hardware diagnostic reads at most three extensions),
+ * enough bytes for every advertised block, and each extension checksum.
+ * Returns the number of complete 128-byte blocks (1..4) or a negative errno.
+ *
+ * @len is the number of bytes actually available, so truncated reads are
+ * rejected before any caller walks past the buffer.
+ */
+int gc570d_splitter_edid_validate(const u8 *edid, size_t len)
+{
+	static const u8 header[] = { 0x00, 0xff, 0xff, 0xff,
+				     0xff, 0xff, 0xff, 0x00 };
+	unsigned int block_count;
+	unsigned int block;
+	size_t i;
+	u8 checksum;
+
+	if (!edid || len < 128U)
+		return -EINVAL;
+	if (memcmp(edid, header, sizeof(header)) != 0)
+		return -EILSEQ;
+
+	checksum = 0;
+	for (i = 0; i < 128U; i++)
+		checksum += edid[i];
+	if (checksum)
+		return -EILSEQ;
+
+	/* edid[0x7e] == 0xff would wrap to zero if kept as u8. */
+	block_count = (unsigned int)edid[0x7e] + 1U;
+	if (block_count > 4U)
+		block_count = 4U;
+	if (len < (size_t)block_count * 128U)
+		return -EINVAL;
+
+	for (block = 1; block < block_count; block++) {
+		checksum = 0;
+		for (i = 0; i < 128U; i++)
+			checksum += edid[block * 128U + i];
+		if (checksum)
+			return -EILSEQ;
+	}
+
+	return (int)block_count;
+}
+
 static int gc570d_splitter_edid_read(struct gc570d_dev *gc)
 {
 	static const u8 header[] = { 0x00, 0xff, 0xff, 0xff,
@@ -3367,24 +3414,30 @@ static int gc570d_splitter_edid_read(struct gc570d_dev *gc)
 
 	/* The official driver reads all three extension blocks when byte 0x7e is
 	 * three.  Bound this diagnostic to the same four 128-byte blocks so a
-	 * malformed sink cannot grow the transaction indefinitely.
+	 * malformed sink cannot grow the transaction indefinitely.  The count
+	 * is widened before adding so 0xff cannot wrap to zero.
 	 */
-	block_count = min_t(u8, edid[0][0x7e] + 1, 4);
+	{
+		unsigned int blocks = (unsigned int)edid[0][0x7e] + 1U;
+
+		if (blocks > 4U)
+			blocks = 4U;
+		block_count = (u8)blocks;
+	}
 	for (block = 1; block < block_count; block++) {
-		checksum = 0;
 		ret = gc570d_splitter_read_downstream_edid(gc, port, block,
 							      edid[block]);
 		if (ret)
 			goto out_free;
-		for (i = 0; i < sizeof(edid[block]); i++)
-			checksum += edid[block][i];
-		if (checksum) {
-			dev_err(&gc->pdev->dev,
-				"VideoSplitter downstream EDID block invalid: port=%u block=%u tag=%02x checksum=%02x\n",
-				port, block, edid[block][0], checksum);
-			ret = -EILSEQ;
-			goto out_free;
-		}
+	}
+
+	ret = gc570d_splitter_edid_validate((const u8 *)edid,
+					     (size_t)block_count * 128U);
+	if (ret < 0) {
+		dev_err(&gc->pdev->dev,
+			"VideoSplitter downstream EDID invalid: port=%u blocks=%u err=%d\n",
+			port, block_count, ret);
+		goto out_free;
 	}
 
 	dev_info(&gc->pdev->dev,
@@ -3866,7 +3919,13 @@ static void gc570d_splitter_report_downstream_edid(struct gc570d_dev *gc)
 		goto out;
 	}
 
-	block_count = min_t(u8, edid_buf[0x7e] + 1, 4);
+	{
+		unsigned int blocks = (unsigned int)edid_buf[0x7e] + 1U;
+
+		if (blocks > 4U)
+			blocks = 4U;
+		block_count = (u8)blocks;
+	}
 	for (block = 1; block < block_count; block++) {
 		u8 *blk = edid_buf + block * 128;
 		u8 end;

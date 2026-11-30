@@ -146,6 +146,88 @@ Camera Controls
         self.assertIn("make cam", bridge.last_error)
 
 
+class CameraBridgeLifecycleTests(unittest.TestCase):
+    def _bridge(self) -> cam.CameraBridge:
+        return cam.CameraBridge(camd="/opt/everlive/everlive_camd", preload_library=CAM_LIB)
+
+    def test_start_running_stop_cycle(self) -> None:
+        bridge = self._bridge()
+        proc = mock.MagicMock()
+        proc.poll.return_value = None
+        proc.pid = 4242
+        with (
+            mock.patch.object(cam.subprocess, "Popen", return_value=proc) as popen,
+            mock.patch.object(cam, "CAM_SHM", __file__),
+        ):
+            self.assertTrue(bridge.start("/dev/video0", "1920x1080@60"))
+            self.assertTrue(bridge.running)
+            self.assertEqual(bridge.device, "/dev/video0")
+            self.assertEqual(bridge.mode, "1920x1080@60")
+            self.assertEqual(popen.call_count, 1)
+
+            # Same device and mode: already running, no second daemon.
+            self.assertTrue(bridge.start("/dev/video0", "1920x1080@60"))
+            self.assertEqual(popen.call_count, 1)
+
+            bridge.stop()
+            proc.terminate.assert_called_once()
+            proc.wait.assert_called_once()
+            self.assertIsNone(bridge.proc)
+            self.assertFalse(bridge.running)
+
+    def test_start_restarts_on_mode_change(self) -> None:
+        bridge = self._bridge()
+        first = mock.MagicMock()
+        second = mock.MagicMock()
+        first.poll.return_value = None
+        second.poll.return_value = None
+        first.pid = 1
+        second.pid = 2
+        with (
+            mock.patch.object(cam.subprocess, "Popen", side_effect=[first, second]) as popen,
+            mock.patch.object(cam, "CAM_SHM", __file__),
+        ):
+            self.assertTrue(bridge.start("/dev/video0", "1920x1080@60"))
+            self.assertTrue(bridge.start("/dev/video0", "1280x720@30"))
+            self.assertEqual(popen.call_count, 2)
+            first.terminate.assert_called_once()
+            self.assertIs(bridge.proc, second)
+            self.assertEqual(bridge.mode, "1280x720@30")
+        bridge.proc = None
+
+    def test_start_reports_daemon_crash(self) -> None:
+        bridge = self._bridge()
+        proc = mock.MagicMock()
+        proc.poll.return_value = 3
+        proc.returncode = 3
+        with (
+            mock.patch.object(cam.subprocess, "Popen", return_value=proc),
+            mock.patch.object(cam, "CAM_SHM", "/nonexistent/everlive-cam.shm"),
+        ):
+            self.assertFalse(bridge.start("/dev/video0", "1280x720@30"))
+        self.assertIn("exited (code 3)", bridge.last_error)
+        self.assertIsNone(bridge.proc)
+
+    def test_start_reports_launch_error(self) -> None:
+        bridge = self._bridge()
+        with mock.patch.object(cam.subprocess, "Popen", side_effect=OSError("boom")):
+            self.assertFalse(bridge.start("/dev/video0"))
+        self.assertIn("Cannot start", bridge.last_error)
+        self.assertIsNone(bridge.proc)
+
+    def test_stop_process_escalates_to_kill(self) -> None:
+        proc = mock.MagicMock()
+        proc.poll.return_value = None
+        proc.wait.side_effect = [
+            cam.subprocess.TimeoutExpired("camd", 3.0),
+            None,
+        ]
+        cam._stop_process(proc, timeout=0.01)
+        proc.terminate.assert_called_once()
+        proc.kill.assert_called_once()
+        self.assertEqual(proc.wait.call_count, 2)
+
+
 class GeometryTests(unittest.TestCase):
     def test_corners(self) -> None:
         def at(corner: str):

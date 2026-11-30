@@ -92,8 +92,8 @@ GC570D_SED := sed -e 's|/usr/local/libexec/|$(GC570D_RUNDIR)/|g' \
 
 L := $(DESTDIR)$(EVERLIVE_LIBDIR)
 
-.PHONY: all core gc573 gc570d hwsuhd cam test check asan tsan fuzz fuzz-build \
-	clean install install-app install-system uninstall uninstall-app \
+.PHONY: all core gc573 gc570d hwsuhd cam test check asan tsan coverage fuzz \
+	fuzz-build clean install install-app install-system uninstall uninstall-app \
 	uninstall-system osd-theme lint lint-c lint-analyzer lint-tidy lint-shell \
 	lint-python
 
@@ -202,6 +202,11 @@ asan:
 
 tsan:
 	+$(MAKE) -C $(TESTS_DIR) tsan
+
+# Line coverage for libeverlive-core + host-testable engine modules.  Fails
+# when libeverlive-core is below 70% (see tests/coverage_report.py).
+coverage:
+	+$(MAKE) -C $(TESTS_DIR) coverage
 
 # libFuzzer harnesses (clang required).  FUZZ_TIME is seconds per target.
 fuzz:
