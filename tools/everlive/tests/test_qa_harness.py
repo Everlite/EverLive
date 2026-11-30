@@ -208,6 +208,7 @@ class PipelineTests(unittest.TestCase):
             mock.patch.object(
                 qa.everlive_recorder, "_supports_input_thread_queue", return_value=False
             ),
+            mock.patch.object(qa.shutil, "which", side_effect=lambda name: f"/fake/bin/{name}"),
         )
 
     def test_gc573_happy_path_writes_pass_report(self) -> None:
@@ -262,6 +263,7 @@ class PipelineTests(unittest.TestCase):
                 mock.patch.object(
                     qa.Harness, "_vfio_binary", return_value="/fake/everlive-vfio-bind"
                 ),
+                mock.patch.object(qa.shutil, "which", side_effect=lambda name: f"/fake/bin/{name}"),
             ):
                 report = harness.run()
 
@@ -310,6 +312,7 @@ class PipelineTests(unittest.TestCase):
                 mock.patch.object(
                     qa.Harness, "_vfio_binary", return_value="/fake/everlive-vfio-bind"
                 ),
+                mock.patch.object(qa.shutil, "which", side_effect=lambda name: f"/fake/bin/{name}"),
             ):
                 report = harness.run()
 
