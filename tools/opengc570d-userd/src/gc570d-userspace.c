@@ -10,6 +10,7 @@
 #include "gc570d.h"
 #include "everlive_framestore.h"
 #include "everlive_ipc.h"
+#include "everlive_log.h"
 #include "gc570d_everlive.h"
 #include "everlive_card.h"
 #include "gc570d-jsonrpc.h"
@@ -3324,6 +3325,9 @@ int main(int argc, char **argv)
 				arg);
 		}
 	}
+
+	/* Timestamped, line-buffered output from here on (--help stays plain). */
+	everlive_log_init();
 
 	/* Explicit --sdl wins; --headless/--studio keep the window closed. */
 	live.enable_sdl = want_sdl && !want_headless && !want_studio;
