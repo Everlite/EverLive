@@ -166,8 +166,9 @@ static bool check_prefix(const char *s, size_t *len_out, long *secs_out)
 			return false;
 		i++;
 	}
-	if (s[i++] != ']' || s[i++] != ' ')
+	if (s[i] != ']' || s[i + 1] != ' ')
 		return false;
+	i += 2;
 
 	if (len_out)
 		*len_out = i;
