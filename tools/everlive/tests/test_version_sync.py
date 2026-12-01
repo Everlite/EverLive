@@ -72,7 +72,11 @@ class TestVersionSync(unittest.TestCase):
         self.assertIn(expected, play.stdout)
 
         viewer = subprocess.run(
-            [sys.executable, str(REPO_ROOT / "tools" / "everlive" / "everlive_viewer.py"), "--version"],
+            [
+                sys.executable,
+                str(REPO_ROOT / "tools" / "everlive" / "everlive_viewer.py"),
+                "--version",
+            ],
             capture_output=True,
             text=True,
             check=True,

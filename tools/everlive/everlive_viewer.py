@@ -76,6 +76,7 @@ except ImportError:  # imported as a module from another working directory
         paused_state as handoff_paused_state,
     )
 
+
 def _read_repo_version() -> str:
     version_file = os.path.join(
         os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
@@ -10821,9 +10822,7 @@ def install_main_thread_watchdog(app) -> Optional[MainThreadWatchdog]:
 
 def main():
     parser = argparse.ArgumentParser(description="EverLive - Live Gamer 4K Console Gaming Screen")
-    parser.add_argument(
-        "-V", "--version", action="version", version=f"everlive {__version__}"
-    )
+    parser.add_argument("-V", "--version", action="version", version=f"everlive {__version__}")
     parser.add_argument(
         "-f", "--fullscreen", action="store_true", help="Launch directly in fullscreen"
     )
