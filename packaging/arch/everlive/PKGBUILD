@@ -15,7 +15,7 @@ optdepends=('v4l2loopback-dkms: Virtual Camera (/dev/video10) loopback node for 
             'polkit: bind the card to vfio-pci from the desktop without a terminal')
 install=everlive.install
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('74608c30f930c143f3fc14acd76a128a1e1304e96c965bfa78fa6004acdabe5f')
+sha256sums=('1a62b23f026c630c96f6d7b5d99bf55c54d2ffcae23eaefc35eb792379f8a073')
 
 build() {
   cd "EverLive-$pkgver"
