@@ -79,6 +79,7 @@ Details and per-card notes: [`docs/CARDS.md`](docs/CARDS.md).
 |:---|:---|
 | [`docs/INSTALL.md`](docs/INSTALL.md) | Installer options, module-free setup, build/test commands, Arch packaging, IOMMU & AM5 setup, uninstall |
 | [`docs/CARDS.md`](docs/CARDS.md) | Per-card capabilities, verification status, custom EDID rules, multi-card & `play.sh --all` |
+| [`docs/QA-MATRIX.md`](docs/QA-MATRIX.md) | Hardware-in-the-loop QA harness, community verification matrix, report & log bundle |
 | [`docs/CONTROLS.md`](docs/CONTROLS.md) | Hub & engine hotkeys, Quick Navigation bar, Performance Stats HUD |
 | [`docs/OBS.md`](docs/OBS.md) | 4 OBS capture workflows, `LD_PRELOAD` shims, PipeWire audio tap, Webcam Picture-in-Picture |
 | [`docs/FRAMEGEN.md`](docs/FRAMEGEN.md) | Optional LSFG-VK frame generation (2×/3×/4×), 30 FPS dedup, known throughput limits |

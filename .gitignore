@@ -109,6 +109,10 @@ refactor/
 .lint/
 compile_commands.json
 
+# P2-6 / hardware QA harness output (reports, clips, collected logs)
+qa-output/
+qa-report.json
+
 # gcov / llvm coverage artefacts (make coverage cleans them as well)
 *.gcno
 *.gcda
