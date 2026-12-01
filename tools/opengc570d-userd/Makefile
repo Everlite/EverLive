@@ -10,6 +10,7 @@ PKG_CONFIG ?= pkg-config
 CFLAGS ?= -O2 -g
 LDFLAGS ?= -pthread
 DEPFLAGS := -MMD -MP
+EVERLIVE_VERSION := $(shell tr -d '[:space:]' < ../../VERSION 2>/dev/null || echo 2.0.3)
 
 # P2-3 / #103: callback and V4L2-style parameters are unused by design.
 WARN_CFLAGS := -Wall -Wextra -Wno-unused-parameter
@@ -23,6 +24,7 @@ CORE_V4L2_DIR := $(CORE_DIR)/v4l2
 
 USER_CFLAGS := $(CFLAGS) $(WARN_CFLAGS) -std=gnu11 \
 	-D_GNU_SOURCE -DGC570D_USERSPACE -DGC570D_DEVELOPER_DEBUGFS \
+	-DEVERLIVE_VERSION='"$(EVERLIVE_VERSION)"' \
 	-Isrc -I. -I$(CORE_DIR) -I$(CORE_DIR)/osd
 override LDFLAGS += -pthread
 USER_LDFLAGS := $(LDFLAGS) -lm -lrt

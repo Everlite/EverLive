@@ -76,7 +76,22 @@ except ImportError:  # imported as a module from another working directory
         paused_state as handoff_paused_state,
     )
 
-__version__ = "2.0.3"
+def _read_repo_version() -> str:
+    version_file = os.path.join(
+        os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+        "VERSION",
+    )
+    try:
+        with open(version_file, encoding="utf-8") as fh:
+            ver = fh.read().strip()
+            if ver:
+                return ver
+    except OSError:
+        pass
+    return "2.0.3"
+
+
+__version__ = _read_repo_version()
 
 CONFIG_DIR = os.path.expanduser("~/.config/everlive")
 CONFIG_FILE = os.path.join(CONFIG_DIR, "settings.json")
@@ -10806,6 +10821,9 @@ def install_main_thread_watchdog(app) -> Optional[MainThreadWatchdog]:
 
 def main():
     parser = argparse.ArgumentParser(description="EverLive - Live Gamer 4K Console Gaming Screen")
+    parser.add_argument(
+        "-V", "--version", action="version", version=f"everlive {__version__}"
+    )
     parser.add_argument(
         "-f", "--fullscreen", action="store_true", help="Launch directly in fullscreen"
     )

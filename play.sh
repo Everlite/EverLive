@@ -1,12 +1,21 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# EverLive - One-Click Launcher for Console Gaming Suite (v2.0.3)
+# EverLive - One-Click Launcher for Console Gaming Suite
 # 100% Blob-Free Userspace VFIO Engine for AVerMedia Live Gamer 4K (GC573)
 # and Live Gamer DUO (GC570D)
 # ==============================================================================
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+if [ "${1:-}" = "--version" ] || [ "${1:-}" = "-V" ]; then
+    EVERLIVE_VER="unknown"
+    if [ -r "${SCRIPT_DIR}/VERSION" ]; then
+        EVERLIVE_VER="$(tr -d '[:space:]' < "${SCRIPT_DIR}/VERSION")"
+    fi
+    printf 'EverLive %s\n' "${EVERLIVE_VER}"
+    exit 0
+fi
 CORE_DIR="${SCRIPT_DIR}/tools/libeverlive-core"
 CORE_CTL="${CORE_DIR}/everlive-ctl"
 GC573_DIR="${SCRIPT_DIR}/tools/opengc573-userd"

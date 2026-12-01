@@ -3309,6 +3309,10 @@ int main(int argc, char **argv)
 				live.v4l2[0] = "/dev/video10";
 		} else if (strncmp(arg, "--loopback=", 11) == 0) {
 			live.v4l2[0] = arg + 11;
+		} else if (strcmp(arg, "--version") == 0 ||
+			   strcmp(arg, "-V") == 0) {
+			printf("opengc570d-userd %s\n", EVERLIVE_VERSION);
+			return 0;
 		} else if (strcmp(arg, "--help") == 0 ||
 			   strcmp(arg, "-h") == 0) {
 			print_usage(argv[0]);

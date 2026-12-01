@@ -8,6 +8,7 @@
 CC ?= gcc
 PKG_CONFIG ?= pkg-config
 DEPFLAGS := -MMD -MP
+EVERLIVE_VERSION := $(shell tr -d '[:space:]' < ../../VERSION 2>/dev/null || echo 2.0.3)
 
 # Flags every translation unit needs.  $(CFLAGS) comes first so callers can
 # override the optimisation level, and STRICT=1 adds -Werror for lint builds
@@ -18,7 +19,7 @@ WARN_CFLAGS := -Wall -Wextra -Wno-unused-parameter
 ifeq ($(STRICT),1)
 WARN_CFLAGS += -Werror
 endif
-BASE_CFLAGS := $(CFLAGS) $(WARN_CFLAGS) -std=gnu11 -D_GNU_SOURCE
+BASE_CFLAGS := $(CFLAGS) $(WARN_CFLAGS) -std=gnu11 -D_GNU_SOURCE -DEVERLIVE_VERSION='"$(EVERLIVE_VERSION)"'
 BASE_CFLAGS += -Isrc -I../libeverlive-core -I../libeverlive-core/osd
 override LDFLAGS += -pthread
 

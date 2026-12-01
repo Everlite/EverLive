@@ -7780,6 +7780,10 @@ int main(int argc, char *argv[])
 			g_parent_winid = strtoul(argv[++i], NULL, 0);
 		} else if (strncmp(argv[i], "--parent-winid=", 15) == 0) {
 			g_parent_winid = strtoul(argv[i] + 15, NULL, 0);
+		} else if (strcmp(argv[i], "-V") == 0 ||
+			   strcmp(argv[i], "--version") == 0) {
+			printf("gc573_user_streamer %s\n", EVERLIVE_VERSION);
+			return 0;
 		} else if (strcmp(argv[i], "-h") == 0 ||
 			   strcmp(argv[i], "--help") == 0) {
 			print_usage(argv[0]);

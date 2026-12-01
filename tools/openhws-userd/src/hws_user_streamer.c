@@ -1978,6 +1978,7 @@ int main(int argc, char **argv)
 		{ "fg-low-latency", no_argument, NULL, OPT_IGNORE },
 		{ "no-fg-low-latency", no_argument, NULL, OPT_IGNORE },
 		{ "no-hdr", no_argument, NULL, OPT_IGNORE },
+		{ "version", no_argument, NULL, 'V' },
 		{ "help", no_argument, NULL, 'h' },
 		{ NULL, 0, NULL, 0 },
 	};
@@ -1988,7 +1989,7 @@ int main(int argc, char **argv)
 	int c, ret;
 
 	hws_log_init();
-	while ((c = getopt_long(argc, argv, "fv:h", opts, NULL)) != -1) {
+	while ((c = getopt_long(argc, argv, "fv:Vh", opts, NULL)) != -1) {
 		switch (c) {
 		case 'f': g_fullscreen = true; break;
 		case OPT_VSYNC: g_vsync = true; break;
@@ -2039,6 +2040,14 @@ int main(int argc, char **argv)
 		case OPT_IGNORE_ARG:
 		case OPT_IGNORE:
 			break;	/* not on this card */
+		case 'V':
+#ifdef EVERLIVE_VERSION
+			printf("hws_user_streamer %s (engine %s)\n",
+			       EVERLIVE_VERSION, HWS_ENGINE_VERSION);
+#else
+			printf("hws_user_streamer %s\n", HWS_ENGINE_VERSION);
+#endif
+			return 0;
 		case 'h': usage(argv[0]); return 0;
 		default: usage(argv[0]); return 2;
 		}
