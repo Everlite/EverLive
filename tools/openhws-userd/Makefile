@@ -16,6 +16,7 @@ OSD_DIR       := $(CORE_DIR)/osd
 OSD_OBJ       := $(OSD_DIR)/everlive_osd-hws.o
 
 VERSION ?= 1.0.0
+EVERLIVE_VERSION := $(shell tr -d '[:space:]' < ../../VERSION 2>/dev/null || echo 2.0.3)
 
 CFLAGS ?= -O2 -g
 # P2-3 / #103: callback and V4L2-style parameters are unused by design.
@@ -24,7 +25,8 @@ ifeq ($(STRICT),1)
 WARN_CFLAGS += -Werror
 endif
 BASE_CFLAGS := $(CFLAGS) $(WARN_CFLAGS) -std=gnu11 -D_GNU_SOURCE \
-	-DHWS_ENGINE_VERSION='"$(VERSION)"' -Isrc -I$(CORE_DIR) -I$(CORE_DIR)/osd
+	-DHWS_ENGINE_VERSION='"$(VERSION)"' -DEVERLIVE_VERSION='"$(EVERLIVE_VERSION)"' \
+	-Isrc -I$(CORE_DIR) -I$(CORE_DIR)/osd
 override LDFLAGS += -pthread
 
 SDL_CFLAGS := $(shell $(PKG_CONFIG) --cflags sdl2 2>/dev/null)

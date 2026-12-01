@@ -95,7 +95,7 @@ L := $(DESTDIR)$(EVERLIVE_LIBDIR)
 .PHONY: all core gc573 gc570d hwsuhd cam test check asan tsan coverage fuzz \
 	fuzz-build clean install install-app install-system uninstall uninstall-app \
 	uninstall-system osd-theme lint lint-c lint-analyzer lint-tidy lint-shell \
-	lint-python
+	lint-python release-check
 
 all: core gc573 gc570d cam
 
@@ -196,6 +196,9 @@ lint-python:
 	$(RUFF) format --check tools
 	$(BANDIT) -c pyproject.toml -r tools -b .bandit-baseline.json -q
 
+release-check:
+	$(PYTHON) tools/check_version_sync.py --check-binaries
+
 
 asan:
 	+$(MAKE) -C $(TESTS_DIR) asan
@@ -229,6 +232,7 @@ install: all install-app install-system
 # webcam bridge.  Kept separate so install.sh can refresh the app without
 # rewriting system configuration.
 install-app: all
+	install -Dm0644 VERSION $(L)/VERSION
 	install -Dm0755 play.sh $(L)/play.sh
 	install -Dm0755 $(VIEWER_DIR)/everlive_viewer.py $(L)/$(VIEWER_DIR)/everlive_viewer.py
 	install -m0644 $(addprefix $(VIEWER_DIR)/,$(VIEWER_PY)) $(L)/$(VIEWER_DIR)/

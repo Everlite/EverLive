@@ -9,20 +9,32 @@ tag so the checksum matches GitHub's generated source tarball.
 
 ## 1. Version Bump & Changelog
 
-Update the version string (`X.Y.Z`) in every tracked location and verify with
-`rg -n "<old-version>" --glob '!.git' --glob '!CHANGELOG.md'`:
+`VERSION` at the repository root is the single source of truth for the release
+version (`X.Y.Z`). The C Makefiles (`-DEVERLIVE_VERSION`), `everlive_viewer.py`,
+`play.sh`, `install.sh`, and `uninstall.sh` all read `VERSION` automatically.
 
-- [ ] `tools/everlive/everlive_viewer.py` (`__version__ = "X.Y.Z"`)
-- [ ] `tools/opengc573-userd/src/gc573_user_streamer.c` (`#define EVERLIVE_VERSION "X.Y.Z"`)
-- [ ] `tools/opengc570d-userd/src/gc570d-userspace.c` (`#define EVERLIVE_VERSION "X.Y.Z"`)
+Update these tracked files for a new release:
+
+- [ ] `VERSION` (`X.Y.Z`)
 - [ ] `README.md` (version badge `version-vX.Y.Z-blue.svg`)
-- [ ] `install.sh` (header comment, startup banner, and completion message; leave `LSFG_VK_VERSION` untouched)
-- [ ] `play.sh` (header comment)
-- [ ] `uninstall.sh` (header comment)
 - [ ] `packaging/arch/everlive/PKGBUILD` (`pkgver=X.Y.Z`)
 - [ ] `tools/opengc573-userd/README.md` (example `status.get` JSON response)
 - [ ] `docs/ADDING_A_NEW_CARD.md` (example `status.get` JSON response)
 - [ ] `CHANGELOG.md`: move `## [Unreleased]` entries into `## [X.Y.Z] - YYYY-MM-DD`, add any missing PR summaries since the previous tag, and keep an empty `## [Unreleased]` section at the top.
+
+Verify everything matches before committing:
+
+```bash
+make release-check
+```
+
+`tools/release.sh` automates the clean-tree check, build/test gates,
+`make release-check`, source tarball + `SHA256SUMS` generation, audit/QA
+register summary, signed tag creation, and optional GitHub release draft:
+
+```bash
+./tools/release.sh --dry-run
+```
 
 ---
 
