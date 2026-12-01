@@ -26,6 +26,13 @@
 #include <time.h>
 #include <unistd.h>
 
+#ifndef EVERLIVE_VERSION
+#define EVERLIVE_VERSION "2.0.3"
+#endif
+#ifndef HWS_ENGINE_VERSION
+#define HWS_ENGINE_VERSION "1.0.0"
+#endif
+
 #ifdef HAVE_SDL2
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_syswm.h>
@@ -2041,12 +2048,8 @@ int main(int argc, char **argv)
 		case OPT_IGNORE:
 			break;	/* not on this card */
 		case 'V':
-#ifdef EVERLIVE_VERSION
 			printf("hws_user_streamer %s (engine %s)\n",
 			       EVERLIVE_VERSION, HWS_ENGINE_VERSION);
-#else
-			printf("hws_user_streamer %s\n", HWS_ENGINE_VERSION);
-#endif
 			return 0;
 		case 'h': usage(argv[0]); return 0;
 		default: usage(argv[0]); return 2;
