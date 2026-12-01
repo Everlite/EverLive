@@ -11,6 +11,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.0.3] - 2026-12-01
+
+### Added
+- **Host diagnostics (`everlive-ctl doctor`):** new `doctor` subcommand and Console Hub diagnostics button to check permissions, VFIO binding, services, and runtime state (`#99`, `#165`).
+- **Suspend/resume recovery & service limits:** added the `everlive-sleep` sleep/resume hook and bounded systemd restart limits for `everlive.service` (`#98`).
+- **Hub main-thread stall watchdog:** added `EVERLIVE_DEBUG` main-thread stall detection in `everlive_viewer.py` (`#107`).
+- **Hardware-in-the-loop QA harness & release docs:** added `tools/qa/run.py`, `docs/QA-MATRIX.md`, `docs/RELEASE.md`, and `.github/PULL_REQUEST_TEMPLATE.md` (`#106`, `#108`, `#169`).
+- **CI, fuzzing, static analysis & risk-area tests:**
+  - Added `make lint` (`gcc`/`clang` strict `-Werror`, `cppcheck`, `clang-tidy`, `shellcheck`, `ruff`, `bandit`) and CI enforcement (`#103`, `#166`).
+  - Added libFuzzer harnesses and regression corpus replay (`make -C tests fuzz-regressions`) (`#104`, `#167`).
+  - Added `everlive-sleep` staging and shell-syntax CI checks (`#102`).
+  - Expanded tests covering IPC, handoff, EDID, and Python risk areas (`#105`, `#168`).
+
+### Fixed
+- **Embedded X11 pointer handling:** ignore X11 pointer events when the embedded Hub window is hidden or occluded, preventing unintended OSD clicks while another tab or window is active (`371e492`).
+- **Compiler & static-analysis hardening:** resolved `warn_unused_result`, `_FORTIFY_SOURCE` return checks, older FFmpeg `swr_convert` compatibility, and `cppcheck` findings across engines and tests (`#166`).
+
+---
+
 ## [2.0.2] - 2026-11-27
 
 ### Security

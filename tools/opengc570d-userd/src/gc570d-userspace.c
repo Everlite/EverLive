@@ -15,7 +15,7 @@
 #include "gc570d-jsonrpc.h"
 
 #ifndef EVERLIVE_VERSION
-#define EVERLIVE_VERSION "2.0.2"
+#define EVERLIVE_VERSION "2.0.3"
 #endif
 
 #include <dirent.h>

@@ -76,7 +76,7 @@ except ImportError:  # imported as a module from another working directory
         paused_state as handoff_paused_state,
     )
 
-__version__ = "2.0.2"
+__version__ = "2.0.3"
 
 CONFIG_DIR = os.path.expanduser("~/.config/everlive")
 CONFIG_FILE = os.path.join(CONFIG_DIR, "settings.json")
