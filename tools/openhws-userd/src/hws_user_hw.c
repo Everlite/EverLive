@@ -72,10 +72,11 @@ static int read_sysfs_hex(const char *bdf, const char *attr, unsigned int *out)
 	FILE *f;
 	int ok;
 
+	*out = 0;
 	snprintf(path, sizeof(path), "/sys/bus/pci/devices/%s/%s", bdf, attr);
 	f = fopen(path, "r");
 	if (!f)
-		return -errno;
+		return errno ? -errno : -EIO;
 	ok = fscanf(f, "%x", out) == 1;
 	fclose(f);
 	return ok ? 0 : -EINVAL;
@@ -83,7 +84,7 @@ static int read_sysfs_hex(const char *bdf, const char *attr, unsigned int *out)
 
 static bool hws_pci_is_supported(const char *bdf)
 {
-	unsigned int v, d, sd;
+	unsigned int v = 0, d = 0, sd = 0;
 
 	if (read_sysfs_hex(bdf, "vendor", &v) ||
 	    read_sysfs_hex(bdf, "device", &d) ||
