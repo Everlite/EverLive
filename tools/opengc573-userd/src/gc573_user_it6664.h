@@ -14,7 +14,7 @@
 #ifndef GC573_USER_IT6664_H
 #define GC573_USER_IT6664_H
 
-#include "gc573-user-compat.h"
+#include "everlive_compat.h"
 
 struct gc573_user_it6664_status {
 	bool five_volt_present;	/* RX 0x13 bit 0: source 5V detected */

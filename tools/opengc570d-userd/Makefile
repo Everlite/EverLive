@@ -77,7 +77,6 @@ USER_HEADERS := \
 	src/gc570d-user-compat.h \
 	src/gc570d_everlive.h \
 	src/gc570d-jsonrpc.h \
-	src/gc570d_font8x8.h \
 	data/gc570d_hdr_lut_3000.inc \
 	data/gc570d_no_signal_640x360.inc
 

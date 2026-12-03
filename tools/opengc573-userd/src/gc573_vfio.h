@@ -6,7 +6,7 @@
 #ifndef GC573_VFIO_H
 #define GC573_VFIO_H
 
-#include "gc573-user-compat.h"
+#include "everlive_compat.h"
 
 #define GC573_VFIO_MAX_DMA_REGIONS	32
 

@@ -3,7 +3,7 @@
  * test_vfio_teardown.c — Bounded DMA teardown and BAR0 validation tests.
  *
  * Built twice by the tests Makefile, once with -DENGINE_GC573 and once with
- * -DENGINE_HWS, because the two engines have incompatible compat headers.
+ * -DENGINE_HWS, to exercise each engine's VFIO module.
  */
 
 #include <stdio.h>

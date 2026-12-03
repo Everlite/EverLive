@@ -15,7 +15,7 @@
  *    on its next read instead of being queued indefinitely.
  */
 
-#include "hws_compat.h"
+#include "everlive_compat.h"
 #include "hws_ipc.h"
 
 #include <sys/epoll.h>

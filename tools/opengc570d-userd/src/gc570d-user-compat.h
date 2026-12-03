@@ -17,41 +17,17 @@
 #define _GNU_SOURCE
 #endif
 
-#include <stdint.h>
-#include <stdbool.h>
-#include <stddef.h>
+#define EVERLIVE_COMPAT_NO_MUTEX
+#define EVERLIVE_COMPAT_NO_DEV_LOG
+#include "everlive_compat.h"
+
 #include <stdarg.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <errno.h>
-#include <unistd.h>
-#include <fcntl.h>
-#include <time.h>
-#include <pthread.h>
 #include <stdatomic.h>
-#include <endian.h>
 #include <limits.h>
-#include <sys/types.h>
 #include <sys/stat.h>
-#include <sys/ioctl.h>
-#include <sys/mman.h>
-
-/* Basic kernel integer types */
-typedef uint8_t  u8;
-typedef uint16_t u16;
-typedef uint32_t u32;
-typedef unsigned long long u64;
-typedef int8_t   s8;
-typedef int16_t  s16;
-typedef int32_t  s32;
-typedef long long  s64;
-
 #include <linux/types.h>
 #define array_size(a, b) ((size_t)(a) * (size_t)(b))
 
-typedef uint64_t dma_addr_t;
-typedef uint64_t resource_size_t;
 typedef off_t    loff_t;
 typedef uint32_t gfp_t;
 typedef mode_t   umode_t;
@@ -69,7 +45,6 @@ typedef int64_t  ktime_t;
 
 #define SZ_512K 0x00080000ULL
 
-#define BIT(nr) (1UL << (nr))
 #define BIT_ULL(nr) (1ULL << (nr))
 
 /* Linux <linux/bitops.h> helpers used by the receiver audio decoder. */
@@ -83,26 +58,10 @@ static inline int __fls(unsigned int word)
 	return fls(word) - 1;
 }
 
-#define GENMASK(h, l) \
-	(((~0UL) - (1UL << (l)) + 1) & (~0UL >> (sizeof(unsigned long) * 8 - 1 - (h))))
 /* P2-3 / #103: DMA_BIT_MASK(64) must not evaluate the 1ULL << 64 branch
  * (UB that cppcheck reports even though the ternary selects ~0ULL). */
 #define DMA_BIT_MASK(n) \
 	(((n) >= 64) ? ~0ULL : ((1ULL << ((n) & 63)) - 1))
-
-#define ARRAY_SIZE(arr) (sizeof(arr) / sizeof((arr)[0]))
-
-#define min(x, y) ({ \
-	typeof(x) _min1 = (x); \
-	typeof(y) _min2 = (y); \
-	(void) (&_min1 == &_min2); \
-	_min1 < _min2 ? _min1 : _min2; })
-
-#define max(x, y) ({ \
-	typeof(x) _max1 = (x); \
-	typeof(y) _max2 = (y); \
-	(void) (&_max1 == &_max2); \
-	_max1 > _max2 ? _max1 : _max2; })
 
 #define min_t(type, x, y) ({ \
 	type __min1 = (x); \
@@ -289,38 +248,10 @@ static inline unsigned long msecs_to_jiffies(const unsigned int m)
 #define time_after(a, b) ((long)((b) - (a)) < 0)
 #define time_after_eq(a, b) ((long)((a) - (b)) >= 0)
 
-static inline void usleep_range(unsigned long min_us, unsigned long max_us)
-{
-	(void)max_us;
-	struct timespec req;
-	req.tv_sec = min_us / 1000000UL;
-	req.tv_nsec = (min_us % 1000000UL) * 1000UL;
-	nanosleep(&req, NULL);
-}
-
-static inline void msleep(unsigned int msecs)
-{
-	usleep_range((unsigned long)msecs * 1000UL, (unsigned long)msecs * 1000UL);
-}
-
 static inline unsigned long msleep_interruptible(unsigned int msecs)
 {
 	msleep(msecs);
 	return 0;
-}
-
-/* MMIO BAR0 register access */
-static inline u32 readl(const volatile void __iomem *addr)
-{
-	u32 val = *(const volatile u32 *)addr;
-	__atomic_thread_fence(__ATOMIC_ACQUIRE);
-	return le32toh(val);
-}
-
-static inline void writel(u32 val, volatile void __iomem *addr)
-{
-	__atomic_thread_fence(__ATOMIC_RELEASE);
-	*(volatile u32 *)addr = htole32(val);
 }
 
 #define read_poll_timeout(op, val, cond, sleep_us, timeout_us, sleep_before_read, args...) \

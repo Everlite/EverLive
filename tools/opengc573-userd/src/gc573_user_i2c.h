@@ -6,7 +6,7 @@
 #ifndef GC573_USER_I2C_H
 #define GC573_USER_I2C_H
 
-#include "gc573-user-compat.h"
+#include "everlive_compat.h"
 
 #define GC573_I2C_BUS_PRIMARY		0
 #define GC573_I2C_BUS_SECONDARY		1

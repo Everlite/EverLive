@@ -74,7 +74,7 @@ install: all
 	ln -sf $(SHARED_REAL) $(DESTDIR)$(LIBDIR)/$(SONAME)
 	ln -sf $(SONAME) $(DESTDIR)$(LIBDIR)/$(TARGET_SHARED)
 	install -m 0644 $(TARGET_STATIC) $(DESTDIR)$(LIBDIR)/$(TARGET_STATIC)
-	install -m 0644 everlive_card.h everlive_frame.h everlive_framestore.h \
+	install -m 0644 everlive_card.h everlive_compat.h everlive_frame.h everlive_framestore.h \
 		everlive_ctl.h everlive_json.h everlive_ipc.h everlive_handoff.h \
 		everlive_log.h everlive_nosignal.h everlive_v4l2out.h \
 		$(DESTDIR)$(INCLUDEDIR)/
@@ -90,6 +90,7 @@ uninstall:
 		$(DESTDIR)$(LIBDIR)/$(TARGET_SHARED) \
 		$(DESTDIR)$(LIBDIR)/$(TARGET_STATIC) \
 		$(DESTDIR)$(INCLUDEDIR)/everlive_card.h \
+		$(DESTDIR)$(INCLUDEDIR)/everlive_compat.h \
 		$(DESTDIR)$(INCLUDEDIR)/everlive_frame.h \
 		$(DESTDIR)$(INCLUDEDIR)/everlive_framestore.h \
 		$(DESTDIR)$(INCLUDEDIR)/everlive_ctl.h \

@@ -6,7 +6,7 @@
 #ifndef HWS_VFIO_H
 #define HWS_VFIO_H
 
-#include "hws_compat.h"
+#include "everlive_compat.h"
 
 #define HWS_VFIO_MAX_DMA_REGIONS	32
 
