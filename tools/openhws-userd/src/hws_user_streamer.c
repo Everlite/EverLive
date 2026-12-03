@@ -43,13 +43,13 @@
 #include "everlive_x11_embed.h"
 #endif
 
-#include "hws_audio_tap.h"
+#include "everlive_audio_tap.h"
 #include "hws_camera.h"
 #include "hws_capture.h"
 #include "hws_ipc.h"
 #include "everlive_ipc.h"
 #include "everlive_log.h"
-#include "hws_nosignal.h"
+#include "everlive_nosignal.h"
 #include "hws_user_regs.h"
 #include "hws_v4l2out.h"
 
@@ -72,7 +72,7 @@ static const char *const kOsdPosNames[] = { "top", "bottom" };
 
 static volatile sig_atomic_t g_quit;
 static struct hws_capture *g_cap;
-static struct hws_no_signal g_nosignal = { .lock = PTHREAD_MUTEX_INITIALIZER };
+static struct everlive_no_signal g_nosignal = { .lock = PTHREAD_MUTEX_INITIALIZER };
 
 static bool g_headless;
 static bool g_fullscreen;
@@ -252,8 +252,8 @@ static void audio_packet(const int16_t *pcm, size_t bytes, void *user)
 			buf[i] = v > 32767.f ? 32767 : v < -32768.f ? -32768 : (int16_t)v;
 		}
 	}
-	if (hws_audio_tap_active())
-		hws_audio_tap_write(buf, n * 2, 16);
+	if (everlive_audio_tap_active())
+		everlive_audio_tap_write(buf, n * 2, 16);
 #ifdef HAVE_SDL2
 	if (g_audio_dev) {
 		Uint32 max = HWS_AUDIO_RATE * 4 * AUDIO_MAX_QUEUE_MS / 1000;
@@ -321,13 +321,16 @@ static void *output_thread(void *arg)
 			if (st.signal)
 				continue;
 			last_standby = now_us();
-			if (hws_no_signal_ensure(&g_nosignal, HWS_NO_SIGNAL_DEFAULT_WIDTH,
-						 HWS_NO_SIGNAL_DEFAULT_HEIGHT) < 0)
+			if (everlive_no_signal_ensure(&g_nosignal,
+						      EVERLIVE_NO_SIGNAL_DEFAULT_WIDTH,
+						      EVERLIVE_NO_SIGNAL_DEFAULT_HEIGHT) < 0)
 				continue;
-			pix = hws_no_signal_frame(&g_nosignal, &bytes);
+			pix = everlive_no_signal_frame(&g_nosignal, &bytes);
 			if (pix)
-				output_publish(pix, bytes, hws_no_signal_width(&g_nosignal),
-					       hws_no_signal_height(&g_nosignal), true);
+				output_publish(pix, bytes,
+					       everlive_no_signal_width(&g_nosignal),
+					       everlive_no_signal_height(&g_nosignal),
+					       true);
 		}
 	}
 	hws_capture_release(g_cap, CONSUMER_OUTPUT);
@@ -1801,12 +1804,13 @@ static void run_window(void)
 
 			hws_capture_get_status(g_cap, &cs);
 			if (!cs.signal && !tex_nosignal &&
-			    hws_no_signal_ensure(&g_nosignal, HWS_NO_SIGNAL_DEFAULT_WIDTH,
-						 HWS_NO_SIGNAL_DEFAULT_HEIGHT) == 0) {
+			    everlive_no_signal_ensure(&g_nosignal,
+						      EVERLIVE_NO_SIGNAL_DEFAULT_WIDTH,
+						      EVERLIVE_NO_SIGNAL_DEFAULT_HEIGHT) == 0) {
 				size_t bytes;
-				const void *pix = hws_no_signal_frame(&g_nosignal, &bytes);
-				unsigned int w = hws_no_signal_width(&g_nosignal);
-				unsigned int h = hws_no_signal_height(&g_nosignal);
+				const void *pix = everlive_no_signal_frame(&g_nosignal, &bytes);
+				unsigned int w = everlive_no_signal_width(&g_nosignal);
+				unsigned int h = everlive_no_signal_height(&g_nosignal);
 
 				if (tex)
 					SDL_DestroyTexture(tex);
@@ -2030,7 +2034,7 @@ int main(int argc, char **argv)
 			if (!optarg && optind < argc && argv[optind][0] != '-' &&
 			    strncmp(argv[optind], "0000:", 5))
 				optarg = argv[optind++];
-			audio_tap = optarg ? optarg : HWS_AUDIO_TAP_DEFAULT;
+			audio_tap = optarg ? optarg : EVERLIVE_AUDIO_TAP_DEFAULT;
 			break;
 		case OPT_NO_AUDIO: g_play_audio = false; break;
 		case OPT_NO_CAMERA: g_camera = false; break;
@@ -2078,8 +2082,8 @@ int main(int argc, char **argv)
 			hws_camera_start(cs.bdf);
 	}
 	if (audio_tap) {
-		if (hws_audio_tap_start(audio_tap) == 0)
-			hws_audio_tap_set_format(HWS_AUDIO_RATE, HWS_AUDIO_CHANNELS);
+		if (everlive_audio_tap_start(audio_tap) == 0)
+			everlive_audio_tap_set_format(HWS_AUDIO_RATE, HWS_AUDIO_CHANNELS);
 		else
 			fprintf(stderr, "[HWS-USER][WARN] audio tap %s unavailable\n", audio_tap);
 	}
@@ -2132,7 +2136,7 @@ int main(int argc, char **argv)
 	hws_capture_stop(g_cap);
 	hws_camera_stop();
 	hws_v4l2out_close(&g_v4l2);
-	hws_audio_tap_stop();
+	everlive_audio_tap_stop();
 	if (use_ipc)
 		hws_ipc_stop();
 #ifdef HAVE_SDL2
@@ -2140,6 +2144,6 @@ int main(int argc, char **argv)
 		SDL_CloseAudioDevice(g_audio_dev);
 	SDL_Quit();
 #endif
-	hws_no_signal_destroy(&g_nosignal);
+	everlive_no_signal_destroy(&g_nosignal);
 	return 0;
 }
