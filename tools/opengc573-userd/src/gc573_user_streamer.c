@@ -35,6 +35,7 @@
 #include "everlive_log.h"
 #include "everlive_osd.h"
 #include "everlive_handoff.h"
+#include "everlive_version.h"
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_syswm.h>
 #if defined(SDL_VIDEO_DRIVER_X11)
@@ -777,6 +778,7 @@ static void print_usage(const char *prog)
 	printf("  --loopback [DEV]  Shorthand for --v4l2 (default: %s).\n",
 	       DEFAULT_V4L2_DEVICE);
 	printf("  --headless        No SDL window/video output; capture, V4L2 and audio only.\n");
+	printf("  --sdl             Open the EverLive SDL2 window (default).\n");
 	printf("  --ipc-socket PATH Control socket for the Control Hub remote mode\n");
 	printf("                    (default: $XDG_RUNTIME_DIR/everlive.sock).\n");
 	printf("  --no-ipc          Do not open the control socket.\n");
@@ -798,6 +800,9 @@ static void print_usage(const char *prog)
 	printf("  --fg-low-latency  Preserve the minimal Vulkan swapchain image count\n");
 	printf("                    (LSFGVK_PRESERVE_SWAPCHAIN_IMAGE_COUNT=1, default).\n");
 	printf("  --no-fg-low-latency  Let lsfg-vk add its default buffering.\n");
+	printf("  --fg-backend MODE Frame generation backend: lsfg (accepted for parity).\n");
+	printf("  -V, --version     Print version information and exit.\n");
+	printf("  -h, --help        Show this help message and exit.\n");
 	printf("  Hotkeys: g cycles frame generation Off -> 2x -> 3x -> 4x -> Off.\n");
 	printf("  EVERLIVE_LED      fallback used when --led is not given.\n");
 }
@@ -7011,6 +7016,8 @@ int main(int argc, char *argv[])
 			v4l2_device = argv[i] + 11;
 		} else if (strcmp(argv[i], "--headless") == 0) {
 			g_headless = true;
+		} else if (strcmp(argv[i], "--sdl") == 0) {
+			g_headless = false;
 		} else if (strcmp(argv[i], "--ipc-socket") == 0 && i + 1 < argc) {
 			ipc_socket_override = argv[++i];
 		} else if (strncmp(argv[i], "--ipc-socket=", 13) == 0) {
@@ -7087,7 +7094,8 @@ int main(int argc, char *argv[])
 		} else if (strcmp(argv[i], "--no-fg-low-latency") == 0) {
 			g_fg_config.low_latency = false;
 		} else if (strcmp(argv[i], "--audio-tap") == 0) {
-			if (i + 1 < argc && argv[i + 1][0] != '-')
+			if (i + 1 < argc && argv[i + 1][0] != '-' &&
+			    strncmp(argv[i + 1], "0000:", 5) != 0)
 				audio_tap_node = argv[++i];
 			else
 				audio_tap_node = EVERLIVE_AUDIO_TAP_DEFAULT;
@@ -7176,7 +7184,8 @@ int main(int argc, char *argv[])
 			g_parent_winid = strtoul(argv[i] + 15, NULL, 0);
 		} else if (strcmp(argv[i], "-V") == 0 ||
 			   strcmp(argv[i], "--version") == 0) {
-			printf("gc573_user_streamer %s\n", EVERLIVE_VERSION);
+			everlive_print_version("gc573_user_streamer", "gc573",
+					       EVERLIVE_VERSION);
 			return 0;
 		} else if (strcmp(argv[i], "-h") == 0 ||
 			   strcmp(argv[i], "--help") == 0) {

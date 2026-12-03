@@ -939,7 +939,7 @@ void gc570d_jsonrpc_service(void)
 	}
 }
 
-int gc570d_jsonrpc_init(const char *version)
+int gc570d_jsonrpc_init(const char *version, const char *socket_override)
 {
 	struct sockaddr_un addr;
 	int ret;
@@ -950,7 +950,8 @@ int gc570d_jsonrpc_init(const char *version)
 	snprintf(g_version, sizeof(g_version), "%s",
 		 version && *version ? version : "unknown");
 
-	ret = everlive_ipc_prepare_socket_path(g_path, sizeof(g_path), NULL);
+	ret = everlive_ipc_prepare_socket_path(g_path, sizeof(g_path),
+					       socket_override);
 	if (ret < 0)
 		return ret;
 

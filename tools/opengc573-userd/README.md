@@ -99,11 +99,13 @@ gc573_user_streamer [PCI_ADDRESS] [OPTIONS]
   --fg-flow-scale S    Optical flow scale: 0.5|0.75|1.0 (default: 1.0)
   --fg-perf            Enable LSFGVK performance mode
   --fg-low-latency     Preserve Vulkan swapchain image count for lower latency
+  --fg-backend MODE    Frame generation backend: lsfg (accepted for parity)
   --osd / --no-osd     Stats overlay on/off (--streamer-mode = hidden overlay + cursor)
   --osd-pos POS        top|bottom (default: top)
   --v4l2 DEVICE        Write native YUYV frames to a v4l2loopback device
   --loopback [DEVICE]  Shorthand for --v4l2 (default: /dev/video10)
   --headless           No SDL window; capture, V4L2 output and audio only
+  --sdl                Open the EverLive SDL2 window (default)
   --ipc-socket PATH    Control socket for the Control Hub (default:
                        $XDG_RUNTIME_DIR/everlive.sock)
   --no-ipc             Do not open the control socket

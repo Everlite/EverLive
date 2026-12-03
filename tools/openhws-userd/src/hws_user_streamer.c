@@ -49,6 +49,7 @@
 #include "hws_ipc.h"
 #include "everlive_ipc.h"
 #include "everlive_log.h"
+#include "everlive_version.h"
 #include "everlive_nosignal.h"
 #include "hws_user_regs.h"
 #include "everlive_v4l2out.h"
@@ -1904,6 +1905,7 @@ static void usage(const char *argv0)
 	       "  --v4l2 DEVICE          write frames to a v4l2loopback node\n"
 	       "  --loopback [DEVICE]    same, default /dev/video10\n"
 	       "  --headless             no window: frame store, V4L2 and audio tap only\n"
+	       "  --sdl                  open the EverLive SDL2 window (default)\n"
 	       "  --audio-tap [NAME]     mirror audio into a PipeWire sink\n"
 	       "  --no-audio             no local audio playback\n"
 	       "  --no-camera            do not publish /dev/shm%s\n"
@@ -1911,6 +1913,9 @@ static void usage(const char *argv0)
 	       "  --no-ipc               no control socket\n"
 	       "  --parent-winid ID      embed into an X11 window (Console Hub)\n"
 	       "  --slots N              DMA frame slots (default %d)\n"
+	       "  --fg-backend MODE      frame generation backend (ignored on HWS UHD)\n"
+	       "  -V, --version          print version information and exit\n"
+	       "  -h, --help             show this help message and exit\n"
 	       "Hotkeys: f fullscreen, a aspect, l scale, up/down volume, m mute,\n"
 	       "         o OSD, p OSD top/bottom, s streamer mode, F1 help, q quit\n",
 	       argv0, HWS_CAMERA_SHM_NAME, HWS_CAPTURE_DEFAULT_SLOTS);
@@ -1999,7 +2004,6 @@ int main(int argc, char **argv)
 	pthread_t out_thread;
 	int c, ret;
 
-	everlive_log_init();
 	while ((c = getopt_long(argc, argv, "fv:Vh", opts, NULL)) != -1) {
 		switch (c) {
 		case 'f': g_fullscreen = true; break;
@@ -2052,8 +2056,8 @@ int main(int argc, char **argv)
 		case OPT_IGNORE:
 			break;	/* not on this card */
 		case 'V':
-			printf("hws_user_streamer %s (engine %s)\n",
-			       EVERLIVE_VERSION, HWS_ENGINE_VERSION);
+			everlive_print_version("hws_user_streamer", "hwsuhd",
+					       EVERLIVE_VERSION);
 			return 0;
 		case 'h': usage(argv[0]); return 0;
 		default: usage(argv[0]); return 2;
@@ -2061,6 +2065,8 @@ int main(int argc, char **argv)
 	}
 	if (optind < argc)
 		ccfg.bdf = argv[optind];
+
+	everlive_log_init();
 
 	signal(SIGINT, on_signal);
 	signal(SIGTERM, on_signal);

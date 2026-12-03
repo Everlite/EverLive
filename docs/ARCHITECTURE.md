@@ -68,3 +68,28 @@ flowchart TD
   uvc --> hub
   hub & ctl -.->|"JSON-RPC"| s573 & s570 & shws
 ```
+
+## Backend Defaults & Parity
+
+All PCIe userspace engines (`gc573_user_streamer`, `opengc570d-userd`, `hws_user_streamer`) share the same invocation, logging, IPC, and recovery contract so switching capture cards does not change how callers launch or control the engine:
+
+- **Default UI:** **SDL2 window** when built with SDL2 (`HAVE_SDL2`), falling back to headless if built without SDL2 or if SDL video initialization fails. All engines accept both `--headless` and `--sdl` (last flag wins). Systemd background services (`everlive.service` via `everlive-service`, and `opengc570d-userd.service`) pass `--headless` explicitly.
+- **Canonical Control Socket:** Single-card default is `<runtime_dir>/everlive.sock` (`$XDG_RUNTIME_DIR/everlive.sock` → `/run/user/<euid>/everlive.sock` → `/tmp/everlive-<euid>/everlive.sock`). Multi-card sessions (`everlive_multi.py`) bind per-card sockets `<runtime_dir>/everlive-<model>-<pci-slug>.sock` (e.g. `everlive-gc573-85-00-0.sock`). Resolution precedence in all engines: `--ipc-socket PATH` → `$EVERLIVE_SOCKET` → `$EVERLIVE_CONTROL_SOCKET` → `<runtime_dir>/everlive.sock`. All engines also accept `--no-ipc`.
+- **Log Format:** `everlive_log_init()` from `libeverlive-core` — line-buffered (`_IOLBF`), synchronous `writev()` to stdout/stderr with monotonic elapsed-time prefix `[%4lld.%03lld] ` (disabled via `EVERLIVE_LOG_TIMESTAMPS=0`), initialized after CLI parsing so `--help` and `--version` stay plain.
+- **Common CLI Flags:** Every engine accepts `--headless`, `--sdl`, `--ipc-socket`, `--v4l2`, `--audio-tap`, `--osd-pos`, `--fg-backend`, `--no-ipc`, `-h`/`--help`, and `-V`/`--version` (card-specific options that do not apply to a given card are accepted and ignored cleanly).
+- **`--version` Output:** Formatted by `everlive_print_version()` in `libeverlive-core` as `<prog> <everlive_version> (card=<slug>, core=<core_version>, build=<build_id>)`.
+
+| Dimension | GC573 | GC570D | HWS |
+|---|---|---|---|
+| Default UI | SDL2 window (`--sdl` / `--headless`) | SDL2 window (`--sdl` / `--headless`) | SDL2 window (`--sdl` / `--headless`) |
+| Sockets | 1 JSON-RPC (`everlive.sock`) | JSON-RPC (`everlive.sock`) + legacy `gc570d/control.sock` | 1 JSON-RPC (`everlive.sock`) |
+| Multi-card socket | `everlive-gc573-<pci>.sock` | `everlive-gc570d-<pci>.sock` | `everlive-hwsuhd-<pci>.sock` |
+| `--ipc-socket` | yes (plus `--no-ipc`) | yes (plus `--no-ipc`) | yes (plus `--no-ipc`) |
+| Common CLI flags | `--headless`, `--sdl`, `--ipc-socket`, `--v4l2`, `--audio-tap`, `--osd-pos`, `--fg-backend` | `--headless`, `--sdl`, `--ipc-socket`, `--v4l2`, `--audio-tap`, `--osd-pos`, `--fg-backend` | `--headless`, `--sdl`, `--ipc-socket`, `--v4l2`, `--audio-tap`, `--osd-pos`, `--fg-backend` |
+| `--version` fields | `card=gc573`, `core`, `build` | `card=gc570d`, `core`, `build` | `card=hwsuhd`, `core`, `build` |
+| Log format | `everlive_log_init()` (`[%4lld.%03lld] `) | `everlive_log_init()` (`[%4lld.%03lld] `) | `everlive_log_init()` (`[%4lld.%03lld] `) |
+| S3 sleep hook | `everlive-sleep` + `everlive.service` | `everlive-sleep` / `gc570d-sleep.sh` + `opengc570d-userd.service` | `everlive-sleep` + `everlive.service` |
+| Discovery | `everlive_vfio` + core registry | `everlive_vfio` + core registry | `everlive_vfio` + private sysfs scan |
+| Bind script | `everlive-vfio-bind` (`vfio_pci_bind.sh` shim) | `everlive-vfio-bind` (`gc570d-vfio-bind.sh` shim) | `everlive-vfio-bind` (`hws-vfio-bind.sh` shim) |
+| v4l2 mmap base | `0x50000000` | `0x51000000` | `0x58000000` |
+| Audio tap | `everlive_audio_tap` (`--audio-tap`) | `everlive_audio_tap` (`--audio-tap`) + per-input sinks | `everlive_audio_tap` (`--audio-tap`) |

@@ -11,6 +11,8 @@
 #include "everlive_framestore.h"
 #include "everlive_ipc.h"
 #include "everlive_log.h"
+#include "everlive_version.h"
+#include "everlive_audio_tap.h"
 #include "gc570d_everlive.h"
 #include "everlive_card.h"
 #include "gc570d-jsonrpc.h"
@@ -57,13 +59,10 @@ static pthread_mutex_t g_log_lock = PTHREAD_MUTEX_INITIALIZER;
 
 void gc570d_log_msg(const char *level, const struct device *dev, const char *fmt, ...)
 {
-	struct timespec ts;
 	va_list args;
 
-	clock_gettime(CLOCK_MONOTONIC, &ts);
 	pthread_mutex_lock(&g_log_lock);
-	fprintf(stderr, "[%5lld.%06ld] [gc570d %s] ",
-		(long long)ts.tv_sec, ts.tv_nsec / 1000L, level);
+	fprintf(stderr, "[gc570d %s] ", level);
 	if (dev && dev->name)
 		fprintf(stderr, "%s: ", dev->name);
 	va_start(args, fmt);
@@ -2835,7 +2834,7 @@ static void print_usage(const char *prog)
 	printf("  --no-auto-hdmi1    Disable automatic HDMI IN 1 receiver setup\n");
 	printf("\n");
 	printf("Presentation:\n");
-	printf("  --sdl              Open the EverLive SDL2 window\n");
+	printf("  --sdl              Open the EverLive SDL2 window (default)\n");
 	printf("  --headless         No SDL window; capture, V4L2 and audio only\n");
 	printf("  -s, --studio       Alias for --headless (clean OBS/Studio mode)\n");
 	printf("  -f, --fullscreen   Start fullscreen (F/F11 toggles)\n");
@@ -2851,6 +2850,17 @@ static void print_usage(const char *prog)
 	printf("  --scale MODE       fit|integer (default: fit)\n");
 	printf("  -v, --volume VOL   Initial SDL2 audio volume (0.0-1.5 or 0-150)\n");
 	printf("  --title TEXT       Window title (default: EverLive DUO)\n");
+	printf("  --fg-backend MODE  Frame generation backend (ignored on GC570D)\n");
+	printf("\n");
+	printf("Audio & Control:\n");
+	printf("  --audio-tap [NAME] Mirror active input audio into a PipeWire sink\n");
+	printf("                     (default: %s)\n",
+	       EVERLIVE_AUDIO_TAP_DEFAULT);
+	printf("  --ipc-socket PATH  Control socket for the Control Hub\n");
+	printf("                     (default: $XDG_RUNTIME_DIR/everlive.sock)\n");
+	printf("  --no-ipc           Do not open the control sockets\n");
+	printf("  -V, --version      Print version information and exit\n");
+	printf("  -h, --help         Show this help message and exit\n");
 	printf("\n");
 	printf("Virtual cameras:\n");
 	printf("  --v4l2 DEV         Publish selected input to DEV (e.g. /dev/video10)\n");
@@ -2864,8 +2874,13 @@ int main(int argc, char **argv)
 {
 	const char *requested_bdf = NULL;
 	struct gc570d_everlive_options live = {
+#ifdef HAVE_SDL2
+		.enable_sdl = true,
+		.headless = false,
+#else
 		.enable_sdl = false,
 		.headless = true,
+#endif
 		.pip = false,
 		.osd = true,
 		.fullscreen = false,
@@ -2880,9 +2895,15 @@ int main(int argc, char **argv)
 		.v4l2 = { NULL, NULL },
 		.title = "EverLive DUO",
 	};
-	bool want_sdl = false;
-	bool want_headless = false;
-	bool want_studio = false;
+#ifdef HAVE_SDL2
+	bool headless = false;
+#else
+	bool headless = true;
+#endif
+	bool studio = false;
+	const char *ipc_socket_override = NULL;
+	bool ipc_disabled = false;
+	const char *audio_tap_node = NULL;
 	int ret;
 
 	for (int i = 1; i < argc; i++) {
@@ -2897,12 +2918,20 @@ int main(int argc, char **argv)
 		} else if (strcmp(arg, "--no-auto-hdmi1") == 0) {
 			auto_hdmi1 = false;
 		} else if (strcmp(arg, "--sdl") == 0) {
-			want_sdl = true;
+#ifdef HAVE_SDL2
+			headless = false;
+#else
+			fprintf(stderr,
+				"[gc570d WARN] --sdl ignored: built without SDL2 support\n");
+			headless = true;
+#endif
+			studio = false;
 		} else if (strcmp(arg, "--headless") == 0) {
-			want_headless = true;
+			headless = true;
 		} else if (strcmp(arg, "-s") == 0 ||
 			   strcmp(arg, "--studio") == 0) {
-			want_studio = true;
+			headless = true;
+			studio = true;
 			live.osd = false;
 		} else if (strcmp(arg, "--streamer-mode") == 0 ||
 			   strcmp(arg, "--clean") == 0 ||
@@ -2978,9 +3007,33 @@ int main(int argc, char **argv)
 				live.v4l2[0] = "/dev/video10";
 		} else if (strncmp(arg, "--loopback=", 11) == 0) {
 			live.v4l2[0] = arg + 11;
+		} else if (strcmp(arg, "--ipc-socket") == 0) {
+			if (i + 1 >= argc) {
+				fprintf(stderr,
+					"[gc570d ERR ] --ipc-socket requires a path\n");
+				return 1;
+			}
+			ipc_socket_override = argv[++i];
+		} else if (strncmp(arg, "--ipc-socket=", 13) == 0) {
+			ipc_socket_override = arg + 13;
+		} else if (strcmp(arg, "--no-ipc") == 0) {
+			ipc_disabled = true;
+		} else if (strcmp(arg, "--audio-tap") == 0) {
+			if (i + 1 < argc && argv[i + 1][0] != '-' &&
+			    strncmp(argv[i + 1], "0000:", 5) != 0)
+				audio_tap_node = argv[++i];
+			else
+				audio_tap_node = EVERLIVE_AUDIO_TAP_DEFAULT;
+		} else if (strncmp(arg, "--audio-tap=", 12) == 0) {
+			audio_tap_node = arg + 12;
+		} else if (strcmp(arg, "--fg-backend") == 0 && i + 1 < argc) {
+			++i; /* accepted for parity; GC570D has no framegen */
+		} else if (strncmp(arg, "--fg-backend=", 13) == 0) {
+			/* accepted for parity; GC570D has no framegen */
 		} else if (strcmp(arg, "--version") == 0 ||
 			   strcmp(arg, "-V") == 0) {
-			printf("opengc570d-userd %s\n", EVERLIVE_VERSION);
+			everlive_print_version("opengc570d-userd", "gc570d",
+					       EVERLIVE_VERSION);
 			return 0;
 		} else if (strcmp(arg, "--help") == 0 ||
 			   strcmp(arg, "-h") == 0) {
@@ -2997,10 +3050,15 @@ int main(int argc, char **argv)
 	/* Timestamped, line-buffered output from here on (--help stays plain). */
 	everlive_log_init();
 
-	/* Explicit --sdl wins; --headless/--studio keep the window closed. */
-	live.enable_sdl = want_sdl && !want_headless && !want_studio;
-	live.headless = !live.enable_sdl;
-	live.studio = want_studio;
+	/* Last of --sdl / --headless / --studio wins. */
+#ifdef HAVE_SDL2
+	live.enable_sdl = !headless;
+	live.headless = headless;
+#else
+	live.enable_sdl = false;
+	live.headless = true;
+#endif
+	live.studio = studio;
 	if (live.headless)
 		live.vsync = false;
 
@@ -3016,9 +3074,11 @@ int main(int argc, char **argv)
 	 * the card.  A foreign or permissive fallback directory must abort
 	 * startup instead of becoming a control-socket path.
 	 */
-	ret = gc570d_prepare_runtime_dirs();
-	if (ret < 0)
-		return 1;
+	if (!ipc_disabled) {
+		ret = gc570d_prepare_runtime_dirs();
+		if (ret < 0)
+			return 1;
+	}
 
 	ret = gc570d_vfio_open(&g_pdev, requested_bdf);
 	if (ret < 0)
@@ -3072,23 +3132,25 @@ int main(int argc, char **argv)
 	if (ret < 0)
 		fprintf(stderr, "[gc570d WARN] Failed to start userspace audio streams: %d\n", ret);
 
-	ret = gc570d_ctl_server_init();
-	if (ret < 0) {
-		if (everlive_ipc_is_security_error(ret)) {
-			char msg[512];
+	if (!ipc_disabled) {
+		ret = gc570d_ctl_server_init();
+		if (ret < 0) {
+			if (everlive_ipc_is_security_error(ret)) {
+				char msg[512];
 
-			everlive_ipc_describe_error(ret, g_ctl_dir_path, msg,
-						    sizeof(msg));
-			fprintf(stderr, "[gc570d ERR ] %s\n", msg);
-			goto shutdown;
+				everlive_ipc_describe_error(ret, g_ctl_dir_path,
+							    msg, sizeof(msg));
+				fprintf(stderr, "[gc570d ERR ] %s\n", msg);
+				goto shutdown;
+			}
+			fprintf(stderr,
+				"[gc570d WARN] Legacy control socket unavailable: %s\n",
+				strerror(-ret));
+		} else {
+			fprintf(stderr,
+				"[gc570d INFO] Userspace daemon running (control socket: %s)\n",
+				g_ctl_sock_path);
 		}
-		fprintf(stderr,
-			"[gc570d WARN] Legacy control socket unavailable: %s\n",
-			strerror(-ret));
-	} else {
-		fprintf(stderr,
-			"[gc570d INFO] Userspace daemon running (control socket: %s)\n",
-			g_ctl_sock_path);
 	}
 
 	ret = gc570d_everlive_start(g_framestore, g_gc, &live);
@@ -3097,24 +3159,40 @@ int main(int argc, char **argv)
 			"[gc570d WARN] Failed to start EverLive frontend: %d\n",
 			ret);
 
-	gc570d_jsonrpc_set_stats_fn(gc570d_user_pipeline_stats);
-	gc570d_jsonrpc_set_dev(g_gc);
-	ret = gc570d_jsonrpc_init(EVERLIVE_VERSION);
-	if (ret < 0) {
-		if (everlive_ipc_is_security_error(ret)) {
-			char msg[512];
+	if (audio_tap_node) {
+#ifdef HAVE_LIBPIPEWIRE
+		if (everlive_audio_tap_start(audio_tap_node) == 0)
+			everlive_audio_tap_set_format(48000, 2);
+		else
+			fprintf(stderr,
+				"[gc570d WARN] Audio tap '%s' unavailable\n",
+				audio_tap_node);
+#else
+		fprintf(stderr,
+			"[gc570d WARN] --audio-tap ignored: built without PipeWire support\n");
+#endif
+	}
 
-			everlive_ipc_describe_error(ret, NULL, msg,
-						    sizeof(msg));
-			fprintf(stderr, "[gc570d ERR ] %s\n", msg);
-			goto shutdown;
+	if (!ipc_disabled) {
+		gc570d_jsonrpc_set_stats_fn(gc570d_user_pipeline_stats);
+		gc570d_jsonrpc_set_dev(g_gc);
+		ret = gc570d_jsonrpc_init(EVERLIVE_VERSION, ipc_socket_override);
+		if (ret < 0) {
+			if (everlive_ipc_is_security_error(ret)) {
+				char msg[512];
+
+				everlive_ipc_describe_error(ret, NULL, msg,
+							    sizeof(msg));
+				fprintf(stderr, "[gc570d ERR ] %s\n", msg);
+				goto shutdown;
+			}
+			fprintf(stderr,
+				"[gc570d WARN] JSON-RPC control socket unavailable; continuing without remote control\n");
+		} else {
+			fprintf(stderr,
+				"[gc570d INFO] JSON-RPC control socket: %s\n",
+				gc570d_jsonrpc_socket_path());
 		}
-		fprintf(stderr,
-			"[gc570d WARN] JSON-RPC control socket unavailable; continuing without remote control\n");
-	} else {
-		fprintf(stderr,
-			"[gc570d INFO] JSON-RPC control socket: %s\n",
-			gc570d_jsonrpc_socket_path());
 	}
 
 	struct timespec ts_mono_prev = { 0 }, ts_boot_prev = { 0 };
@@ -3261,6 +3339,7 @@ shutdown:
 	gc570d_jsonrpc_shutdown();
 	gc570d_ctl_server_shutdown();
 #ifdef HAVE_LIBPIPEWIRE
+	everlive_audio_tap_stop();
 	gc570d_pipewire_shutdown();
 #endif
 	if (probed)

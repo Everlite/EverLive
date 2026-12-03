@@ -29,11 +29,12 @@ struct gc570d_jsonrpc_stats {
 };
 
 /*
- * Bind the unified runtime socket (respects $EVERLIVE_SOCKET and the legacy
- * $EVERLIVE_CONTROL_SOCKET; otherwise $XDG_RUNTIME_DIR/everlive.sock).
+ * Bind the unified runtime socket (precedence: @socket_override / --ipc-socket,
+ * $EVERLIVE_SOCKET, legacy $EVERLIVE_CONTROL_SOCKET; otherwise
+ * $XDG_RUNTIME_DIR/everlive.sock).
  * Returns 0 on success or a negative errno.
  */
-int gc570d_jsonrpc_init(const char *version);
+int gc570d_jsonrpc_init(const char *version, const char *socket_override);
 
 /* Close the listener and unlink the socket + lock file.  Idempotent. */
 void gc570d_jsonrpc_shutdown(void);

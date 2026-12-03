@@ -275,12 +275,15 @@ append_service_args() {
                 ;;
             --audio-tap)
                 if [ $((i + 1)) -lt "${#raw_args[@]}" ]; then
-                    if [ "$CARD_MODEL" = "gc573" ]; then
-                        ENGINE_ARGS+=(--audio-tap "${raw_args[$((i + 1))]}")
-                    fi
+                    ENGINE_ARGS+=(--audio-tap "${raw_args[$((i + 1))]}")
                     i=$((i + 2))
                     continue
                 fi
+                ;;
+            --audio-tap=*)
+                ENGINE_ARGS+=("${arg}")
+                i=$((i + 1))
+                continue
                 ;;
             *)
                 ENGINE_ARGS+=("${arg}")

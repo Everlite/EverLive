@@ -30,6 +30,12 @@
 #include <time.h>
 #include <unistd.h>
 
+#ifdef HAVE_LIBPIPEWIRE
+#include "everlive_audio_tap.h"
+#include <pthread.h>
+static pthread_mutex_t g_audio_tap_lock = PTHREAD_MUTEX_INITIALIZER;
+#endif
+
 #ifdef HAVE_SDL2
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_syswm.h>
@@ -2819,23 +2825,16 @@ void gc570d_everlive_set_mute(bool muted)
 
 void gc570d_everlive_push_audio(int port, const uint8_t *pcm, size_t bytes)
 {
-#ifdef HAVE_SDL2
-	unsigned int dev;
 	int active_port;
 	int vol;
 	bool muted;
 	int16_t scaled[2048];
-	const int16_t *src;
-	size_t samples;
-	size_t i;
+	const uint8_t *out_pcm = pcm;
+	size_t out_bytes = bytes;
 
 	if (!pcm || !bytes)
 		return;
 	if (!atomic_load_explicit(&g_everlive.running, __ATOMIC_ACQUIRE))
-		return;
-
-	dev = atomic_load_explicit(&g_everlive.audio_dev, __ATOMIC_ACQUIRE);
-	if (!dev)
 		return;
 
 	active_port = atomic_load_explicit(&g_everlive.port, __ATOMIC_RELAXED);
@@ -2847,34 +2846,50 @@ void gc570d_everlive_push_audio(int port, const uint8_t *pcm, size_t bytes)
 	if (muted || vol <= 0)
 		return;
 
-	/* Bound SDL audio latency to ~120 ms (48000 Hz * 4 bytes * 0.12s = 23040 bytes) */
-	if (SDL_GetQueuedAudioSize((SDL_AudioDeviceID)dev) > 23040U)
-		SDL_ClearQueuedAudio((SDL_AudioDeviceID)dev);
+	if (vol != 100) {
+		const int16_t *src = (const int16_t *)pcm;
+		size_t samples;
+		size_t i;
 
-	if (vol == 100) {
-		SDL_QueueAudio((SDL_AudioDeviceID)dev, pcm, (Uint32)bytes);
-		return;
+		if (bytes > sizeof(scaled))
+			bytes = sizeof(scaled);
+		samples = bytes / sizeof(int16_t);
+		for (i = 0; i < samples; i++) {
+			int32_t s = ((int32_t)src[i] * vol) / 100;
+
+			if (s > 32767)
+				s = 32767;
+			else if (s < -32768)
+				s = -32768;
+			scaled[i] = (int16_t)s;
+		}
+		out_pcm = (const uint8_t *)scaled;
+		out_bytes = samples * sizeof(int16_t);
 	}
 
-	if (bytes > sizeof(scaled))
-		bytes = sizeof(scaled);
-	samples = bytes / sizeof(int16_t);
-	src = (const int16_t *)pcm;
-	for (i = 0; i < samples; i++) {
-		int32_t s = ((int32_t)src[i] * vol) / 100;
-
-		if (s > 32767)
-			s = 32767;
-		else if (s < -32768)
-			s = -32768;
-		scaled[i] = (int16_t)s;
+#ifdef HAVE_LIBPIPEWIRE
+	if (everlive_audio_tap_active()) {
+		pthread_mutex_lock(&g_audio_tap_lock);
+		everlive_audio_tap_write(out_pcm, out_bytes, 16);
+		pthread_mutex_unlock(&g_audio_tap_lock);
 	}
-	SDL_QueueAudio((SDL_AudioDeviceID)dev, scaled,
-		       (Uint32)(samples * sizeof(int16_t)));
-#else
-	(void)port;
-	(void)pcm;
-	(void)bytes;
+#endif
+
+#ifdef HAVE_SDL2
+	{
+		unsigned int dev = atomic_load_explicit(&g_everlive.audio_dev,
+							__ATOMIC_ACQUIRE);
+
+		if (!dev)
+			return;
+
+		/* Bound SDL audio latency to ~120 ms (48000 Hz * 4 bytes * 0.12s = 23040 bytes) */
+		if (SDL_GetQueuedAudioSize((SDL_AudioDeviceID)dev) > 23040U)
+			SDL_ClearQueuedAudio((SDL_AudioDeviceID)dev);
+
+		SDL_QueueAudio((SDL_AudioDeviceID)dev, out_pcm,
+			       (Uint32)out_bytes);
+	}
 #endif
 }
 
