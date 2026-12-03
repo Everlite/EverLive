@@ -29,7 +29,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#include "hws_vfio.h"
+#include "everlive_vfio.h"
 #include "hws_user_regs.h"
 
 #define HWS_USER_IOVA_BASE	0x20000000ULL	/* 512 MiB-aligned window */
@@ -65,7 +65,7 @@ struct hws_user_events {
 };
 
 struct hws_user_dev {
-	struct hws_vfio_ctx vfio;
+	struct everlive_vfio_ctx vfio;
 	volatile uint8_t *bar0;
 	bool vfio_open;
 

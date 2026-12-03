@@ -8,12 +8,30 @@
 
 #include "hws_user_hw.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/mman.h>
 #include <time.h>
 #include <unistd.h>
+
+/*
+ * Card discovery is a private sysfs scan: this engine is kept separate from
+ * the shared card registry, so it only ever considers its own PCI IDs.
+ */
+static const struct {
+	unsigned int vendor, device;
+} kHwsIds[] = {
+	{ 0x8888, 0x8581 },
+	{ 0x8888, 0x85a1 },
+	{ 0x8888, 0x8591 },
+	{ 0x1f33, 0x8581 },
+};
+#define HWS_SUBSYSTEM_DEVICE	0x0007
+#ifndef ARRAY_SIZE
+#define ARRAY_SIZE(arr)		(sizeof(arr) / sizeof((arr)[0]))
+#endif
 
 
 #define ROUND_UP(x, a)	(((x) + (a) - 1) / (a) * (a))
@@ -63,6 +81,57 @@ static int read_sysfs_hex(const char *bdf, const char *attr, unsigned int *out)
 	return ok ? 0 : -EINVAL;
 }
 
+static bool hws_pci_is_supported(const char *bdf)
+{
+	unsigned int v, d, sd;
+
+	if (read_sysfs_hex(bdf, "vendor", &v) ||
+	    read_sysfs_hex(bdf, "device", &d) ||
+	    read_sysfs_hex(bdf, "subsystem_device", &sd) ||
+	    sd != HWS_SUBSYSTEM_DEVICE)
+		return false;
+	for (size_t i = 0; i < ARRAY_SIZE(kHwsIds); i++)
+		if (kHwsIds[i].vendor == v && kHwsIds[i].device == d)
+			return true;
+	return false;
+}
+
+static int find_hws_pci_device(void *user, char *out_addr, size_t max_len,
+			       int *out_group)
+{
+	DIR *dir = opendir("/sys/bus/pci/devices");
+	struct dirent *ent;
+	char best[64] = "";
+
+	(void)user;
+	if (!dir)
+		return -ENODEV;
+	while ((ent = readdir(dir)) != NULL) {
+		if (ent->d_name[0] == '.' || !hws_pci_is_supported(ent->d_name))
+			continue;
+		/* Lowest BDF first, so the choice is stable across boots. */
+		if (!best[0] || strcmp(ent->d_name, best) < 0)
+			snprintf(best, sizeof(best), "%.63s", ent->d_name);
+	}
+	closedir(dir);
+	if (!best[0])
+		return -ENODEV;
+	snprintf(out_addr, max_len, "%s", best);
+	if (out_group)
+		*out_group = everlive_vfio_read_iommu_group(best, NULL);
+	return 0;
+}
+
+static const struct everlive_vfio_ops kHwsVfioOps = {
+	.log_tag = "HWS-USER",
+	.card_label = "HWS UHD card",
+	.not_found_msg =
+		"No HWS UHD capture card (8888:8581/85A1/8591, 1F33:8581, subsystem 0007) found",
+	.bind_hint = "Has vfio-pci claimed the device? Run hws-vfio-bind.sh --bind",
+	.bar0_mapped_label = "Mapped BAR0 MMIO",
+	.find_device = find_hws_pci_device,
+};
+
 static inline uint32_t card_addr(uint64_t iova, unsigned int window)
 {
 	return (uint32_t)((window + 1) * HWS_WINDOW_SIZE + (iova & HWS_WINDOW_MASK));
@@ -94,18 +163,21 @@ int hws_user_open(struct hws_user_dev *dev, const char *bdf, unsigned int nslots
 	dev->video_toggle = -1;
 
 	if (bdf && bdf[0]) {
-		if (!hws_vfio_is_supported(bdf)) {
+		if (!hws_pci_is_supported(bdf)) {
 			fprintf(stderr, "[HWS] %s is not an HWS UHD card; refusing to touch it\n", bdf);
 			return -ENODEV;
 		}
 		snprintf(addr, sizeof(addr), "%s", bdf);
-	} else if ((ret = hws_vfio_resolve(NULL, addr, sizeof(addr), NULL)) < 0) { // NOLINT(bugprone-assignment-in-if-condition) -- P2-3 / #103: intentional.
-		return ret;
+	} else {
+		ret = everlive_vfio_resolve(NULL, &kHwsVfioOps, addr,
+					    sizeof(addr), NULL);
+		if (ret < 0)
+			return ret;
 	}
 	if (read_sysfs_hex(addr, "device", &id) == 0)
 		dev->device_id = (uint16_t)id;
 
-	ret = hws_vfio_init(&dev->vfio, addr);
+	ret = everlive_vfio_init(&dev->vfio, addr, &kHwsVfioOps);
 	if (ret < 0)
 		return ret;
 	dev->vfio_open = true;
@@ -151,7 +223,7 @@ int hws_user_open(struct hws_user_dev *dev, const char *bdf, unsigned int nslots
 		goto fail;
 	}
 	memset(dev->arena, 0, dev->arena_size);
-	ret = hws_vfio_map_dma(&dev->vfio, dev->arena, dev->arena_size, HWS_USER_IOVA_BASE);
+	ret = everlive_vfio_map_dma(&dev->vfio, dev->arena, dev->arena_size, HWS_USER_IOVA_BASE);
 	if (ret < 0) {
 		fprintf(stderr, "[HWS] pinning %zu MiB failed; raise RLIMIT_MEMLOCK or setcap cap_ipc_lock=+ep\n",
 			dev->arena_size >> 20);
@@ -161,7 +233,7 @@ int hws_user_open(struct hws_user_dev *dev, const char *bdf, unsigned int nslots
 	dev->audio = dev->arena + dev->slot_stride * nslots;
 	dev->audio_iova = HWS_USER_IOVA_BASE + dev->slot_stride * nslots;
 
-	ret = hws_vfio_setup_msi(&dev->vfio);
+	ret = everlive_vfio_setup_msi(&dev->vfio);
 	if (ret < 0)
 		goto fail;
 
@@ -190,7 +262,7 @@ void hws_user_close(struct hws_user_dev *dev)
 		core_shutdown(dev);
 	if (dev->vfio_open) {
 		/* Unmaps the arena from the IOMMU and closes every descriptor. */
-		hws_vfio_cleanup(&dev->vfio);
+		everlive_vfio_cleanup(&dev->vfio);
 		dev->vfio_open = false;
 	}
 	dev->arena_mapped = false;

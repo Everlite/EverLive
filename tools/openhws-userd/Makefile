@@ -49,7 +49,7 @@ STREAMER_CFLAGS += -DHAVE_X11 $(X11_CFLAGS)
 STREAMER_LIBS   += $(X11_LIBS)
 endif
 
-HW_OBJS := src/hws_user_hw.o src/hws_vfio.o
+HW_OBJS := src/hws_user_hw.o
 STREAM_OBJS := src/hws_capture.o src/hws_camera.o src/hws_v4l2out.o \
 	src/hws_ipc.o src/hws_nosignal.o src/hws_audio_tap.o src/hws_log.o
 
@@ -57,7 +57,7 @@ TARGETS := hws_user_probe hws_user_streamer libhwsuhd-v4l2.so
 
 all: $(TARGETS)
 
-hws_user_probe: src/hws_user_probe.o $(HW_OBJS)
+hws_user_probe: src/hws_user_probe.o $(HW_OBJS) $(CORE_LIB)
 	$(CC) $(BASE_CFLAGS) -o $@ $^ $(LDFLAGS) -lm
 
 hws_user_streamer: src/hws_user_streamer.o $(STREAM_OBJS) $(HW_OBJS) $(OSD_OBJ) $(CORE_LIB)

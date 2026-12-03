@@ -41,7 +41,6 @@ OSD_OBJ := $(OSD_DIR)/everlive_osd-gc573.o
 
 # Hardware / register layer: no SDL, no FFmpeg, no PipeWire.
 HW_OBJS := \
-	src/gc573_vfio.o \
 	src/gc573_user_i2c.o \
 	src/gc573_user_hw.o \
 	src/gc573_user_edid.o \
