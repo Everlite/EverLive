@@ -277,8 +277,7 @@ int gc573_user_audio_poll(struct gc573_user_audio *audio,
 	if (code < 1 || code > GC573_USER_AUDIO_BUFFER_COUNT)
 		return 0;
 	index = (int)code - 1;
-	if (!(status & GC573_DMA_IRQ_AUDIO_COMPLETE) &&
-	    index == audio->last_buffer)
+	if (index == audio->last_buffer)
 		return 0;
 
 	__sync_synchronize();

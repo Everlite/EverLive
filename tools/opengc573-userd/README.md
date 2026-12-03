@@ -44,7 +44,7 @@ As of **EverLive v1.0.0**, this userspace engine is the default, primary driver 
 | **`gc573_user_fg_native.[ch]`** | Open-source native GPU optical-flow frame generation engine (GL 120 luma pyramid, 3-level dense flow, bilateral smoothing, continuous static HUD lock). |
 | **`everlive_vk_pacer.c`** | Vulkan present pacing layer (`libeverlive-vk-pacer.so`) downstream of LSFG-VK for smooth presentation pacing on 240 Hz+ displays. |
 | **`gc573_user_ipc.[ch]`** | Lock-free JSON-RPC 2.0 Unix control socket (`everlive.sock`) for zero-interrupt runtime mutations. |
-| **`gc573_user_audio_tap.[ch]`** | Dynamic 2/6/8-channel PipeWire virtual audio tap (`EverLive Capture Audio`) for isolated stereo and 5.1 surround OBS recording. |
+| **`../libeverlive-core/everlive_audio_tap.[ch]`** | Shared dynamic 2/6/8-channel PipeWire virtual audio tap (`EverLive Capture Audio`) for isolated stereo and 5.1 surround OBS recording. |
 | **`gc573_user_audio.[ch]`** | PCIe DMA audio ring buffer, IEC 61937 scan/mute guard, audio worker thread and SDL2 playback. |
 | **`gc573_user_bitstream.[ch]`** | IEC 61937 unpacker plus AC-3/DTS decoder (`libavcodec`) and stereo downmix (`libswresample`). |
 | **`../libeverlive-core/everlive_nosignal.[ch]`** | Shared procedural YUYV standby screen (gradient, grid, icon, bitmap-font text) for the window and the V4L2 sink. |

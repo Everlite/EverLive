@@ -27,7 +27,7 @@
 #include "everlive_nosignal.h"
 #include "gc573_user_ipc.h"
 #include "everlive_ipc.h"
-#include "gc573_user_audio_tap.h"
+#include "everlive_audio_tap.h"
 #include "gc573_user_hdr.h"
 #include "gc573_user_framegen.h"
 #include "gc573_camera.h"
@@ -48,6 +48,8 @@
 #undef Status
 #endif
 #include <libswscale/swscale.h>
+#include <libswresample/swresample.h>
+#include <libavutil/opt.h>
 #include <stdint.h>
 #include <ctype.h>
 #include <dirent.h>
@@ -779,7 +781,7 @@ static void print_usage(const char *prog)
 	printf("  --no-ipc          Do not open the control socket.\n");
 	printf("  --audio-tap [NAME] Mirror the mixed audio into a PipeWire sink\n");
 	printf("                    (default: %s).\n",
-	       GC573_AUDIO_TAP_DEFAULT);
+	       EVERLIVE_AUDIO_TAP_DEFAULT);
 	printf("                    Add 'Monitor of EverLive Capture Audio' in OBS.\n");
 	printf("  --audio-channels MODE  Playback layout: auto|stereo|5.1|7.1\n");
 	printf("                    (default: auto = follow the HDMI source; 5.1/7.1\n");
@@ -4526,6 +4528,12 @@ static void standby_tick(SDL_Window *window, SDL_Renderer *renderer)
 }
 
 struct audio_playback {
+	SwrContext *drift_swr;
+	uint8_t *drift_buf;
+	size_t drift_capacity;
+	double drift_queue_ms;
+	bool drift_valid;
+	bool drift_failed;
 	SDL_AudioDeviceID dev;
 	int rate;
 	int bits;
@@ -4601,6 +4609,12 @@ struct audio_stream {
 
 static void audio_close_device(struct audio_playback *playback)
 {
+	swr_free(&playback->drift_swr);
+	free(playback->drift_buf);
+	playback->drift_buf = NULL;
+	playback->drift_capacity = 0;
+	playback->drift_valid = false;
+	playback->drift_failed = false;
 	if (playback->dev) {
 		SDL_PauseAudioDevice(playback->dev, 1);
 		SDL_CloseAudioDevice(playback->dev);
@@ -4692,7 +4706,7 @@ static int audio_open_device(struct audio_playback *playback,
 	playback->bytes_per_frame =
 		(sample_bits > 16 ? 4U : 2U) * have.channels;
 	playback->primed = false;
-	gc573_audio_tap_set_format((unsigned int)playback->rate,
+	everlive_audio_tap_set_format((unsigned int)playback->rate,
 				   playback->channels);
 	/* Stay paused until audio_queue_pcm_bytes() has built the cushion. */
 	SDL_PauseAudioDevice(playback->dev, 1);
@@ -5220,6 +5234,80 @@ static const void *audio_apply_gain(struct audio_stream *as, const void *data,
 	return dst;
 }
 
+/* Soft queue feedback: positive compensation adds output samples.  Smooth
+ * the measured queue to avoid chasing individual DMA/SDL periods. */
+static void audio_drift_adjust(struct audio_playback *p, uint32_t queued,
+                               const void **data, size_t *bytes)
+{
+	AVChannelLayout layout;
+	enum AVSampleFormat fmt;
+	const uint8_t *in[1];
+	uint8_t *out[1];
+	int frames, capacity, produced, delta;
+	double ms, alpha, correction;
+	size_t needed;
+
+	if (p->drift_failed || !p->bytes_per_frame || p->rate <= 0 ||
+	    *bytes % p->bytes_per_frame ||
+	    *bytes / p->bytes_per_frame > INT_MAX)
+		return;
+	frames = (int)(*bytes / p->bytes_per_frame);
+	if (!frames)
+		return;
+	if (!p->drift_swr) {
+		fmt = p->bits > 16 ? AV_SAMPLE_FMT_S32 : AV_SAMPLE_FMT_S16;
+		av_channel_layout_default(&layout, p->channels);
+		int ret = swr_alloc_set_opts2(&p->drift_swr, &layout, fmt,
+		                             p->rate, &layout, fmt, p->rate, 0, NULL);
+		av_channel_layout_uninit(&layout);
+		if (ret < 0 || !p->drift_swr ||
+		    av_opt_set_int(p->drift_swr, "flags", SWR_FLAG_RESAMPLE, 0) < 0 ||
+		    swr_init(p->drift_swr) < 0)
+			goto failed;
+	}
+	correction = 0.0;
+	if (p->primed) {
+		ms = 1000.0 * queued / ((double)p->rate * p->bytes_per_frame);
+		alpha = (double)frames / (3.0 * p->rate + frames);
+		if (!p->drift_valid) {
+			p->drift_queue_ms = AUDIO_CUSHION_MS;
+			p->drift_valid = true;
+		}
+		p->drift_queue_ms += alpha * (ms - p->drift_queue_ms);
+		correction = (AUDIO_CUSHION_MS - p->drift_queue_ms) / 12000.0;
+		if (correction > 0.005) correction = 0.005;
+		if (correction < -0.005) correction = -0.005;
+	} else {
+		p->drift_valid = false;
+	}
+	delta = (int)lrint(correction * p->rate);
+	if (swr_set_compensation(p->drift_swr, delta, p->rate) < 0)
+		goto failed;
+	capacity = swr_get_out_samples(p->drift_swr, frames);
+	if (capacity <= 0 || (size_t)capacity > UINT32_MAX / p->bytes_per_frame)
+		goto failed;
+	needed = (size_t)capacity * p->bytes_per_frame;
+	if (needed > p->drift_capacity) {
+		uint8_t *buf = realloc(p->drift_buf, needed);
+		if (!buf) goto failed;
+		p->drift_buf = buf;
+		p->drift_capacity = needed;
+	}
+	in[0] = *data;
+	out[0] = p->drift_buf;
+	produced = swr_convert(p->drift_swr, out, capacity, in, frames);
+	if (produced < 0)
+		goto failed;
+	*data = p->drift_buf;
+	*bytes = (size_t)produced * p->bytes_per_frame;
+	return;
+
+failed:
+	pr_warn("SDL audio: adaptive resampler failed; using original PCM");
+	swr_free(&p->drift_swr);
+	p->drift_failed = true;
+}
+
 static void audio_queue_pcm_bytes(struct audio_stream *as, const void *data,
 				  size_t bytes)
 {
@@ -5246,6 +5334,7 @@ static void audio_queue_pcm_bytes(struct audio_stream *as, const void *data,
 	if (playback->primed && queued == 0) {
 		SDL_PauseAudioDevice(playback->dev, 1);
 		playback->primed = false;
+		playback->drift_valid = false;
 		as->underruns++;
 	}
 
@@ -5255,12 +5344,17 @@ static void audio_queue_pcm_bytes(struct audio_stream *as, const void *data,
 	}
 
 	data = audio_apply_gain(as, data, bytes);
+	audio_drift_adjust(playback, queued, &data, &bytes);
+	if (!bytes) {
+		as->queued_blocks++;
+		return;
+	}
 
 	/*
 	 * Mirror exactly what SDL is about to play.  The tap normalises to S16
 	 * and never feeds back into the playback path.
 	 */
-	gc573_audio_tap_write(data, bytes, (unsigned int)playback->bits);
+	everlive_audio_tap_write(data, bytes, (unsigned int)playback->bits);
 
 	if (SDL_QueueAudio(playback->dev, data, (Uint32)bytes) < 0) {
 		if (!playback->queue_error_reported) {
@@ -7696,7 +7790,7 @@ int main(int argc, char *argv[])
 			if (i + 1 < argc && argv[i + 1][0] != '-')
 				audio_tap_node = argv[++i];
 			else
-				audio_tap_node = GC573_AUDIO_TAP_DEFAULT;
+				audio_tap_node = EVERLIVE_AUDIO_TAP_DEFAULT;
 		} else if (strncmp(argv[i], "--audio-tap=", 12) == 0) {
 			audio_tap_node = argv[i] + 12;
 		} else if (strcmp(argv[i], "--audio-channels") == 0 &&
@@ -8179,7 +8273,7 @@ int main(int argc, char *argv[])
 	}
 
 	if (audio_tap_node) {
-		int tap_ret = gc573_audio_tap_start(audio_tap_node);
+		int tap_ret = everlive_audio_tap_start(audio_tap_node);
 
 		if (tap_ret < 0)
 			pr_warn("Audio tap unavailable (%s); continuing without it",
@@ -9496,7 +9590,7 @@ int main(int argc, char *argv[])
 	/* Drop the control socket before the long teardown so the Control Hub
 	 * notices within one poll interval that the session ended. */
 	gc573_ipc_stop();
-	gc573_audio_tap_stop();
+	everlive_audio_tap_stop();
 
 	if (g_trace_requested && ctx.bar0) {
 		v4l2_pump_stop();

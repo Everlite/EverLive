@@ -43,7 +43,7 @@
 #include "everlive_x11_embed.h"
 #endif
 
-#include "hws_audio_tap.h"
+#include "everlive_audio_tap.h"
 #include "hws_camera.h"
 #include "hws_capture.h"
 #include "hws_ipc.h"
@@ -252,8 +252,8 @@ static void audio_packet(const int16_t *pcm, size_t bytes, void *user)
 			buf[i] = v > 32767.f ? 32767 : v < -32768.f ? -32768 : (int16_t)v;
 		}
 	}
-	if (hws_audio_tap_active())
-		hws_audio_tap_write(buf, n * 2, 16);
+	if (everlive_audio_tap_active())
+		everlive_audio_tap_write(buf, n * 2, 16);
 #ifdef HAVE_SDL2
 	if (g_audio_dev) {
 		Uint32 max = HWS_AUDIO_RATE * 4 * AUDIO_MAX_QUEUE_MS / 1000;
@@ -2034,7 +2034,7 @@ int main(int argc, char **argv)
 			if (!optarg && optind < argc && argv[optind][0] != '-' &&
 			    strncmp(argv[optind], "0000:", 5))
 				optarg = argv[optind++];
-			audio_tap = optarg ? optarg : HWS_AUDIO_TAP_DEFAULT;
+			audio_tap = optarg ? optarg : EVERLIVE_AUDIO_TAP_DEFAULT;
 			break;
 		case OPT_NO_AUDIO: g_play_audio = false; break;
 		case OPT_NO_CAMERA: g_camera = false; break;
@@ -2082,8 +2082,8 @@ int main(int argc, char **argv)
 			hws_camera_start(cs.bdf);
 	}
 	if (audio_tap) {
-		if (hws_audio_tap_start(audio_tap) == 0)
-			hws_audio_tap_set_format(HWS_AUDIO_RATE, HWS_AUDIO_CHANNELS);
+		if (everlive_audio_tap_start(audio_tap) == 0)
+			everlive_audio_tap_set_format(HWS_AUDIO_RATE, HWS_AUDIO_CHANNELS);
 		else
 			fprintf(stderr, "[HWS-USER][WARN] audio tap %s unavailable\n", audio_tap);
 	}
@@ -2136,7 +2136,7 @@ int main(int argc, char **argv)
 	hws_capture_stop(g_cap);
 	hws_camera_stop();
 	hws_v4l2out_close(&g_v4l2);
-	hws_audio_tap_stop();
+	everlive_audio_tap_stop();
 	if (use_ipc)
 		hws_ipc_stop();
 #ifdef HAVE_SDL2

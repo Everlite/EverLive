@@ -38,6 +38,7 @@ CORE_LIB := ../libeverlive-core/libeverlive_core.a
 CORE_V4L2_DIR := ../libeverlive-core/v4l2
 OSD_DIR := ../libeverlive-core/osd
 OSD_OBJ := $(OSD_DIR)/everlive_osd-gc573.o
+AUDIO_TAP_OBJ := ../libeverlive-core/everlive_audio_tap-gc573.o
 
 # Hardware / register layer: no SDL, no FFmpeg, no PipeWire.
 HW_OBJS := \
@@ -57,7 +58,6 @@ STREAM_OBJS := \
 	src/gc573_user_audio.o \
 	src/gc573_user_bitstream.o \
 	src/gc573_user_ipc.o \
-	src/gc573_user_audio_tap.o \
 	src/gc573_user_hdr.o \
 	src/gc573_camera.o \
 	src/gc573_user_framegen.o
@@ -76,7 +76,7 @@ all: $(TARGETS)
 gc573_user_probe: src/gc573_user_probe.o $(HW_OBJS) $(CORE_LIB)
 	$(CC) $(BASE_CFLAGS) -o $@ $^ $(LDFLAGS)
 
-gc573_user_streamer: src/gc573_user_streamer.o $(HW_OBJS) $(STREAM_OBJS) $(OSD_OBJ) $(CORE_LIB)
+gc573_user_streamer: src/gc573_user_streamer.o $(HW_OBJS) $(STREAM_OBJS) $(OSD_OBJ) $(AUDIO_TAP_OBJ) $(CORE_LIB)
 	$(CC) $(BASE_CFLAGS) -o $@ $^ $(LDFLAGS) $(SDL_LIBS) $(SDL_TTF_LIBS) $(X11_LIBS) $(AV_LIBS) $(PW_LIBS) -lm -ldl
 
 everlive_userd: src/everlive_userd.o $(HW_OBJS) $(CORE_LIB)
@@ -125,6 +125,9 @@ $(OSD_OBJ): $(OSD_DIR)/everlive_osd.c $(OSD_DIR)/everlive_osd.h \
 	    $(OSD_DIR)/everlive_osd_theme.h
 	$(CC) $(BASE_CFLAGS) $(SDL_CFLAGS) $(SDL_TTF_CFLAGS) $(DEPFLAGS) -c -o $@ $<
 
+$(AUDIO_TAP_OBJ): ../libeverlive-core/everlive_audio_tap.c ../libeverlive-core/everlive_audio_tap.h
+	$(CC) $(BASE_CFLAGS) $(PW_CFLAGS) $(DEPFLAGS) -c -o $@ $<
+
 # The framegen cadence test now lives in tests/; forward the legacy target.
 test selftest:
 	$(MAKE) -C ../../tests test
@@ -133,10 +136,10 @@ framegen-selftest:
 	$(MAKE) -C ../../tests test_framegen
 	cd ../../tests && ./test_framegen
 
--include $(HW_OBJS:.o=.d) $(STREAM_OBJS:.o=.d) $(ENTRY_OBJS:.o=.d) $(OSD_OBJ:.o=.d)
+-include $(HW_OBJS:.o=.d) $(STREAM_OBJS:.o=.d) $(ENTRY_OBJS:.o=.d) $(OSD_OBJ:.o=.d) $(AUDIO_TAP_OBJ:.o=.d)
 
 clean:
-	rm -f src/*.o src/*.d $(OSD_OBJ) $(OSD_OBJ:.o=.d) $(TARGETS)
+	rm -f src/*.o src/*.d $(OSD_OBJ) $(OSD_OBJ:.o=.d) $(AUDIO_TAP_OBJ) $(AUDIO_TAP_OBJ:.o=.d) $(TARGETS)
 
 PREFIX ?= /usr/local
 DESTDIR ?=
