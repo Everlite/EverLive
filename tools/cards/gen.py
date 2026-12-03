@@ -152,6 +152,7 @@ def render_shell_helper(manifests: list[dict]) -> str:
     return f"""#!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-only
 # Generated from data/cards/*.json by tools/cards/gen.py — do not edit.
+# shellcheck disable=SC2034
 
 everlive_card_model_for_bdf() {{
     local bdf="${{1:-}}"
