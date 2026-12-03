@@ -48,7 +48,7 @@
 #include "hws_capture.h"
 #include "hws_ipc.h"
 #include "everlive_ipc.h"
-#include "hws_log.h"
+#include "everlive_log.h"
 #include "everlive_nosignal.h"
 #include "hws_user_regs.h"
 #include "everlive_v4l2out.h"
@@ -1999,7 +1999,7 @@ int main(int argc, char **argv)
 	pthread_t out_thread;
 	int c, ret;
 
-	hws_log_init();
+	everlive_log_init();
 	while ((c = getopt_long(argc, argv, "fv:Vh", opts, NULL)) != -1) {
 		switch (c) {
 		case 'f': g_fullscreen = true; break;

@@ -52,7 +52,6 @@ HW_OBJS := \
 
 # Capture / presentation pipeline.
 STREAM_OBJS := \
-	src/gc573_user_log.o \
 	src/gc573_user_fpga.o \
 	src/gc573_user_video.o \
 	src/gc573_user_audio.o \

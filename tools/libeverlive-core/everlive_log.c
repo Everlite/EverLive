@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * hws_log.c — Line-buffered, timestamped stdout/stderr.
+ * everlive_log.c — Line-buffered, timestamped stdout/stderr.
  *
  * The streamer's output usually goes to a file (streamer.log), where stdio
  * would otherwise buffer it in 4 KB blocks: the Control Hub saw status lines
@@ -21,7 +21,7 @@
 #include <time.h>
 #include <unistd.h>
 
-#include "hws_log.h"
+#include "everlive_log.h"
 
 struct ts_stream {
 	int fd;
@@ -101,7 +101,7 @@ static FILE *ts_open(struct ts_stream *s)
 	return f;
 }
 
-void hws_log_init(void)
+void everlive_log_init(void)
 {
 	static struct ts_stream out = { .fd = STDOUT_FILENO, .line_start = true };
 	static struct ts_stream err = { .fd = STDERR_FILENO, .line_start = true };
@@ -132,7 +132,7 @@ void hws_log_init(void)
 		stderr = f;
 }
 
-const char *hws_log_start_time(void)
+const char *everlive_log_start_time(void)
 {
 	return g_start_time;
 }

@@ -51,8 +51,7 @@ STREAMER_LIBS   += $(X11_LIBS)
 endif
 
 HW_OBJS := src/hws_user_hw.o src/hws_vfio.o
-STREAM_OBJS := src/hws_capture.o src/hws_camera.o \
-	src/hws_ipc.o src/hws_log.o
+STREAM_OBJS := src/hws_capture.o src/hws_camera.o src/hws_ipc.o
 
 TARGETS := hws_user_probe hws_user_streamer libhwsuhd-v4l2.so
 

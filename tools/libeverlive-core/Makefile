@@ -23,7 +23,9 @@ TARGET_CLI    := everlive-ctl
 
 CORE_OBJS := everlive_card.o everlive_frame.o everlive_framestore.o \
              everlive_json.o everlive_ipc.o everlive_ctl_proto.o \
-             everlive_handoff.o everlive_nosignal.o everlive_v4l2out.o third_party/jsmn.o
+             everlive_handoff.o everlive_log.o everlive_nosignal.o \
+			 everlive_v4l2out.o third_party/jsmn.o
+			 
 CTL_OBJS  := everlive_ctl.o everlive_doctor.o
 
 INCLUDES := -I.
@@ -74,7 +76,7 @@ install: all
 	install -m 0644 $(TARGET_STATIC) $(DESTDIR)$(LIBDIR)/$(TARGET_STATIC)
 	install -m 0644 everlive_card.h everlive_frame.h everlive_framestore.h \
 		everlive_ctl.h everlive_json.h everlive_ipc.h everlive_handoff.h \
-		everlive_nosignal.h everlive_v4l2out.h \
+		everlive_log.h everlive_nosignal.h everlive_v4l2out.h \
 		$(DESTDIR)$(INCLUDEDIR)/
 	sed 's|/usr/local|$(PREFIX)|g' everlive.service \
 		> $(DESTDIR)$(SYSTEMD_USER_DIR)/everlive.service
@@ -94,6 +96,7 @@ uninstall:
 		$(DESTDIR)$(INCLUDEDIR)/everlive_json.h \
 		$(DESTDIR)$(INCLUDEDIR)/everlive_ipc.h \
 		$(DESTDIR)$(INCLUDEDIR)/everlive_handoff.h \
+		$(DESTDIR)$(INCLUDEDIR)/everlive_log.h \
 		$(DESTDIR)$(INCLUDEDIR)/everlive_nosignal.h \
 		$(DESTDIR)$(INCLUDEDIR)/everlive_v4l2out.h \
 		$(DESTDIR)$(SYSTEMD_USER_DIR)/everlive.service
