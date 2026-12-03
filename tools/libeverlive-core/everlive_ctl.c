@@ -12,6 +12,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <dirent.h>
 #include <limits.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -95,27 +96,230 @@ static bool systemctl_unit_active(const char *unit)
 	return run_command(argv, true) == 0;
 }
 
-static int cmd_detect(void)
+static void print_json_str(const char *s)
+{
+	putchar('"');
+	for (const char *p = s ? s : ""; *p; p++) {
+		if (*p == '"' || *p == '\\')
+			putchar('\\');
+		putchar(*p);
+	}
+	putchar('"');
+}
+
+static void print_capabilities_json(uint32_t caps)
+{
+	static const struct {
+		uint32_t bit;
+		const char *name;
+	} kCapNames[] = {
+		{ EVERLIVE_CAP_VIDEO_CAPTURE, "video" },
+		{ EVERLIVE_CAP_AUDIO_CAPTURE, "audio" },
+		{ EVERLIVE_CAP_PASSTHROUGH, "passthrough" },
+		{ EVERLIVE_CAP_EDID_PASSTHROUGH, "edid" },
+		{ EVERLIVE_CAP_4K60, "4k60" },
+		{ EVERLIVE_CAP_4K120, "4k120" },
+		{ EVERLIVE_CAP_1440P120, "1440p120" },
+		{ EVERLIVE_CAP_1080P240, "1080p240" },
+		{ EVERLIVE_CAP_1080P60, "1080p60" },
+		{ EVERLIVE_CAP_HDR10, "hdr" },
+		{ EVERLIVE_CAP_DUAL_INPUT, "dual_input" },
+		{ EVERLIVE_CAP_RGB_LED, "rgb_led" },
+		{ EVERLIVE_CAP_BITSTREAM_AUDIO, "bitstream_audio" },
+		{ EVERLIVE_CAP_FRAMEGEN, "framegen" },
+		{ EVERLIVE_CAP_HARDWARE_SPLITTER, "hardware_splitter" },
+	};
+	bool first = true;
+
+	putchar('[');
+	for (size_t i = 0; i < sizeof(kCapNames) / sizeof(kCapNames[0]); i++) {
+		if (caps & kCapNames[i].bit) {
+			printf("%s\"%s\"", first ? "" : ",", kCapNames[i].name);
+			first = false;
+		}
+	}
+	putchar(']');
+}
+
+struct detected_usb_card {
+	const struct everlive_device_desc *desc;
+	char sysfs_name[256];
+	int busnum;
+	int devnum;
+};
+
+static bool read_sysfs_u16_hex(const char *path, uint16_t *out)
+{
+	FILE *f = fopen(path, "r");
+	unsigned int val = 0;
+	int ok;
+
+	if (!f)
+		return false;
+	ok = fscanf(f, "%x", &val);
+	fclose(f);
+	if (ok != 1)
+		return false;
+	*out = (uint16_t)val;
+	return true;
+}
+
+static int read_sysfs_int_default(const char *path, int fallback)
+{
+	FILE *f = fopen(path, "r");
+	int val = fallback;
+
+	if (!f)
+		return fallback;
+	if (fscanf(f, "%d", &val) != 1)
+		val = fallback;
+	fclose(f);
+	return val;
+}
+
+static int detect_usb_cards(struct detected_usb_card *out, int max_cards,
+			    const char *sysfs_root)
+{
+	const char *root = sysfs_root ? sysfs_root : "/sys/bus/usb/devices";
+	DIR *dir = opendir(root);
+	struct dirent *ent;
+	int count = 0;
+
+	if (!dir)
+		return 0;
+
+	while ((ent = readdir(dir)) != NULL && count < max_cards) {
+		char path[PATH_MAX];
+		uint16_t vid = 0;
+		uint16_t pid = 0;
+		const struct everlive_device_desc *desc;
+
+		if (ent->d_name[0] == '.' || strchr(ent->d_name, ':') != NULL)
+			continue;
+
+		snprintf(path, sizeof(path), "%s/%s/idVendor", root, ent->d_name);
+		if (!read_sysfs_u16_hex(path, &vid))
+			continue;
+		snprintf(path, sizeof(path), "%s/%s/idProduct", root, ent->d_name);
+		if (!read_sysfs_u16_hex(path, &pid))
+			continue;
+
+		desc = everlive_match_card(vid, pid, 0);
+		if (!desc)
+			continue;
+
+		out[count].desc = desc;
+		snprintf(out[count].sysfs_name, sizeof(out[count].sysfs_name),
+			 "%s", ent->d_name);
+		snprintf(path, sizeof(path), "%s/%s/busnum", root, ent->d_name);
+		out[count].busnum = read_sysfs_int_default(path, -1);
+		snprintf(path, sizeof(path), "%s/%s/devnum", root, ent->d_name);
+		out[count].devnum = read_sysfs_int_default(path, -1);
+		count++;
+	}
+
+	closedir(dir);
+	return count;
+}
+
+static int cmd_detect(bool json_mode)
 {
 	struct everlive_device cards[8];
-	int count = everlive_detect_installed_cards(cards, 8, NULL);
+	struct detected_usb_card usb_cards[8];
+	int pci_count = everlive_detect_installed_cards(cards, 8, NULL);
+	int usb_count = detect_usb_cards(usb_cards, 8, getenv("EVERLIVE_USB_SYSFS_ROOT"));
+	int total = (pci_count > 0 ? pci_count : 0) + (usb_count > 0 ? usb_count : 0);
+
+	if (json_mode) {
+		bool first = true;
+
+		printf("{\"cards\":[");
+		for (int i = 0; i < pci_count; i++) {
+			const struct everlive_device *dev = &cards[i];
+
+			if (!first)
+				putchar(',');
+			first = false;
+			printf("{\"bus\":\"pci\",\"model\":");
+			print_json_str(dev->desc->model_slug);
+			printf(",\"name\":");
+			print_json_str(dev->desc->name);
+			printf(",\"pci\":");
+			print_json_str(dev->pci_bdf);
+			printf(",\"vendor_id\":\"0x%04x\"", dev->desc->vendor_id);
+			printf(",\"device_id\":\"0x%04x\"", dev->desc->device_id);
+			printf(",\"subsystem_id\":\"0x%04x\"", dev->desc->subsystem_id);
+			printf(",\"iommu_group\":%d", dev->iommu_group);
+			printf(",\"vfio_bound\":%s",
+			       dev->is_vfio_bound ? "true" : "false");
+			printf(",\"driver\":\"%s\"",
+			       dev->is_vfio_bound ? "vfio-pci" : "kernel");
+			printf(",\"num_input_ports\":%d",
+			       dev->desc->num_input_ports);
+			printf(",\"capabilities\":");
+			print_capabilities_json(dev->desc->capabilities);
+			putchar('}');
+		}
+		for (int i = 0; i < usb_count; i++) {
+			const struct detected_usb_card *udev = &usb_cards[i];
+
+			if (!first)
+				putchar(',');
+			first = false;
+			printf("{\"bus\":\"usb\",\"model\":");
+			print_json_str(udev->desc->model_slug);
+			printf(",\"name\":");
+			print_json_str(udev->desc->name);
+			printf(",\"pci\":null,\"sysfs_name\":");
+			print_json_str(udev->sysfs_name);
+			printf(",\"busnum\":%d,\"devnum\":%d",
+			       udev->busnum, udev->devnum);
+			printf(",\"vendor_id\":\"0x%04x\"", udev->desc->vendor_id);
+			printf(",\"device_id\":\"0x%04x\"", udev->desc->device_id);
+			printf(",\"subsystem_id\":\"0x%04x\"",
+			       udev->desc->subsystem_id);
+			printf(",\"iommu_group\":-1,\"vfio_bound\":false");
+			printf(",\"driver\":\"usb\"");
+			printf(",\"num_input_ports\":%d",
+			       udev->desc->num_input_ports);
+			printf(",\"capabilities\":");
+			print_capabilities_json(udev->desc->capabilities);
+			putchar('}');
+		}
+		printf("]}\n");
+		return 0;
+	}
 
 	printf("=== EverLive Capture Card Discovery ===\n");
-	if (count <= 0) {
-		printf("No supported EverLive capture cards detected on PCI bus.\n");
+	if (total <= 0) {
+		printf("No supported EverLive capture cards detected.\n");
 		return 1;
 	}
 
-	printf("Found %d supported capture card%s:\n\n", count, count > 1 ? "s" : "");
-	for (int i = 0; i < count; i++) {
+	printf("Found %d supported capture card%s:\n\n", total, total > 1 ? "s" : "");
+	int idx = 1;
+	for (int i = 0; i < pci_count; i++) {
 		const struct everlive_device *dev = &cards[i];
-		printf("[%d] %s\n", i + 1, dev->desc->name);
+		printf("[%d] %s\n", idx++, dev->desc->name);
 		printf("    Model Slug:   %s\n", dev->desc->model_slug);
 		printf("    PCI BDF:      %s\n", dev->pci_bdf);
 		printf("    IOMMU Group:  %d\n", dev->iommu_group);
 		printf("    Driver Bound: %s\n", dev->is_vfio_bound ? "vfio-pci (Ready)" : "Kernel driver (Needs bind)");
 		printf("    Input Ports:  %d\n", dev->desc->num_input_ports);
 		print_capabilities(dev->desc->capabilities);
+		printf("\n");
+	}
+	for (int i = 0; i < usb_count; i++) {
+		const struct detected_usb_card *udev = &usb_cards[i];
+		printf("[%d] %s\n", idx++, udev->desc->name);
+		printf("    Model Slug:   %s\n", udev->desc->model_slug);
+		printf("    USB Device:   %s (Bus %03d Dev %03d)\n",
+		       udev->sysfs_name,
+		       udev->busnum >= 0 ? udev->busnum : 0,
+		       udev->devnum >= 0 ? udev->devnum : 0);
+		printf("    Driver Bound: usb (Userspace libusb)\n");
+		printf("    Input Ports:  %d\n", udev->desc->num_input_ports);
+		print_capabilities(udev->desc->capabilities);
 		printf("\n");
 	}
 	return 0;
@@ -125,7 +329,7 @@ static void print_usage(const char *prog)
 {
 	printf("Usage: %s <command> [arguments]\n\n"
 	       "Hardware & Diagnostics:\n"
-	       "  detect                  List all installed capture cards and capabilities\n"
+	       "  detect [--json]         List all installed capture cards and capabilities\n"
 	       "  doctor [--json] [--verbose]\n"
 	       "                          Check IOMMU, VFIO, permissions, PipeWire & binaries\n"
 	       "  list-models             Display all supported card models in EverLive registry\n"
@@ -182,7 +386,7 @@ static int cmd_status(void)
 
 	/* Also report detected card */
 	printf("\n");
-	cmd_detect();
+	cmd_detect(false);
 	return 0;
 }
 
@@ -801,12 +1005,21 @@ static int cmd_runtime(int argc, char **argv)
 int main(int argc, char **argv)
 {
 	if (argc < 2) {
-		return cmd_detect();
+		return cmd_detect(false);
 	}
 
 	const char *cmd = argv[1];
 	if (strcmp(cmd, "detect") == 0 || strcmp(cmd, "-d") == 0) {
-		return cmd_detect();
+		bool json_mode = false;
+		for (int i = 2; i < argc; i++) {
+			if (strcmp(argv[i], "--json") == 0) {
+				json_mode = true;
+			} else {
+				fprintf(stderr, "Unknown detect option: %s\n", argv[i]);
+				return 1;
+			}
+		}
+		return cmd_detect(json_mode);
 	} else if (strcmp(cmd, "doctor") == 0) {
 		bool json_mode = false;
 		bool verbose = false;

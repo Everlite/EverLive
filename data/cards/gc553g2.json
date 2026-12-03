@@ -1,0 +1,31 @@
+{
+  "slug": "gc553g2",
+  "name": "AVerMedia Live Gamer ULTRA 2.1 (GC553G2)",
+  "display_name": "GC553G2 · Live Gamer ULTRA 2.1",
+  "bus": "usb",
+  "socket": "everlive-gc553g2.sock",
+  "input_count": 1,
+  "v4l2_nodes": [],
+  "preload_nodes": [],
+  "preload_library": "",
+  "capabilities": [
+    "video",
+    "audio",
+    "passthrough",
+    "edid",
+    "4k60",
+    "4k120",
+    "1440p120",
+    "1080p240",
+    "1080p60",
+    "hdr",
+    "rgb_led"
+  ],
+  "usb_matches": [
+    {
+      "vendor": "0x07ca",
+      "product": "0x2553",
+      "name": "AVerMedia Live Gamer ULTRA 2.1 (GC553G2)"
+    }
+  ]
+}
