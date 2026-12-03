@@ -35,14 +35,23 @@ static uint64_t mono_ns(void)
 	return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
 }
 
+static int bump(int *val)
+{
+	(*val)++;
+	return *val;
+}
+
 static void test_bit_and_math_macros(void)
 {
 	int arr[5] = { 10, 20, 30, 40, 50 };
-	int a = 3;
-	int b = 7;
-	int v = 12;
-	int lo = 0;
-	int hi = 10;
+	int a = 2;
+	int b = 6;
+	int v = 11;
+	int lo = -1;
+	int hi = 9;
+	int min_res;
+	int max_res;
+	int clamp_res;
 
 	printf("\n--- bit/array/math macros ---\n");
 	check(BIT(0) == 1UL, "BIT(0) == 1", "unexpected value");
@@ -52,11 +61,14 @@ static void test_bit_and_math_macros(void)
 	check(GENMASK(63, 60) == (0xFUL << 60), "GENMASK(63, 60)", "unexpected mask");
 	check(ARRAY_SIZE(arr) == 5U, "ARRAY_SIZE == 5", "unexpected size");
 
-	check(min(a++, b++) == 3 && a == 4 && b == 8,
+	min_res = min(bump(&a), bump(&b));
+	check(min_res == 3 && a == 3 && b == 7,
 	      "min() evaluates arguments once", "double evaluation or wrong result");
-	check(max(a++, b++) == 8 && a == 5 && b == 9,
+	max_res = max(bump(&a), bump(&b));
+	check(max_res == 8 && a == 4 && b == 8,
 	      "max() evaluates arguments once", "double evaluation or wrong result");
-	check(clamp(v++, lo++, hi++) == 10 && v == 13 && lo == 1 && hi == 11,
+	clamp_res = clamp(bump(&v), bump(&lo), bump(&hi));
+	check(clamp_res == 10 && v == 12 && lo == 0 && hi == 10,
 	      "clamp() evaluates arguments once", "double evaluation or wrong result");
 	check(clamp(-5, -2, 10) == -2, "clamp() lower bound", "unexpected value");
 	check(clamp(4, -2, 10) == 4, "clamp() in-range", "unexpected value");
@@ -64,20 +76,24 @@ static void test_bit_and_math_macros(void)
 
 static void test_kernel_types(void)
 {
-	s8 neg8 = -1;
-	s16 neg16 = -1;
-	s32 neg32 = -1;
-	s64 neg64 = -1;
+	_Static_assert(sizeof(u8) == 1 && sizeof(s8) == 1, "u8/s8 must be 1 byte");
+	_Static_assert(sizeof(u16) == 2 && sizeof(s16) == 2, "u16/s16 must be 2 bytes");
+	_Static_assert(sizeof(u32) == 4 && sizeof(s32) == 4, "u32/s32 must be 4 bytes");
+	_Static_assert(sizeof(u64) == 8 && sizeof(s64) == 8, "u64/s64 must be 8 bytes");
+	_Static_assert(sizeof(dma_addr_t) == 8, "dma_addr_t must be 8 bytes");
+	_Static_assert(sizeof(resource_size_t) == 8, "resource_size_t must be 8 bytes");
+	_Static_assert((s8)-1 < 0, "s8 must be signed");
+	_Static_assert((s16)-1 < 0, "s16 must be signed");
+	_Static_assert((s32)-1 < 0, "s32 must be signed");
+	_Static_assert((s64)-1 < 0, "s64 must be signed");
+	_Static_assert((u8)-1 > 0, "u8 must be unsigned");
+	_Static_assert((u16)-1 > 0, "u16 must be unsigned");
+	_Static_assert((u32)-1 > 0, "u32 must be unsigned");
+	_Static_assert((u64)-1 > 0, "u64 must be unsigned");
 
 	printf("\n--- kernel integer aliases ---\n");
-	check(sizeof(u8) == 1 && sizeof(s8) == 1, "u8/s8 are 1 byte", "wrong size");
-	check(sizeof(u16) == 2 && sizeof(s16) == 2, "u16/s16 are 2 bytes", "wrong size");
-	check(sizeof(u32) == 4 && sizeof(s32) == 4, "u32/s32 are 4 bytes", "wrong size");
-	check(sizeof(u64) == 8 && sizeof(s64) == 8, "u64/s64 are 8 bytes", "wrong size");
-	check(sizeof(dma_addr_t) == 8, "dma_addr_t is 8 bytes", "wrong size");
-	check(sizeof(resource_size_t) == 8, "resource_size_t is 8 bytes", "wrong size");
-	check(neg8 < 0 && neg16 < 0 && neg32 < 0 && neg64 < 0,
-	      "s8..s64 are signed", "unsigned type");
+	check(true, "u8..u64, s8..s64, dma_addr_t, resource_size_t static assertions",
+	      NULL);
 }
 
 static void test_mmio_accessors(void)
@@ -142,6 +158,18 @@ static void test_log_prefixes(void)
 
 	saved_out = dup(STDOUT_FILENO);
 	saved_err = dup(STDERR_FILENO);
+	if (saved_out < 0 || saved_err < 0) {
+		if (saved_out >= 0)
+			close(saved_out);
+		if (saved_err >= 0)
+			close(saved_err);
+		close(out_pipe[0]);
+		close(out_pipe[1]);
+		close(err_pipe[0]);
+		close(err_pipe[1]);
+		check(false, "dup() for log capture", "dup failed");
+		return;
+	}
 	dup2(out_pipe[1], STDOUT_FILENO);
 	dup2(err_pipe[1], STDERR_FILENO);
 	close(out_pipe[1]);
