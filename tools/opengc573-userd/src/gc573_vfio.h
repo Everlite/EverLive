@@ -1,157 +1,114 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
- * gc573_vfio.h — VFIO PCI hardware abstraction layer for GC573 userspace driver
+ * gc573_vfio.h — Thin GC573 wrapper over libeverlive-core/everlive_vfio
  */
 
 #ifndef GC573_VFIO_H
 #define GC573_VFIO_H
 
 #include "gc573-user-compat.h"
+#include "everlive_vfio.h"
 
-#define GC573_VFIO_MAX_DMA_REGIONS	32
+#define GC573_VFIO_MAX_DMA_REGIONS	EVERLIVE_VFIO_MAX_DMA_REGIONS
+#define GC573_VFIO_BAR0_MAX_SIZE	EVERLIVE_VFIO_BAR0_MAX_SIZE
 
-/* Upper bound for a capture-card BAR0 MMIO window. */
-#define GC573_VFIO_BAR0_MAX_SIZE	(256ULL * 1024 * 1024)
+#define gc573_vfio_dma_region		everlive_vfio_dma_region
+#define gc573_vfio_ctx			everlive_vfio_ctx
 
-struct gc573_vfio_dma_region {
-	void *vaddr;
-	size_t size;
-	uint64_t iova;
-};
+static inline const struct everlive_vfio_ops *gc573_vfio_ops(void)
+{
+	static const struct everlive_vfio_ops ops = {
+		.log_tag = "GC573-USER",
+		.model_slug = "gc573",
+		.card_label = "GC573",
+		.not_found_msg =
+			"No AVerMedia GC573 device (1461:0054/0055) found on PCIe bus!",
+		.bind_hint =
+			"Has vfio-pci claimed the device? Run /usr/local/libexec/everlive-vfio-bind --card gc573 --bind or everlive-ctl doctor",
+		.bar0_mapped_label = "Successfully mapped GC573 BAR0 MMIO",
+	};
 
-struct gc573_vfio_ctx {
-	int container_fd;
-	int group_fd;
-	int device_fd;
-	int iommu_group;
-	char pci_addr[64];
+	return &ops;
+}
 
-	/* BAR0 MMIO mapping */
-	void *bar0;
-	size_t bar0_size;
-	uint64_t bar0_offset;
-
-	/* Userspace DMA regions mapped into the IOMMU */
-	struct gc573_vfio_dma_region dma_regions[GC573_VFIO_MAX_DMA_REGIONS];
-	unsigned int nr_dma_regions;
-
-	/* Interrupts */
-	int irq_efd;
-
-	/*
-	 * The DMA interrupt status register is shared by the video completion
-	 * and audio period engines.  Both run in different threads in the
-	 * streamer, so every read/acknowledge pair must be serialized or a W1C
-	 * write can swallow the other engine's pending bit.
-	 */
-	mutex_t irq_lock;
-};
+static inline void gc573_vfio_ctx_init(struct gc573_vfio_ctx *ctx)
+{
+	everlive_vfio_ctx_init(ctx, gc573_vfio_ops());
+}
 
 static inline void gc573_vfio_irq_lock(struct gc573_vfio_ctx *ctx)
 {
-	mutex_lock(&ctx->irq_lock);
+	everlive_vfio_irq_lock(ctx);
 }
 
 static inline void gc573_vfio_irq_unlock(struct gc573_vfio_ctx *ctx)
 {
-	mutex_unlock(&ctx->irq_lock);
+	everlive_vfio_irq_unlock(ctx);
 }
 
-/**
- * gc573_vfio_init - Initialize VFIO container, group and device for GC573
- * @ctx: Context structure to fill
- * @pci_addr: PCI BDF address (e.g. "0000:0a:00.0" or NULL for auto-detect)
- *
- * Returns 0 on success, negative errno on failure.
- */
-int gc573_vfio_init(struct gc573_vfio_ctx *ctx, const char *pci_addr);
+static inline int gc573_vfio_init(struct gc573_vfio_ctx *ctx,
+				  const char *pci_addr)
+{
+	return everlive_vfio_init(ctx, pci_addr, gc573_vfio_ops());
+}
 
-/**
- * gc573_vfio_validate_bar0_size - Validate a BAR0 size against sysfs
- * @region_size: Size reported by VFIO_DEVICE_GET_REGION_INFO
- * @sysfs_size: Size derived from /sys/bus/pci/devices/<bdf>/resource
- * @page_size: System page size
- * @max_size: Largest acceptable BAR0 size
- * @out_size: Receives the validated mappable length
- *
- * Returns 0 on success, or a negative errno if either size is zero,
- * unaligned, implausible, or VFIO claims more than sysfs advertises.
- */
-int gc573_vfio_validate_bar0_size(size_t region_size, size_t sysfs_size,
-				  size_t page_size, size_t max_size,
-				  size_t *out_size);
+static inline int gc573_vfio_validate_bar0_size(size_t region_size,
+						size_t sysfs_size,
+						size_t page_size,
+						size_t max_size,
+						size_t *out_size)
+{
+	return everlive_vfio_validate_bar0_size(region_size, sysfs_size,
+						page_size, max_size, out_size);
+}
 
-/**
- * gc573_vfio_resolve - Find the card without opening it
- * @pci_addr: PCI BDF address, or NULL for auto-detect
- * @bdf: Receives the PCI BDF address
- * @len: Size of @bdf
- * @iommu_group: Optional; receives the IOMMU group or -1
- *
- * Returns 0 on success, negative errno on failure.
- */
-int gc573_vfio_resolve(const char *pci_addr, char *bdf, size_t len,
-		       int *iommu_group);
+static inline int gc573_vfio_resolve(const char *pci_addr, char *bdf,
+				     size_t len, int *iommu_group)
+{
+	return everlive_vfio_resolve(pci_addr, gc573_vfio_ops(), bdf, len,
+				     iommu_group);
+}
 
-/**
- * gc573_vfio_cleanup - Unmap memory and close all VFIO descriptors
- * @ctx: Context structure
- */
-void gc573_vfio_cleanup(struct gc573_vfio_ctx *ctx);
+static inline void gc573_vfio_cleanup(struct gc573_vfio_ctx *ctx)
+{
+	everlive_vfio_cleanup(ctx);
+}
 
-/**
- * gc573_vfio_prepare_inherit - Drop DMA, IRQs and the BAR mapping, but keep
- * the VFIO fds open across exec. Closing the last device fd function-resets
- * the FPGA and the bitstream starts the red blink.
- */
-void gc573_vfio_prepare_inherit(struct gc573_vfio_ctx *ctx);
+static inline void gc573_vfio_prepare_inherit(struct gc573_vfio_ctx *ctx)
+{
+	everlive_vfio_prepare_inherit(ctx);
+}
 
-/**
- * gc573_vfio_keep_fds - Clear FD_CLOEXEC on the VFIO descriptors only
- * @ctx: Context structure
- *
- * Used for an early daemon handoff: the parent keeps using its DMA, IRQ and
- * BAR while the child inherits the VFIO context.
- */
-void gc573_vfio_keep_fds(struct gc573_vfio_ctx *ctx);
+static inline void gc573_vfio_keep_fds(struct gc573_vfio_ctx *ctx)
+{
+	everlive_vfio_keep_fds(ctx);
+}
 
-/**
- * gc573_vfio_release_irq - Disable the device IRQ and close its eventfd
- * @ctx: Context structure
- */
-void gc573_vfio_release_irq(struct gc573_vfio_ctx *ctx);
+static inline void gc573_vfio_release_irq(struct gc573_vfio_ctx *ctx)
+{
+	everlive_vfio_release_irq(ctx);
+}
 
-/**
- * gc573_vfio_unmap_bar - Unmap BAR0 but keep the VFIO descriptors open
- * @ctx: Context structure
- */
-void gc573_vfio_unmap_bar(struct gc573_vfio_ctx *ctx);
+static inline void gc573_vfio_unmap_bar(struct gc573_vfio_ctx *ctx)
+{
+	everlive_vfio_unmap_bar(ctx);
+}
 
-/**
- * gc573_vfio_map_dma - Map userspace virtual buffer into IOMMU for hardware DMA
- * @ctx: Context structure
- * @vaddr: Virtual address of memory buffer (must be page-aligned)
- * @size: Size of buffer (must be multiple of PAGE_SIZE)
- * @iova: Desired IOVA address (e.g. 0x10000000)
- *
- * Returns 0 on success, negative errno on failure.
- */
-int gc573_vfio_map_dma(struct gc573_vfio_ctx *ctx, void *vaddr, size_t size, uint64_t iova);
+static inline int gc573_vfio_map_dma(struct gc573_vfio_ctx *ctx, void *vaddr,
+				     size_t size, uint64_t iova)
+{
+	return everlive_vfio_map_dma(ctx, vaddr, size, iova);
+}
 
-/**
- * gc573_vfio_unmap_dma - Unmap DMA buffer from IOMMU
- * @ctx: Context structure
- * @iova: IOVA address
- * @size: Size of mapped buffer
- */
-int gc573_vfio_unmap_dma(struct gc573_vfio_ctx *ctx, uint64_t iova, size_t size);
+static inline int gc573_vfio_unmap_dma(struct gc573_vfio_ctx *ctx,
+				       uint64_t iova, size_t size)
+{
+	return everlive_vfio_unmap_dma(ctx, iova, size);
+}
 
-/**
- * gc573_vfio_setup_msi - Setup MSI/INTx interrupt delivery to userspace eventfd
- * @ctx: Context structure
- *
- * Returns 0 on success, negative errno on failure.
- */
-int gc573_vfio_setup_msi(struct gc573_vfio_ctx *ctx);
+static inline int gc573_vfio_setup_msi(struct gc573_vfio_ctx *ctx)
+{
+	return everlive_vfio_setup_msi(ctx);
+}
 
 #endif /* GC573_VFIO_H */

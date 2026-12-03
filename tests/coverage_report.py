@@ -28,8 +28,6 @@ ENGINE_SOURCES = (
     "tools/opengc573-userd/src/gc573_user_edid.c",
     "tools/opengc573-userd/src/gc573_user_framegen.c",
     "tools/opengc573-userd/src/gc573_user_ipc.c",
-    "tools/opengc573-userd/src/gc573_vfio.c",
-    "tools/openhws-userd/src/hws_vfio.c",
     "tools/everlive/everlive_audio_probe.c",
 )
 

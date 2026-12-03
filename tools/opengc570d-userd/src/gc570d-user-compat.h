@@ -37,6 +37,8 @@
 #include <sys/ioctl.h>
 #include <sys/mman.h>
 
+#include "everlive_vfio.h"
+
 /* Basic kernel integer types */
 typedef uint8_t  u8;
 typedef uint16_t u16;
@@ -699,16 +701,8 @@ struct pci_dev {
 	struct device dev;
 	char bdf[32];
 	struct resource resource[6];
-	void *bar0_vaddr;
-	size_t bar0_size;
-	int vfio_container_fd;
-	int vfio_group_fd;
-	int vfio_device_fd;
-	uint64_t config_offset;
-	int irq_eventfd;
-	uint32_t irq_index;
+	struct everlive_vfio_ctx vfio;
 	bool irq_event_valid;
-	bool msi_enabled;
 };
 
 struct platform_device {

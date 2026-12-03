@@ -294,11 +294,7 @@ int main(int argc, char *argv[])
 
 	struct gc573_vfio_ctx ctx;
 	struct everlive_handoff handoff = { 0 };
-	memset(&ctx, 0, sizeof(ctx));
-	ctx.container_fd = -1;
-	ctx.group_fd = -1;
-	ctx.device_fd = -1;
-	ctx.irq_efd = -1;
+	gc573_vfio_ctx_init(&ctx);
 
 	if (inherit) {
 		ctx.container_fd = inherit_container;
