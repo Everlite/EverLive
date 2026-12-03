@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import pprint
 import sys
 from pathlib import Path
 
@@ -114,8 +113,44 @@ def render_c_header(manifests: list[dict]) -> str:
     return "\n".join(lines)
 
 
+def _py_scalar(val: object) -> str:
+    if val is True:
+        return "True"
+    if val is False:
+        return "False"
+    if val is None:
+        return "None"
+    if isinstance(val, str):
+        return json.dumps(val, ensure_ascii=False)
+    return repr(val)
+
+
+def _format_py_value(val: object, indent: int = 0) -> str:
+    pad = " " * indent
+    inner = " " * (indent + 4)
+    if isinstance(val, dict):
+        if not val:
+            return "{}"
+        items = [
+            f"{inner}{json.dumps(k)}: {_format_py_value(v, indent + 4)}," for k, v in val.items()
+        ]
+        return "{\n" + "\n".join(items) + f"\n{pad}}}"
+    if isinstance(val, list):
+        if not val:
+            return "[]"
+        if all(isinstance(x, (str, int, float, bool, type(None))) for x in val):
+            inline = "[" + ", ".join(_py_scalar(x) for x in val) + "]"
+            if len(val) <= 3 and len(inline) <= 72:
+                return inline
+        if len(val) == 1 and isinstance(val[0], dict):
+            return "[\n" + inner + _format_py_value(val[0], indent + 4) + f"\n{pad}]"
+        items = [f"{inner}{_format_py_value(x, indent + 4)}," for x in val]
+        return "[\n" + "\n".join(items) + f"\n{pad}]"
+    return _py_scalar(val)
+
+
 def render_python_data(manifests: list[dict]) -> str:
-    specs_repr = pprint.pformat(manifests, indent=4, width=100, sort_dicts=False)
+    specs_repr = _format_py_value(manifests, 0)
     return (
         "#!/usr/bin/env python3\n"
         "# SPDX-License-Identifier: GPL-2.0-only\n"
@@ -144,7 +179,7 @@ def render_shell_helper(manifests: list[dict]) -> str:
             usb_cases.append(f'        "{v}:{p}") echo "{slug}"; return 0 ;;')
 
     # Put exact subsystem matches before fallback wildcard matches.
-    exact = [c for c in pci_cases if not c.endswith('return 0 ;;') or "*)" not in c]
+    exact = [c for c in pci_cases if not c.endswith("return 0 ;;") or "*)" not in c]
     wildcard = [c for c in pci_cases if "*)" in c]
     all_pci = "\n".join(exact + wildcard)
     all_usb = "\n".join(usb_cases)
@@ -301,7 +336,10 @@ def render_docs_md(manifests: list[dict]) -> str:
 def targets(root: Path) -> list[tuple[Path, str]]:
     manifests = load_manifests(root / "data" / "cards")
     return [
-        (root / "tools" / "libeverlive-core" / "everlive_card_registry.h", render_c_header(manifests)),
+        (
+            root / "tools" / "libeverlive-core" / "everlive_card_registry.h",
+            render_c_header(manifests),
+        ),
         (root / "tools" / "everlive" / "card_profile_data.py", render_python_data(manifests)),
         (root / "packaging" / "libexec" / "everlive-card-env", render_shell_helper(manifests)),
         (root / "docs" / "CARDS.md", render_docs_md(manifests)),
@@ -310,7 +348,9 @@ def targets(root: Path) -> list[tuple[Path, str]]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Generate EverLive card registry artifacts.")
-    parser.add_argument("--check", action="store_true", help="Verify generated files are up to date")
+    parser.add_argument(
+        "--check", action="store_true", help="Verify generated files are up to date"
+    )
     args = parser.parse_args(argv)
 
     stale: list[Path] = []
@@ -328,7 +368,10 @@ def main(argv: list[str] | None = None) -> int:
 
     if stale:
         for p in stale:
-            print(f"STALE: {p.relative_to(REPO_ROOT)} (run python3 tools/cards/gen.py)", file=sys.stderr)
+            print(
+                f"STALE: {p.relative_to(REPO_ROOT)} (run python3 tools/cards/gen.py)",
+                file=sys.stderr,
+            )
         return 1
     return 0
 

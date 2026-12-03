@@ -353,7 +353,11 @@ def _profile_from_json_card(card: dict) -> Optional[CardProfile]:
         return None
     base = _STATIC_PROFILES[model]
     raw_caps = card.get("capabilities")
-    caps = frozenset(str(c).strip().lower() for c in raw_caps if c) if isinstance(raw_caps, list) else base.capabilities
+    caps = (
+        frozenset(str(c).strip().lower() for c in raw_caps if c)
+        if isinstance(raw_caps, list)
+        else base.capabilities
+    )
     return CardProfile(
         model=base.model,
         display_name=base.display_name,

@@ -52,9 +52,9 @@ class CardManifestTests(unittest.TestCase):
             sockets.add(data["socket"])
 
     def test_c_header_and_python_data_agree(self):
-        header = (
-            REPO_ROOT / "tools" / "libeverlive-core" / "everlive_card_registry.h"
-        ).read_text(encoding="utf-8")
+        header = (REPO_ROOT / "tools" / "libeverlive-core" / "everlive_card_registry.h").read_text(
+            encoding="utf-8"
+        )
         c_slugs = set(re.findall(r'\.model_slug\s*=\s*"([^"]+)"', header))
         py_slugs = {m["slug"] for m in card_profile_data.CARD_MANIFESTS}
         self.assertEqual(c_slugs, py_slugs)
@@ -145,12 +145,8 @@ class CardManifestTests(unittest.TestCase):
         )
         fake_proc = mock.Mock(returncode=0, stdout=fake_stdout)
         with (
-            mock.patch.object(
-                card_profile.shutil, "which", return_value="/usr/bin/everlive-ctl"
-            ),
-            mock.patch.object(
-                card_profile.subprocess, "run", return_value=fake_proc
-            ) as run_mock,
+            mock.patch.object(card_profile.shutil, "which", return_value="/usr/bin/everlive-ctl"),
+            mock.patch.object(card_profile.subprocess, "run", return_value=fake_proc) as run_mock,
         ):
             first = card_profile.detect_capture_cards()
             second = card_profile.detect_capture_cards()
