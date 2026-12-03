@@ -49,7 +49,7 @@
 #include "hws_ipc.h"
 #include "everlive_ipc.h"
 #include "hws_log.h"
-#include "hws_nosignal.h"
+#include "everlive_nosignal.h"
 #include "hws_user_regs.h"
 #include "everlive_v4l2out.h"
 
@@ -72,7 +72,7 @@ static const char *const kOsdPosNames[] = { "top", "bottom" };
 
 static volatile sig_atomic_t g_quit;
 static struct hws_capture *g_cap;
-static struct hws_no_signal g_nosignal = { .lock = PTHREAD_MUTEX_INITIALIZER };
+static struct everlive_no_signal g_nosignal = { .lock = PTHREAD_MUTEX_INITIALIZER };
 
 static bool g_headless;
 static bool g_fullscreen;
@@ -321,13 +321,16 @@ static void *output_thread(void *arg)
 			if (st.signal)
 				continue;
 			last_standby = now_us();
-			if (hws_no_signal_ensure(&g_nosignal, HWS_NO_SIGNAL_DEFAULT_WIDTH,
-						 HWS_NO_SIGNAL_DEFAULT_HEIGHT) < 0)
+			if (everlive_no_signal_ensure(&g_nosignal,
+						      EVERLIVE_NO_SIGNAL_DEFAULT_WIDTH,
+						      EVERLIVE_NO_SIGNAL_DEFAULT_HEIGHT) < 0)
 				continue;
-			pix = hws_no_signal_frame(&g_nosignal, &bytes);
+			pix = everlive_no_signal_frame(&g_nosignal, &bytes);
 			if (pix)
-				output_publish(pix, bytes, hws_no_signal_width(&g_nosignal),
-					       hws_no_signal_height(&g_nosignal), true);
+				output_publish(pix, bytes,
+					       everlive_no_signal_width(&g_nosignal),
+					       everlive_no_signal_height(&g_nosignal),
+					       true);
 		}
 	}
 	hws_capture_release(g_cap, CONSUMER_OUTPUT);
@@ -1801,12 +1804,13 @@ static void run_window(void)
 
 			hws_capture_get_status(g_cap, &cs);
 			if (!cs.signal && !tex_nosignal &&
-			    hws_no_signal_ensure(&g_nosignal, HWS_NO_SIGNAL_DEFAULT_WIDTH,
-						 HWS_NO_SIGNAL_DEFAULT_HEIGHT) == 0) {
+			    everlive_no_signal_ensure(&g_nosignal,
+						      EVERLIVE_NO_SIGNAL_DEFAULT_WIDTH,
+						      EVERLIVE_NO_SIGNAL_DEFAULT_HEIGHT) == 0) {
 				size_t bytes;
-				const void *pix = hws_no_signal_frame(&g_nosignal, &bytes);
-				unsigned int w = hws_no_signal_width(&g_nosignal);
-				unsigned int h = hws_no_signal_height(&g_nosignal);
+				const void *pix = everlive_no_signal_frame(&g_nosignal, &bytes);
+				unsigned int w = everlive_no_signal_width(&g_nosignal);
+				unsigned int h = everlive_no_signal_height(&g_nosignal);
 
 				if (tex)
 					SDL_DestroyTexture(tex);
@@ -2140,6 +2144,6 @@ int main(int argc, char **argv)
 		SDL_CloseAudioDevice(g_audio_dev);
 	SDL_Quit();
 #endif
-	hws_no_signal_destroy(&g_nosignal);
+	everlive_no_signal_destroy(&g_nosignal);
 	return 0;
 }

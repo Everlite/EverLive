@@ -24,7 +24,7 @@
 #include "gc573_user_video.h"
 #include "gc573_user_audio.h"
 #include "gc573_user_bitstream.h"
-#include "gc573_user_nosignal.h"
+#include "everlive_nosignal.h"
 #include "gc573_user_ipc.h"
 #include "everlive_ipc.h"
 #include "everlive_audio_tap.h"
@@ -3669,7 +3669,7 @@ static void *v4l2_pump_thread(void *arg)
 #define STANDBY_INTERVAL_MS	33U
 
 struct standby_state {
-	struct gc573_no_signal frame;
+	struct everlive_no_signal frame;
 	SDL_Texture *texture;
 	uint64_t next_push_ms;
 	uint64_t pushes;
@@ -3710,8 +3710,8 @@ static void standby_geometry(const struct everlive_v4l2out *sink, unsigned int *
 		return;
 	}
 
-	*width = GC573_NO_SIGNAL_DEFAULT_WIDTH;
-	*height = GC573_NO_SIGNAL_DEFAULT_HEIGHT;
+	*width = EVERLIVE_NO_SIGNAL_DEFAULT_WIDTH;
+	*height = EVERLIVE_NO_SIGNAL_DEFAULT_HEIGHT;
 }
 
 /*
@@ -3746,10 +3746,10 @@ static void standby_present(SDL_Window *window, SDL_Renderer *renderer,
 		SDL_SetWindowTitle(window, title);
 
 	standby_geometry(sink, &width, &height);
-	if (gc573_no_signal_ensure(&g_standby->frame, width, height) < 0)
+	if (everlive_no_signal_ensure(&g_standby->frame, width, height) < 0)
 		return;
 
-	frame = gc573_no_signal_frame(&g_standby->frame, &bytes);
+	frame = everlive_no_signal_frame(&g_standby->frame, &bytes);
 	if (!frame || !bytes)
 		return;
 
@@ -8907,7 +8907,7 @@ int main(int argc, char *argv[])
 			SDL_DestroyTexture(standby.texture);
 			standby.texture = NULL;
 		}
-		gc573_no_signal_destroy(&standby.frame);
+		everlive_no_signal_destroy(&standby.frame);
 		framegen_teardown();
 		run_teardown_trace(&ctx, &video, video_ready, window, renderer,
 				   texture);
@@ -8956,7 +8956,7 @@ int main(int argc, char *argv[])
 		gc573_user_video_cleanup(&video);
 	if (standby.texture)
 		SDL_DestroyTexture(standby.texture);
-	gc573_no_signal_destroy(&standby.frame);
+	everlive_no_signal_destroy(&standby.frame);
 	osd_destroy();
 	help_destroy();
 	/* preview_stop() has joined the capture thread, so the teardown is safe. */
