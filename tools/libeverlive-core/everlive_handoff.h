@@ -33,13 +33,17 @@
 #ifndef EVERLIVE_HANDOFF_H
 #define EVERLIVE_HANDOFF_H
 
+#include <pthread.h>
 #include <stdbool.h>
 #include <stddef.h>
+#include <sys/types.h>
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
+#define EVERLIVE_HANDOFF_CARD_ID_MAX	64
+#define EVERLIVE_HANDOFF_MAX_WATCHERS	8
 #define EVERLIVE_HANDOFF_STATE_NAME	"everlive.paused"
 
 enum everlive_handoff_role {
@@ -65,11 +69,59 @@ struct everlive_handoff_peer {
  */
 typedef void (*everlive_handoff_cb)(void *user);
 
+/* Per-card holder state; callers must treat fields as private. */
+struct everlive_handoff {
+	pthread_mutex_t lock;
+	bool initialized;
+	pthread_t thread;
+	bool thread_running;
+	int listen_fd;
+	int wake_fd;
+	int role;
+	char card_id[EVERLIVE_HANDOFF_CARD_ID_MAX];
+	bool have_node;
+	bool node_any;
+	bool node_group;
+	gid_t node_gid;
+	everlive_handoff_cb cb;
+	void *user;
+	int pending_fd;
+	struct everlive_handoff_peer pending_peer;
+	int watchers[EVERLIVE_HANDOFF_MAX_WATCHERS];
+	unsigned int nr_watchers;
+};
+
 /* ---- Holder side ------------------------------------------------------ */
 
 /**
- * everlive_handoff_serve - Start answering handoff requests for a card
+ * everlive_handoff_init - Initialise a per-card handoff handle
+ * @h: Handle to initialise
  * @card_id: Stable card identifier (PCI BDF)
+ *
+ * Returns 0, -EINVAL for invalid arguments, or -ENAMETOOLONG if @card_id
+ * exceeds the socket or buffer limit.
+ */
+int everlive_handoff_init(struct everlive_handoff *h, const char *card_id);
+
+/**
+ * everlive_handoff_destroy - Stop serving and release handle resources
+ * @h: Handle previously passed to everlive_handoff_init()
+ *
+ * Safe to call on an uninitialised or already-destroyed handle, or NULL.
+ */
+void everlive_handoff_destroy(struct everlive_handoff *h);
+
+/**
+ * everlive_handoff_card_id - Return the card identifier bound to @h
+ * @h: Initialised handoff handle
+ *
+ * Returns the NUL-terminated card id, or NULL when @h is NULL/uninitialised.
+ */
+const char *everlive_handoff_card_id(const struct everlive_handoff *h);
+
+/**
+ * everlive_handoff_serve - Start answering handoff requests for a card
+ * @h: Initialised handoff handle
  * @access_node: Device node whose permissions decide who may ask
  *               (e.g. "/dev/vfio/30"); NULL restricts to the own UID
  * @role: enum everlive_handoff_role
@@ -80,30 +132,34 @@ typedef void (*everlive_handoff_cb)(void *user);
  * the thread keeps retrying once per second.  Returns 0 or a negative errno;
  * a failure only means this process cannot be asked to yield.
  */
-int everlive_handoff_serve(const char *card_id, const char *access_node,
+int everlive_handoff_serve(struct everlive_handoff *h, const char *access_node,
 			   int role, everlive_handoff_cb cb, void *user);
 
 /**
  * everlive_handoff_pending - True once a request has been accepted
+ * @h: Initialised handoff handle
  * @peer: Optional; receives the requester's identity
  */
-bool everlive_handoff_pending(struct everlive_handoff_peer *peer);
+bool everlive_handoff_pending(struct everlive_handoff *h,
+			      struct everlive_handoff_peer *peer);
 
 /**
  * everlive_handoff_release - Tell the requester the card is free
+ * @h: Initialised handoff handle
  *
  * Call after the hardware has been closed.  Frees the socket name for the
  * new holder and returns the connection to the requester (wait on it with
  * everlive_handoff_wait()), or -1 when no request was pending.
  */
-int everlive_handoff_release(void);
+int everlive_handoff_release(struct everlive_handoff *h);
 
 /**
  * everlive_handoff_stop - Stop serving and drop every connection
+ * @h: Initialised handoff handle
  *
  * Safe to call when never started and safe to call twice.
  */
-void everlive_handoff_stop(void);
+void everlive_handoff_stop(struct everlive_handoff *h);
 
 /* ---- Requester side --------------------------------------------------- */
 
@@ -144,13 +200,21 @@ int everlive_handoff_wait(int fd, int timeout_ms);
 /* ---- Paused-state marker for UIs --------------------------------------- */
 
 /*
- * A paused engine publishes <runtime_dir>/everlive.paused so the Control Hub
- * can show who has the card and offer to take it back (SIGUSR1 to @pid).
+ * A paused engine publishes <runtime_dir>/everlive.paused (or
+ * <runtime_dir>/everlive.paused.<card_id> via the _for helpers) so the
+ * Control Hub can show who has the card and offer to take it back (SIGUSR1
+ * to @pid).
  */
 int everlive_handoff_state_path(char *buf, size_t size);
 int everlive_handoff_state_write(const char *card_id,
 				 const struct everlive_handoff_peer *holder);
 void everlive_handoff_state_clear(void);
+
+int everlive_handoff_state_path_for(const char *card_id, char *buf,
+				    size_t size);
+int everlive_handoff_state_write_for(const char *card_id,
+				     const struct everlive_handoff_peer *holder);
+void everlive_handoff_state_clear_for(const char *card_id);
 
 #ifdef __cplusplus
 }

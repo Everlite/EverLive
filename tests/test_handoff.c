@@ -10,6 +10,7 @@
 
 #include <assert.h>
 #include <errno.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdatomic.h>
 #include <stddef.h>
@@ -72,29 +73,38 @@ static pid_t spawn_holder(const char *card, const char *access_node, int role,
 	if (pid != 0)
 		return pid;
 
-	if (everlive_handoff_serve(card, access_node, role, on_request, NULL) < 0)
+	struct everlive_handoff h;
+
+	if (everlive_handoff_init(&h, card) < 0)
 		_exit(2);
+	if (everlive_handoff_serve(&h, access_node, role, on_request, NULL) < 0) {
+		everlive_handoff_destroy(&h);
+		_exit(2);
+	}
 	for (int i = 0;
 	     i < linger_ms / 10 &&
 	     !atomic_load_explicit(&g_requested, memory_order_relaxed); i++)
 		sleep_ms(10);
 	if (!atomic_load_explicit(&g_requested, memory_order_relaxed)) {
-		everlive_handoff_stop();
+		everlive_handoff_destroy(&h);
 		_exit(3);
 	}
 	if (role == EVERLIVE_HANDOFF_ROLE_KEEPER) {
 		/* A keeper yields by exiting; stop the server thread first so
 		 * TSan does not report the intentional process exit as a leak. */
-		everlive_handoff_stop();
+		everlive_handoff_destroy(&h);
 		_exit(0);
 	}
 
 	struct everlive_handoff_peer peer;
 	int fd;
 
-	if (!everlive_handoff_pending(&peer) || peer.uid != getuid())
+	if (!everlive_handoff_pending(&h, &peer) || peer.uid != getuid()) {
+		everlive_handoff_destroy(&h);
 		_exit(5);
-	fd = everlive_handoff_release();
+	}
+	fd = everlive_handoff_release(&h);
+	everlive_handoff_destroy(&h);
 	if (fd < 0)
 		_exit(4);
 	for (int i = 0; i < 500; i++) {
@@ -304,6 +314,7 @@ static socklen_t handoff_test_addr(struct sockaddr_un *addr, const char *card)
  */
 static void test_serve_in_parent(void)
 {
+	struct everlive_handoff h;
 	struct everlive_handoff_peer peer;
 	char card[64];
 	pid_t pid;
@@ -313,7 +324,9 @@ static void test_serve_in_parent(void)
 	printf("[*] Handoff holder served from the test process...\n");
 	card_name(card, sizeof(card), "serve");
 	atomic_store_explicit(&g_requested, false, memory_order_relaxed);
-	assert(everlive_handoff_serve(card, NULL, EVERLIVE_HANDOFF_ROLE_ENGINE,
+	assert(everlive_handoff_init(&h, card) == 0);
+	assert(strcmp(everlive_handoff_card_id(&h), card) == 0);
+	assert(everlive_handoff_serve(&h, NULL, EVERLIVE_HANDOFF_ROLE_ENGINE,
 				      on_request, NULL) == 0);
 
 	pid = fork();
@@ -337,16 +350,16 @@ static void test_serve_in_parent(void)
 		sleep_ms(10);
 	}
 	assert(atomic_load_explicit(&g_requested, memory_order_relaxed));
-	assert(everlive_handoff_pending(&peer));
+	assert(everlive_handoff_pending(&h, &peer));
 	assert(peer.uid == getuid());
 
-	lease = everlive_handoff_release();
+	lease = everlive_handoff_release(&h);
 	assert(lease >= 0);
 	assert(everlive_handoff_wait(lease, 3000) == 1);
 	close(lease);
 
 	assert(reap(pid) == 0);
-	everlive_handoff_stop();
+	everlive_handoff_destroy(&h);
 }
 
 /*
@@ -485,6 +498,315 @@ static void test_state_file(void)
 	assert(rmdir(dir) == 0);
 }
 
+static void test_init_destroy_validation(void)
+{
+	struct everlive_handoff h;
+	struct everlive_handoff uninit = { 0 };
+	char long_id[EVERLIVE_HANDOFF_CARD_ID_MAX + 8];
+	char card[64];
+
+	printf("[*] Handoff handle init/destroy validation...\n");
+	assert(everlive_handoff_init(NULL, "0000:01:00.0") == -EINVAL);
+	assert(everlive_handoff_init(&h, NULL) == -EINVAL);
+	assert(everlive_handoff_init(&h, "") == -EINVAL);
+
+	memset(long_id, 'a', sizeof(long_id) - 1);
+	long_id[sizeof(long_id) - 1] = '\0';
+	assert(everlive_handoff_init(&h, long_id) == -ENAMETOOLONG);
+
+	/* Operations on NULL or zero-initialized handles are safe no-ops/errors. */
+	assert(everlive_handoff_card_id(NULL) == NULL);
+	assert(everlive_handoff_card_id(&uninit) == NULL);
+	assert(everlive_handoff_serve(NULL, NULL, EVERLIVE_HANDOFF_ROLE_ENGINE,
+				      NULL, NULL) == -EINVAL);
+	assert(everlive_handoff_serve(&uninit, NULL,
+				      EVERLIVE_HANDOFF_ROLE_ENGINE,
+				      NULL, NULL) == -EINVAL);
+	assert(!everlive_handoff_pending(NULL, NULL));
+	assert(!everlive_handoff_pending(&uninit, NULL));
+	assert(everlive_handoff_release(NULL) == -1);
+	assert(everlive_handoff_release(&uninit) == -1);
+	everlive_handoff_stop(NULL);
+	everlive_handoff_stop(&uninit);
+	everlive_handoff_destroy(NULL);
+	everlive_handoff_destroy(&uninit);
+
+	card_name(card, sizeof(card), "val");
+	assert(everlive_handoff_init(&h, card) == 0);
+	assert(strcmp(everlive_handoff_card_id(&h), card) == 0);
+	assert(everlive_handoff_serve(&h, NULL, 99, NULL, NULL) == -EINVAL);
+
+	/* Double serve is idempotent; stop allows re-serve on the same handle. */
+	assert(everlive_handoff_serve(&h, NULL, EVERLIVE_HANDOFF_ROLE_ENGINE,
+				      NULL, NULL) == 0);
+	assert(everlive_handoff_serve(&h, NULL, EVERLIVE_HANDOFF_ROLE_ENGINE,
+				      NULL, NULL) == 0);
+	everlive_handoff_stop(&h);
+	assert(everlive_handoff_serve(&h, NULL, EVERLIVE_HANDOFF_ROLE_KEEPER,
+				      NULL, NULL) == 0);
+
+	/* Double destroy is safe and clears card_id. */
+	everlive_handoff_destroy(&h);
+	assert(everlive_handoff_card_id(&h) == NULL);
+	everlive_handoff_destroy(&h);
+}
+
+struct card_slot {
+	atomic_int hits;
+};
+
+static void on_slot_request(void *user)
+{
+	struct card_slot *slot = user;
+
+	atomic_fetch_add_explicit(&slot->hits, 1, memory_order_relaxed);
+}
+
+struct req_thread_args {
+	const char *card;
+	bool resume;
+	int expected_rc;
+	int fd_out;
+};
+
+static void *requester_thread(void *arg)
+{
+	struct req_thread_args *r = arg;
+	struct everlive_handoff_peer holder;
+	int fd;
+	int rc;
+
+	fd = connect_retry(r->card, &holder);
+	assert(fd >= 0);
+	assert(holder.uid == getuid());
+	assert(holder.pid == getpid());
+
+	rc = everlive_handoff_request(fd, r->resume, 3000);
+	assert(rc == r->expected_rc);
+	r->fd_out = fd;
+	return NULL;
+}
+
+static void test_two_handles_same_process(void)
+{
+	struct everlive_handoff ha;
+	struct everlive_handoff hb;
+	struct card_slot slot_a = { 0 };
+	struct card_slot slot_b = { 0 };
+	char card_a[64];
+	char card_b[64];
+	struct everlive_handoff_peer peer;
+	struct req_thread_args req_a;
+	struct req_thread_args req_b;
+	pthread_t ta;
+	pthread_t tb;
+	int watch_b;
+	int lease_a;
+	int lease_b;
+
+	printf("[*] Two handoff handles in one process...\n");
+	card_name(card_a, sizeof(card_a), "multi-a");
+	card_name(card_b, sizeof(card_b), "multi-b");
+
+	assert(everlive_handoff_init(&ha, card_a) == 0);
+	assert(everlive_handoff_init(&hb, card_b) == 0);
+	assert(everlive_handoff_serve(&ha, NULL, EVERLIVE_HANDOFF_ROLE_ENGINE,
+				      on_slot_request, &slot_a) == 0);
+	assert(everlive_handoff_serve(&hb, NULL, EVERLIVE_HANDOFF_ROLE_ENGINE,
+				      on_slot_request, &slot_b) == 0);
+
+	/* Register a resume watcher on card_b; it must stay BUSY while card_a yields. */
+	watch_b = connect_retry(card_b, NULL);
+	assert(watch_b >= 0);
+	assert(everlive_handoff_request(watch_b, true, 3000) == -EBUSY);
+
+	/* Take card_a: only slot_a fires, and card_b stays completely untouched. */
+	req_a = (struct req_thread_args){
+		.card = card_a,
+		.resume = false,
+		.expected_rc = EVERLIVE_HANDOFF_RELEASED,
+		.fd_out = -1,
+	};
+	assert(pthread_create(&ta, NULL, requester_thread, &req_a) == 0);
+
+	for (int i = 0; i < 500; i++) {
+		if (atomic_load_explicit(&slot_a.hits, memory_order_relaxed) > 0)
+			break;
+		sleep_ms(10);
+	}
+	assert(atomic_load_explicit(&slot_a.hits, memory_order_relaxed) == 1);
+	assert(atomic_load_explicit(&slot_b.hits, memory_order_relaxed) == 0);
+	assert(everlive_handoff_pending(&ha, &peer));
+	assert(peer.uid == getuid());
+	assert(!everlive_handoff_pending(&hb, NULL));
+
+	lease_a = everlive_handoff_release(&ha);
+	assert(lease_a >= 0);
+	assert(pthread_join(ta, NULL) == 0);
+	assert(req_a.fd_out >= 0);
+
+	/* card_a's socket name is free; card_b and its watcher are still live. */
+	assert(everlive_handoff_connect(card_a, NULL) == -ENOENT);
+	assert(everlive_handoff_wait(watch_b, 30) == 0);
+
+	close(req_a.fd_out);
+	assert(everlive_handoff_wait(lease_a, 3000) == 1);
+	close(lease_a);
+
+	/* Now take card_b: only slot_b fires, and watch_b sees EOF on release. */
+	req_b = (struct req_thread_args){
+		.card = card_b,
+		.resume = false,
+		.expected_rc = EVERLIVE_HANDOFF_RELEASED,
+		.fd_out = -1,
+	};
+	assert(pthread_create(&tb, NULL, requester_thread, &req_b) == 0);
+
+	for (int i = 0; i < 500; i++) {
+		if (atomic_load_explicit(&slot_b.hits, memory_order_relaxed) > 0)
+			break;
+		sleep_ms(10);
+	}
+	assert(atomic_load_explicit(&slot_b.hits, memory_order_relaxed) == 1);
+	assert(everlive_handoff_pending(&hb, NULL));
+
+	lease_b = everlive_handoff_release(&hb);
+	assert(lease_b >= 0);
+	assert(pthread_join(tb, NULL) == 0);
+	assert(req_b.fd_out >= 0);
+	assert(everlive_handoff_wait(watch_b, 3000) == 1);
+	close(watch_b);
+	close(req_b.fd_out);
+	assert(everlive_handoff_wait(lease_b, 3000) == 1);
+	close(lease_b);
+
+	/*
+	 * Re-serve both handles simultaneously with mixed roles (card_a as
+	 * ENGINE, card_b as KEEPER) and hand off both concurrently.
+	 */
+	atomic_store_explicit(&slot_a.hits, 0, memory_order_relaxed);
+	atomic_store_explicit(&slot_b.hits, 0, memory_order_relaxed);
+	assert(everlive_handoff_serve(&ha, NULL, EVERLIVE_HANDOFF_ROLE_ENGINE,
+				      on_slot_request, &slot_a) == 0);
+	assert(everlive_handoff_serve(&hb, NULL, EVERLIVE_HANDOFF_ROLE_KEEPER,
+				      on_slot_request, &slot_b) == 0);
+
+	req_a = (struct req_thread_args){
+		.card = card_a,
+		.resume = false,
+		.expected_rc = EVERLIVE_HANDOFF_RELEASED,
+		.fd_out = -1,
+	};
+	req_b = (struct req_thread_args){
+		.card = card_b,
+		.resume = true,
+		.expected_rc = EVERLIVE_HANDOFF_GONE,
+		.fd_out = -1,
+	};
+	assert(pthread_create(&ta, NULL, requester_thread, &req_a) == 0);
+	assert(pthread_create(&tb, NULL, requester_thread, &req_b) == 0);
+
+	for (int i = 0; i < 500; i++) {
+		if (atomic_load_explicit(&slot_a.hits, memory_order_relaxed) > 0 &&
+		    atomic_load_explicit(&slot_b.hits, memory_order_relaxed) > 0)
+			break;
+		sleep_ms(10);
+	}
+	assert(atomic_load_explicit(&slot_a.hits, memory_order_relaxed) == 1);
+	assert(atomic_load_explicit(&slot_b.hits, memory_order_relaxed) == 1);
+
+	lease_a = everlive_handoff_release(&ha);
+	assert(lease_a >= 0);
+	everlive_handoff_stop(&hb);
+
+	assert(pthread_join(ta, NULL) == 0);
+	assert(pthread_join(tb, NULL) == 0);
+	close(req_a.fd_out);
+	close(req_b.fd_out);
+	assert(everlive_handoff_wait(lease_a, 3000) == 1);
+	close(lease_a);
+
+	everlive_handoff_destroy(&ha);
+	everlive_handoff_destroy(&hb);
+}
+
+static void test_per_card_state_files(void)
+{
+	struct everlive_handoff_peer alice = { .uid = 1001, .pid = 1 };
+	struct everlive_handoff_peer bob = { .uid = 1002, .pid = 2 };
+	char dir[] = "/tmp/everlive-handoff-multi-XXXXXX";
+	char def_path[256];
+	char path_null[256];
+	char path_empty[256];
+	char path_a[256];
+	char path_b[256];
+	char line[128];
+	bool saw_holder;
+	FILE *f;
+
+	printf("[*] Per-card paused-state marker files...\n");
+	assert(mkdtemp(dir) != NULL);
+	setenv("XDG_RUNTIME_DIR", dir, 1);
+
+	snprintf(alice.name, sizeof(alice.name), "alice");
+	snprintf(bob.name, sizeof(bob.name), "bob");
+
+	assert(everlive_handoff_state_path(def_path, sizeof(def_path)) == 0);
+	assert(everlive_handoff_state_path_for(NULL, path_null,
+					       sizeof(path_null)) == 0);
+	assert(everlive_handoff_state_path_for("", path_empty,
+					       sizeof(path_empty)) == 0);
+	assert(strcmp(def_path, path_null) == 0);
+	assert(strcmp(def_path, path_empty) == 0);
+
+	assert(everlive_handoff_state_path_for("0000:01:00.0", path_a,
+					       sizeof(path_a)) == 0);
+	assert(everlive_handoff_state_path_for("0000:02:00.0", path_b,
+					       sizeof(path_b)) == 0);
+	assert(strcmp(path_a, path_b) != 0);
+	assert(strcmp(path_a, def_path) != 0);
+
+	assert(everlive_handoff_state_path_for("../x", path_a,
+					       sizeof(path_a)) == -EINVAL);
+	assert(everlive_handoff_state_path_for("a/b", path_a,
+					       sizeof(path_a)) == -EINVAL);
+	assert(everlive_handoff_state_path_for(".", path_a,
+					       sizeof(path_a)) == -EINVAL);
+	assert(everlive_handoff_state_path_for("..", path_a,
+					       sizeof(path_a)) == -EINVAL);
+
+	assert(everlive_handoff_state_write_for("0000:01:00.0", &alice) == 0);
+	assert(everlive_handoff_state_write_for("0000:02:00.0", &bob) == 0);
+
+	f = fopen(path_a, "r");
+	assert(f != NULL);
+	saw_holder = false;
+	while (fgets(line, sizeof(line), f)) {
+		if (strcmp(line, "holder=alice\n") == 0)
+			saw_holder = true;
+	}
+	fclose(f);
+	assert(saw_holder);
+
+	f = fopen(path_b, "r");
+	assert(f != NULL);
+	saw_holder = false;
+	while (fgets(line, sizeof(line), f)) {
+		if (strcmp(line, "holder=bob\n") == 0)
+			saw_holder = true;
+	}
+	fclose(f);
+	assert(saw_holder);
+
+	everlive_handoff_state_clear_for("0000:01:00.0");
+	assert(access(path_a, F_OK) != 0);
+	assert(access(path_b, F_OK) == 0);
+
+	everlive_handoff_state_clear_for("0000:02:00.0");
+	assert(access(path_b, F_OK) != 0);
+	assert(rmdir(dir) == 0);
+}
+
 int main(void)
 {
 	signal(SIGPIPE, SIG_IGN);
@@ -499,6 +821,9 @@ int main(void)
 	test_serve_in_parent();
 	test_rebind_after_busy_name();
 	test_state_file();
+	test_init_destroy_validation();
+	test_two_handles_same_process();
+	test_per_card_state_files();
 
 	printf("test_handoff: OK\n");
 	return 0;

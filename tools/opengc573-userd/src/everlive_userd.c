@@ -293,6 +293,7 @@ int main(int argc, char *argv[])
 	printf("[everlive-userd] Initializing GC573 Userspace Hardware Controller...\n");
 
 	struct gc573_vfio_ctx ctx;
+	struct everlive_handoff handoff = { 0 };
 	memset(&ctx, 0, sizeof(ctx));
 	ctx.container_fd = -1;
 	ctx.group_fd = -1;
@@ -337,9 +338,11 @@ int main(int argc, char *argv[])
 		if (gc573_vfio_resolve(pci_addr, card_id, sizeof(card_id),
 				       &group) == 0 && group >= 0) {
 			snprintf(node, sizeof(node), "/dev/vfio/%d", group);
-			(void)everlive_handoff_serve(card_id, node,
-						     EVERLIVE_HANDOFF_ROLE_KEEPER,
-						     handoff_request_cb, NULL);
+			if (everlive_handoff_init(&handoff, card_id) == 0 &&
+			    everlive_handoff_serve(&handoff, node,
+						   EVERLIVE_HANDOFF_ROLE_KEEPER,
+						   handoff_request_cb, NULL) < 0)
+				everlive_handoff_destroy(&handoff);
 		}
 	}
 
@@ -385,9 +388,10 @@ int main(int argc, char *argv[])
 		}
 	}
 
-	if (everlive_handoff_pending(NULL))
+	if (everlive_handoff_pending(&handoff, NULL))
 		printf("\n[everlive-userd] Releasing the card for another user...\n");
 	printf("\n[everlive-userd] Shutting down...\n");
 	gc573_vfio_cleanup(&ctx);
+	everlive_handoff_destroy(&handoff);
 	return 0;
 }
