@@ -72,6 +72,7 @@ tests/test_gc573_edid
 tests/test_osd_utf8
 tests/test_sigpipe
 tests/test_doctor
+tests/test_nosignal
 
 # libFuzzer harness binaries and transient artifacts.  Keep the sources and
 # the committed corpora/regressions tracked.
