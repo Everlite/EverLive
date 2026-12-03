@@ -27,7 +27,7 @@
 #include "gc573_user_nosignal.h"
 #include "gc573_user_ipc.h"
 #include "everlive_ipc.h"
-#include "gc573_user_audio_tap.h"
+#include "everlive_audio_tap.h"
 #include "gc573_user_hdr.h"
 #include "gc573_user_framegen.h"
 #include "gc573_camera.h"
@@ -781,7 +781,7 @@ static void print_usage(const char *prog)
 	printf("  --no-ipc          Do not open the control socket.\n");
 	printf("  --audio-tap [NAME] Mirror the mixed audio into a PipeWire sink\n");
 	printf("                    (default: %s).\n",
-	       GC573_AUDIO_TAP_DEFAULT);
+	       EVERLIVE_AUDIO_TAP_DEFAULT);
 	printf("                    Add 'Monitor of EverLive Capture Audio' in OBS.\n");
 	printf("  --audio-channels MODE  Playback layout: auto|stereo|5.1|7.1\n");
 	printf("                    (default: auto = follow the HDMI source; 5.1/7.1\n");
@@ -4706,7 +4706,7 @@ static int audio_open_device(struct audio_playback *playback,
 	playback->bytes_per_frame =
 		(sample_bits > 16 ? 4U : 2U) * have.channels;
 	playback->primed = false;
-	gc573_audio_tap_set_format((unsigned int)playback->rate,
+	everlive_audio_tap_set_format((unsigned int)playback->rate,
 				   playback->channels);
 	/* Stay paused until audio_queue_pcm_bytes() has built the cushion. */
 	SDL_PauseAudioDevice(playback->dev, 1);
@@ -5354,7 +5354,7 @@ static void audio_queue_pcm_bytes(struct audio_stream *as, const void *data,
 	 * Mirror exactly what SDL is about to play.  The tap normalises to S16
 	 * and never feeds back into the playback path.
 	 */
-	gc573_audio_tap_write(data, bytes, (unsigned int)playback->bits);
+	everlive_audio_tap_write(data, bytes, (unsigned int)playback->bits);
 
 	if (SDL_QueueAudio(playback->dev, data, (Uint32)bytes) < 0) {
 		if (!playback->queue_error_reported) {
@@ -7790,7 +7790,7 @@ int main(int argc, char *argv[])
 			if (i + 1 < argc && argv[i + 1][0] != '-')
 				audio_tap_node = argv[++i];
 			else
-				audio_tap_node = GC573_AUDIO_TAP_DEFAULT;
+				audio_tap_node = EVERLIVE_AUDIO_TAP_DEFAULT;
 		} else if (strncmp(argv[i], "--audio-tap=", 12) == 0) {
 			audio_tap_node = argv[i] + 12;
 		} else if (strcmp(argv[i], "--audio-channels") == 0 &&
@@ -8273,7 +8273,7 @@ int main(int argc, char *argv[])
 	}
 
 	if (audio_tap_node) {
-		int tap_ret = gc573_audio_tap_start(audio_tap_node);
+		int tap_ret = everlive_audio_tap_start(audio_tap_node);
 
 		if (tap_ret < 0)
 			pr_warn("Audio tap unavailable (%s); continuing without it",
@@ -9590,7 +9590,7 @@ int main(int argc, char *argv[])
 	/* Drop the control socket before the long teardown so the Control Hub
 	 * notices within one poll interval that the session ended. */
 	gc573_ipc_stop();
-	gc573_audio_tap_stop();
+	everlive_audio_tap_stop();
 
 	if (g_trace_requested && ctx.bar0) {
 		v4l2_pump_stop();
