@@ -51,7 +51,7 @@
 #include "everlive_log.h"
 #include "everlive_nosignal.h"
 #include "hws_user_regs.h"
-#include "hws_v4l2out.h"
+#include "everlive_v4l2out.h"
 
 #ifndef HWS_ENGINE_VERSION
 #define HWS_ENGINE_VERSION "1.0.0"
@@ -99,7 +99,7 @@ static pthread_mutex_t g_v4l2_lock = PTHREAD_MUTEX_INITIALIZER;
 static char g_v4l2_path[64];
 static bool g_v4l2_enabled;
 static bool g_v4l2_dirty;
-static struct hws_v4l2out g_v4l2 = { .fd = -1 };
+static struct everlive_v4l2out g_v4l2 = { .fd = -1 };
 
 static bool g_camera = true;
 
@@ -282,9 +282,9 @@ static void output_apply_v4l2_config(void)
 	snprintf(path, sizeof(path), "%s", g_v4l2_path);
 	pthread_mutex_unlock(&g_v4l2_lock);
 
-	hws_v4l2out_close(&g_v4l2);
+	everlive_v4l2out_close(&g_v4l2);
 	if (enabled && path[0])
-		hws_v4l2out_open(&g_v4l2, path);
+		everlive_v4l2out_open(&g_v4l2, path);
 }
 
 static void output_publish(const uint8_t *frame, size_t bytes, unsigned int w,
@@ -293,7 +293,7 @@ static void output_publish(const uint8_t *frame, size_t bytes, unsigned int w,
 	if (hws_camera_active())
 		hws_camera_publish(frame, bytes, w, h, no_signal);
 	if (g_v4l2.fd >= 0)
-		hws_v4l2out_write(&g_v4l2, frame, w, h);
+		everlive_v4l2out_write(&g_v4l2, frame, bytes, w, h);
 }
 
 static void *output_thread(void *arg)
@@ -525,8 +525,8 @@ static void publish_stats(int win_w, int win_h)
 	snprintf(st.v4l2_path, sizeof(st.v4l2_path), "%s", g_v4l2_enabled ? g_v4l2_path : "");
 	pthread_mutex_unlock(&g_v4l2_lock);
 	st.v4l2_configured = g_v4l2.configured;
-	st.v4l2_width = g_v4l2.out_w;
-	st.v4l2_height = g_v4l2.out_h;
+	st.v4l2_width = g_v4l2.width;
+	st.v4l2_height = g_v4l2.height;
 	st.v4l2_frames = g_v4l2.frames;
 	st.v4l2_dropped = g_v4l2.dropped;
 	st.osd_enabled = g_osd;
@@ -2135,7 +2135,7 @@ int main(int argc, char **argv)
 	pthread_join(out_thread, NULL);
 	hws_capture_stop(g_cap);
 	hws_camera_stop();
-	hws_v4l2out_close(&g_v4l2);
+	everlive_v4l2out_close(&g_v4l2);
 	everlive_audio_tap_stop();
 	if (use_ipc)
 		hws_ipc_stop();
