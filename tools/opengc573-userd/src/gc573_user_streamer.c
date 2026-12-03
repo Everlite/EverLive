@@ -1333,7 +1333,7 @@ static int compute_output_and_buffers(
 	reported_height = 0;
 	reported_need = 0;
 
-	if (budget == SIZE_MAX) {
+	if (budget == SIZE_MAX || buffer_cost == 0) {
 		buffers = target;
 	} else {
 		buffers = (unsigned int)(budget / buffer_cost);
