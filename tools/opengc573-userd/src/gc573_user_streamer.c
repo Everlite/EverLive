@@ -24,14 +24,15 @@
 #include "gc573_user_video.h"
 #include "gc573_user_audio.h"
 #include "gc573_user_bitstream.h"
-#include "gc573_user_nosignal.h"
+#include "everlive_nosignal.h"
 #include "gc573_user_ipc.h"
 #include "everlive_ipc.h"
-#include "gc573_user_audio_tap.h"
+#include "everlive_audio_tap.h"
+#include "everlive_v4l2out.h"
 #include "gc573_user_hdr.h"
 #include "gc573_user_framegen.h"
 #include "gc573_camera.h"
-#include "gc573_user_log.h"
+#include "everlive_log.h"
 #include "everlive_osd.h"
 #include "everlive_handoff.h"
 #include <SDL2/SDL.h>
@@ -781,7 +782,7 @@ static void print_usage(const char *prog)
 	printf("  --no-ipc          Do not open the control socket.\n");
 	printf("  --audio-tap [NAME] Mirror the mixed audio into a PipeWire sink\n");
 	printf("                    (default: %s).\n",
-	       GC573_AUDIO_TAP_DEFAULT);
+	       EVERLIVE_AUDIO_TAP_DEFAULT);
 	printf("                    Add 'Monitor of EverLive Capture Audio' in OBS.\n");
 	printf("  --audio-channels MODE  Playback layout: auto|stereo|5.1|7.1\n");
 	printf("                    (default: auto = follow the HDMI source; 5.1/7.1\n");
@@ -1332,7 +1333,7 @@ static int compute_output_and_buffers(
 	reported_height = 0;
 	reported_need = 0;
 
-	if (budget == SIZE_MAX) {
+	if (budget == SIZE_MAX || buffer_cost == 0) {
 		buffers = target;
 	} else {
 		buffers = (unsigned int)(budget / buffer_cost);
@@ -3504,50 +3505,7 @@ static void preview_release(int handle)
 	pthread_mutex_unlock(&g_preview.lock);
 }
 
-/*
- * v4l2loopback output sink.  Frames are pushed with write(), so the device
- * appears as a normal V4L2 capture source (OBS, Discord, browsers, ffmpeg)
- * independently of the host display resolution.  The fd is non-blocking: if
- * no consumer drains the loopback device, frames are dropped instead of
- * stalling the render or DMA path.
- */
-struct v4l2_sink {
-	int fd;
-	char path[PATH_MAX];
-	/* Geometry the loopback node currently accepts from the writer. */
-	unsigned int width;
-	unsigned int height;
-	size_t frame_bytes;
-	/*
-	 * Geometry the capture engine would like to publish.  While a reader
-	 * (OBS) holds its own format, VIDIOC_TRY_FMT/S_FMT report (or silently
-	 * grant) that format instead, so it becomes the write geometry and every
-	 * frame is rescaled into it.
-	 */
-	unsigned int target_width;
-	unsigned int target_height;
-	unsigned int target_colorspace;
-	uint64_t last_retry_ms;
-	uint64_t last_upgrade_ms;
-	bool configured;
-	bool scaled;
-	bool format_warned;
-	bool write_error_reported;
-	bool reopen_error_reported;
-	/* YUYV rescale fallback for a reader-locked geometry. */
-	struct SwsContext *sws;
-	uint8_t *scale_buf;
-	size_t scale_bytes;
-	uint64_t frames;
-	uint64_t dropped;
-};
-
-/* Re-attempt a refused format negotiation at most four times per second. */
-#define V4L2_SINK_RETRY_MS	250U
-/* Retry the native mode this often while a reader holds another geometry. */
-#define V4L2_SINK_UPGRADE_MS	2000U
-
-static enum v4l2_colorspace v4l2_colorspace_for_signal(
+static unsigned int v4l2_colorspace_for_signal(
 				const struct gc573_user_video_signal *sig)
 {
 	if (sig && sig->colorimetry == GC573_USER_COLORIMETRY_BT2020)
@@ -3559,665 +3517,6 @@ static enum v4l2_colorspace v4l2_colorspace_for_signal(
 	return V4L2_COLORSPACE_SRGB;
 }
 
-static int v4l2_sink_open(struct v4l2_sink *sink, const char *path)
-{
-	memset(sink, 0, sizeof(*sink));
-	sink->fd = -1;
-	sink->target_colorspace = V4L2_COLORSPACE_SRGB;
-
-	if (!path || !*path)
-		return -EINVAL;
-
-	snprintf(sink->path, sizeof(sink->path), "%s", path);
-	sink->fd = open(path, O_RDWR | O_NONBLOCK | O_CLOEXEC);
-	if (sink->fd < 0) {
-		pr_err("V4L2 sink: cannot open %s: %s", path, strerror(errno));
-		return -errno;
-	}
-
-	pr_info("V4L2 sink: %s opened", path);
-	return 0;
-}
-
-/*
- * Reopen the loopback node.  A fresh writer fd drops stale loopback state
- * left behind by a failed renegotiation, and lets the retry path recover when
- * the node was temporarily unavailable.
- */
-static int v4l2_sink_reopen(struct v4l2_sink *sink)
-{
-	int fd;
-
-	if (!sink || !sink->path[0])
-		return -EINVAL;
-
-	/* A new fd starts without any negotiated format. */
-	sink->configured = false;
-
-	if (sink->fd >= 0) {
-		close(sink->fd);
-		sink->fd = -1;
-	}
-
-	fd = open(sink->path, O_RDWR | O_NONBLOCK | O_CLOEXEC);
-	if (fd < 0) {
-		if (!sink->reopen_error_reported) {
-			pr_warn("V4L2 sink: cannot reopen %s: %s",
-				sink->path, strerror(errno));
-			sink->reopen_error_reported = true;
-		}
-		return -errno;
-	}
-
-	sink->fd = fd;
-	sink->reopen_error_reported = false;
-	return 0;
-}
-
-/*
- * Build the YUYV pixel format the capture engine wants to publish.
- * VIDIOC_S_FMT and VIDIOC_TRY_FMT both rewrite the structure with what the
- * driver actually grants, which is how a reader-locked mode is detected.
- */
-static void v4l2_fill_pix_format(struct v4l2_format *fmt, unsigned int width,
-				 unsigned int height, unsigned int colorspace)
-{
-	memset(fmt, 0, sizeof(*fmt));
-	fmt->type = V4L2_BUF_TYPE_VIDEO_OUTPUT;
-	fmt->fmt.pix.width = width;
-	fmt->fmt.pix.height = height;
-	fmt->fmt.pix.pixelformat = V4L2_PIX_FMT_YUYV;
-	fmt->fmt.pix.bytesperline = width * 2U;
-	fmt->fmt.pix.sizeimage = (uint32_t)((size_t)width * height * 2U);
-	fmt->fmt.pix.field = V4L2_FIELD_NONE;
-	fmt->fmt.pix.colorspace = colorspace;
-}
-
-static void v4l2_fourcc_str(uint32_t fourcc, char out[5])
-{
-	out[0] = (char)(fourcc & 0xffU);
-	out[1] = (char)((fourcc >> 8) & 0xffU);
-	out[2] = (char)((fourcc >> 16) & 0xffU);
-	out[3] = (char)((fourcc >> 24) & 0xffU);
-	out[4] = '\0';
-	for (unsigned int i = 0; i < 4; i++) {
-		if (!isprint((unsigned char)out[i]))
-			out[i] = '?';
-	}
-}
-
-/*
- * Ask the driver what it would grant for the native mode, without changing
- * anything.  While a reader owns the format, v4l2loopback answers with the
- * locked mode instead of the requested one (format token / keep_format);
- * older releases reject the request with -EBUSY instead.  Either way this is
- * the authoritative, side-effect-free probe.
- *
- * Returns 0 and the granted format, or -errno when nothing usable came back.
- */
-static int v4l2_try_format(int fd, unsigned int width, unsigned int height,
-			   unsigned int colorspace, struct v4l2_pix_format *out)
-{
-	struct v4l2_format fmt;
-
-	v4l2_fill_pix_format(&fmt, width, height, colorspace);
-	if (ioctl(fd, VIDIOC_TRY_FMT, &fmt) < 0)
-		return -errno;
-	if (!fmt.fmt.pix.width || !fmt.fmt.pix.height)
-		return -EINVAL;
-	*out = fmt.fmt.pix;
-	return 0;
-}
-
-/* Current device format (the reader's, once it holds the format token). */
-static int v4l2_current_format(int fd, struct v4l2_pix_format *out)
-{
-	struct v4l2_format fmt;
-
-	memset(&fmt, 0, sizeof(fmt));
-	fmt.type = V4L2_BUF_TYPE_VIDEO_OUTPUT;
-	if (ioctl(fd, VIDIOC_G_FMT, &fmt) < 0)
-		return -errno;
-	if (!fmt.fmt.pix.width || !fmt.fmt.pix.height)
-		return -EINVAL;
-	*out = fmt.fmt.pix;
-	return 0;
-}
-
-/*
- * P2-3 / #103: read a short v4l2loopback sysfs attribute.  Callers hold
- * g_v4l2_lock so the sink path cannot change underneath them; the reads are
- * bounded (<=64 bytes) and never block for long, but clang's analyzer flags
- * any read() under a mutex.  Model an immediate failure for the analyzer so
- * the check stays useful for real blocking I/O elsewhere.
- */
-static ssize_t v4l2_sysfs_read(int fd, char *buf, size_t len)
-{
-#ifdef __clang_analyzer__
-	(void)fd;
-	(void)buf;
-	(void)len;
-	return -1;
-#else
-	return read(fd, buf, len);
-#endif
-}
-
-/*
- * Last resort for drivers that keep G_FMT/TRY_FMT at the requested values
- * although a reader holds the link: v4l2loopback exports the live format as
- * "FOURCC:WxH@fps" through sysfs.  An empty file means "no owner, no
- * format", i.e. nothing is locked.
- */
-static int v4l2_sysfs_format(const char *device, struct v4l2_pix_format *out)
-{
-	const char *name;
-	char path[PATH_MAX];
-	char buf[64];
-	char fourcc[5] = { 0 };
-	unsigned int w = 0, h = 0;
-	ssize_t n;
-	int fd;
-
-	if (!device || !out)
-		return -EINVAL;
-	name = strrchr(device, '/');
-	name = name ? name + 1 : device;
-	if (!*name)
-		return -EINVAL;
-	if (snprintf(path, sizeof(path),
-		     "/sys/class/video4linux/%s/format", name) >= (int)sizeof(path))
-		return -EINVAL;
-
-	fd = open(path, O_RDONLY | O_CLOEXEC);
-	if (fd < 0)
-		return -errno;
-	n = v4l2_sysfs_read(fd, buf, sizeof(buf) - 1);
-	close(fd);
-	if (n <= 0)
-		return -ENODATA;
-	buf[n] = '\0';
-	if (sscanf(buf, "%4s:%ux%u", fourcc, &w, &h) != 3 || !w || !h)
-		return -EINVAL;
-
-	memset(out, 0, sizeof(*out));
-	out->width = w;
-	out->height = h;
-	out->bytesperline = w * 2U;
-	out->sizeimage = (uint32_t)((size_t)w * h * 2U);
-	out->pixelformat = v4l2_fourcc(fourcc[0], fourcc[1], fourcc[2],
-				       fourcc[3]);
-	return 0;
-}
-
-/*
- * Does a capture consumer currently own the loopback node?
- *
- * v4l2loopback exports its live state through sysfs.  "capture" means a
- * capture application (OBS) has buffers allocated, so the writer must not
- * churn its fd: the reader's format survives a writer reopen and S_FMT still
- * fails with EBUSY.  "idle", "output" or a missing attribute means only our
- * writer holds the node, so closing the fd really does release the stale
- * ready_for_output buffers.
- *
- * The "buffers" attribute is only a fallback for kernels that do not export
- * "state": a positive count there means capture buffers exist.
- */
-static bool v4l2_reader_active(const char *device)
-{
-	const char *name;
-	char path[PATH_MAX];
-	char buf[64];
-	ssize_t n;
-	int fd;
-
-	if (!device || !*device)
-		return false;
-	name = strrchr(device, '/');
-	name = name ? name + 1 : device;
-	if (!*name)
-		return false;
-
-	if (snprintf(path, sizeof(path),
-		     "/sys/class/video4linux/%s/state", name) <
-			(int)sizeof(path)) {
-		fd = open(path, O_RDONLY | O_CLOEXEC);
-		if (fd >= 0) {
-			const char *p = buf;
-
-			n = v4l2_sysfs_read(fd, buf, sizeof(buf) - 1);
-			close(fd);
-			if (n > 0) {
-				buf[n] = '\0';
-				while (*p == ' ' || *p == '\t' || *p == '\n')
-					p++;
-				return strncasecmp(p, "capture", 7) == 0;
-			}
-		}
-	}
-
-	if (snprintf(path, sizeof(path),
-		     "/sys/class/video4linux/%s/buffers", name) >=
-			(int)sizeof(path))
-		return false;
-	fd = open(path, O_RDONLY | O_CLOEXEC);
-	if (fd < 0)
-		return false;
-	n = v4l2_sysfs_read(fd, buf, sizeof(buf) - 1);
-	close(fd);
-	if (n <= 0)
-		return false;
-	buf[n] = '\0';
-	return strtoul(buf, NULL, 10) > 0;
-}
-
-static void v4l2_sink_drop_scaler(struct v4l2_sink *sink)
-{
-	if (sink->sws) {
-		sws_freeContext(sink->sws);
-		sink->sws = NULL;
-	}
-	free(sink->scale_buf);
-	sink->scale_buf = NULL;
-	sink->scale_bytes = 0;
-	sink->scaled = false;
-}
-
-/*
- * Adopt the native geometry: nothing is locked, frames go out unchanged.
- */
-static int v4l2_sink_adopt_native(struct v4l2_sink *sink,
-				  const struct v4l2_pix_format *pix)
-{
-	bool same = sink->configured && !sink->scaled &&
-		    sink->width == pix->width && sink->height == pix->height;
-
-	v4l2_sink_drop_scaler(sink);
-	sink->width = pix->width;
-	sink->height = pix->height;
-	sink->frame_bytes = pix->bytesperline ?
-			    (size_t)pix->bytesperline * pix->height :
-			    (size_t)pix->width * pix->height * 2U;
-	sink->configured = true;
-	sink->write_error_reported = false;
-	sink->format_warned = false;
-
-	if (!same)
-		pr_info("V4L2 sink: %ux%u YUYV, %zu KB/frame on %s",
-			sink->width, sink->height, sink->frame_bytes / 1024U,
-			sink->path);
-	return 0;
-}
-
-/*
- * Adopt a reader-locked geometry and rescale every frame into it.  Frames are
- * no longer dropped: the writer produces exactly what the device accepts, so
- * OBS shows a picture immediately instead of waiting for a manual restart.
- */
-static int v4l2_sink_adopt_scaled(struct v4l2_sink *sink,
-				  const struct v4l2_pix_format *pix,
-				  const char *why)
-{
-	bool same;
-
-	if (!pix->width || !pix->height || (pix->width & 1U))
-		return -EINVAL;
-
-	if (pix->pixelformat != V4L2_PIX_FMT_YUYV) {
-		char cc[5];
-
-		v4l2_fourcc_str(pix->pixelformat, cc);
-		if (!sink->format_warned) {
-			pr_warn("V4L2 sink: %s is locked to %s %ux%u; EverLive only "
-				"produces YUYV. Select YUYV in the OBS source "
-				"properties (or restart OBS).",
-				sink->path, cc, pix->width, pix->height);
-			sink->format_warned = true;
-		}
-		sink->configured = false;
-		return -EPROTO;
-	}
-
-	same = sink->configured && sink->scaled &&
-	       sink->width == pix->width && sink->height == pix->height;
-
-	sink->width = pix->width;
-	sink->height = pix->height;
-	sink->frame_bytes = pix->bytesperline ?
-			    (size_t)pix->bytesperline * pix->height :
-			    (size_t)pix->width * pix->height * 2U;
-	sink->configured = true;
-	sink->scaled = true;
-	sink->write_error_reported = false;
-	sink->format_warned = false;
-
-	if (!same)
-		pr_info("V4L2 sink: reader holds %ux%u YUYV (%s); rescaling "
-			"native %ux%u into it. Native retry every %u ms.",
-			sink->width, sink->height, why, sink->target_width,
-			sink->target_height, V4L2_SINK_UPGRADE_MS);
-	return 0;
-}
-
-/*
- * Rescale one YUYV frame into the reader-locked geometry with libswscale.
- * Only runs while a reader holds a foreign format; native output is a plain
- * write().  The context is cached and rebuilt only when a geometry changes.
- */
-static int v4l2_sink_rescale(struct v4l2_sink *sink, const void *data,
-			     unsigned int src_width, unsigned int src_height)
-{
-	const uint8_t *src_slice[4] = { data, NULL, NULL, NULL };
-	uint8_t *dst_slice[4] = { sink->scale_buf, NULL, NULL, NULL };
-	int src_stride[4] = { 0, 0, 0, 0 };
-	int dst_stride[4] = { 0, 0, 0, 0 };
-	size_t need;
-	int ret;
-
-	if (!src_width || !src_height || !sink->width || !sink->height)
-		return -EINVAL;
-
-	need = (size_t)sink->width * sink->height * 2U;
-	if (sink->scale_bytes < need) {
-		uint8_t *buf = realloc(sink->scale_buf, need);
-
-		if (!buf)
-			return -ENOMEM;
-		sink->scale_buf = buf;
-		sink->scale_bytes = need;
-	}
-
-	dst_slice[0] = sink->scale_buf;
-
-	sink->sws = sws_getCachedContext(sink->sws, (int)src_width,
-					 (int)src_height, AV_PIX_FMT_YUYV422,
-					 (int)sink->width, (int)sink->height,
-					 AV_PIX_FMT_YUYV422, SWS_BILINEAR, NULL, NULL,
-					 NULL);
-	if (!sink->sws)
-		return -EINVAL;
-
-	src_stride[0] = (int)src_width * 2;
-	dst_stride[0] = (int)sink->width * 2;
-	ret = sws_scale(sink->sws, src_slice, src_stride, 0, (int)src_height,
-			dst_slice, dst_stride);
-	if (ret <= 0) {
-		if (!sink->write_error_reported) {
-			pr_warn("V4L2 sink: rescale %ux%u -> %ux%u failed",
-				src_width, src_height, sink->width, sink->height);
-			sink->write_error_reported = true;
-		}
-		return -EIO;
-	}
-	return 0;
-}
-
-static int v4l2_sink_configure(struct v4l2_sink *sink,
-			       unsigned int width, unsigned int height,
-			       const struct gc573_user_video_signal *sig)
-{
-	struct v4l2_format fmt;
-	struct v4l2_pix_format granted = { 0 };
-	unsigned int colorspace;
-	unsigned int prev_target_w, prev_target_h;
-	bool geometry_change;
-	bool granted_valid = false;
-	int err;
-
-	if (!sink || !width || !height || (width & 1U) || !sink->path[0])
-		return -EINVAL;
-
-	if (sig)
-		sink->target_colorspace = v4l2_colorspace_for_signal(sig);
-	colorspace = sink->target_colorspace;
-
-	prev_target_w = sink->target_width;
-	prev_target_h = sink->target_height;
-
-	/* Remember what the stream needs, even if the driver refuses it now. */
-	if (sink->target_width != width || sink->target_height != height)
-		sink->last_upgrade_ms = 0;
-	sink->target_width = width;
-	sink->target_height = height;
-
-	/*
-	 * Either the published mode is changing, or the requested geometry just
-	 * moved (first negotiation included).  Both mean a refused S_FMT may be
-	 * self-inflicted rather than caused by a capture reader.
-	 */
-	geometry_change = (!sink->scaled && sink->configured &&
-			   (sink->width != width || sink->height != height)) ||
-			  (prev_target_w != width || prev_target_h != height);
-
-	if (sink->fd < 0 && v4l2_sink_reopen(sink) < 0)
-		return -EBADF;
-
-	/* Cheap path: already publishing exactly this geometry, no scaling. */
-	if (sink->configured && !sink->scaled && sink->width == width &&
-	    sink->height == height)
-		return 0;
-
-	/*
-	 * 1. Always attempt native configuration first via VIDIOC_S_FMT.
-	 *    If no reader has permanently locked buffers, v4l2loopback will happily
-	 *    switch to the target resolution (1440p / 1080p).
-	 */
-	memset(&fmt, 0, sizeof(fmt));
-	v4l2_fill_pix_format(&fmt, width, height, colorspace);
-	if (ioctl(sink->fd, VIDIOC_S_FMT, &fmt) == 0) {
-		if (fmt.fmt.pix.pixelformat == V4L2_PIX_FMT_YUYV &&
-		    fmt.fmt.pix.width == width &&
-		    fmt.fmt.pix.height == height)
-			return v4l2_sink_adopt_native(sink, &fmt.fmt.pix);
-		return v4l2_sink_adopt_scaled(sink, &fmt.fmt.pix,
-					      "granted by VIDIOC_S_FMT");
-	}
-
-	err = errno;
-	if (err != EBUSY) {
-		sink->configured = false;
-		pr_err("V4L2 sink: VIDIOC_S_FMT %ux%u YUYV failed on %s: %s",
-		       width, height, sink->path, strerror(err));
-		return -err;
-	}
-
-	/*
-	 * EBUSY can be self-inflicted.  Once this fd has called write(),
-	 * v4l2loopback allocates ready_for_output buffers on it and then refuses
-	 * VIDIOC_S_FMT on that SAME fd until they are released - even with zero
-	 * capture readers.  With no reader those buffers die with the fd, so close
-	 * and reopen once and retry the native format natively.  If a reader does
-	 * hold buffers, the driver preserves them across the reopen and the retry
-	 * stays EBUSY; the scaler fallback below then takes over.
-	 */
-	if ((geometry_change || sink->scaled) && !v4l2_reader_active(sink->path)) {
-		sink->last_upgrade_ms = now_ms();
-		if (v4l2_sink_reopen(sink) != 0) {
-			sink->configured = false;
-			return -EBUSY;
-		}
-		memset(&fmt, 0, sizeof(fmt));
-		v4l2_fill_pix_format(&fmt, width, height, colorspace);
-		if (ioctl(sink->fd, VIDIOC_S_FMT, &fmt) == 0) {
-			if (fmt.fmt.pix.pixelformat == V4L2_PIX_FMT_YUYV &&
-			    fmt.fmt.pix.width == width &&
-			    fmt.fmt.pix.height == height)
-				return v4l2_sink_adopt_native(
-					sink, &fmt.fmt.pix);
-			return v4l2_sink_adopt_scaled(
-				sink, &fmt.fmt.pix,
-				"granted after writer reopen");
-		}
-		err = errno;
-		if (err != EBUSY) {
-			sink->configured = false;
-			pr_err("V4L2 sink: VIDIOC_S_FMT %ux%u YUYV failed after reopen on %s: %s",
-			       width, height, sink->path, strerror(err));
-			return -err;
-		}
-	}
-
-	/*
-	 * 2. EBUSY: An active reader (OBS) has locked buffers at another resolution.
-	 *    Probe what resolution the device is actually serving and scale into it.
-	 */
-	if (v4l2_try_format(sink->fd, width, height, colorspace, &granted) == 0)
-		granted_valid = true;
-
-	/*
-	 * 3. A reader holds another mode.  Ask the device what it currently
-	 *    serves - G_FMT reflects the locked format on v4l2loopback, and the
-	 *    sysfs attribute is the live truth on drivers that keep G_FMT at the
-	 *    default.  Never guess: an unusable answer only means "retry later".
-	 */
-	if (!granted_valid ||
-	    (granted.pixelformat == V4L2_PIX_FMT_YUYV &&
-	     granted.width == width && granted.height == height)) {
-		struct v4l2_pix_format current = { 0 };
-		struct v4l2_pix_format sysfs = { 0 };
-		bool have_current = v4l2_current_format(sink->fd, &current) == 0;
-		bool have_sysfs = v4l2_sysfs_format(sink->path, &sysfs) == 0;
-
-		if (have_sysfs &&
-		    (!have_current || sysfs.width != current.width ||
-		     sysfs.height != current.height ||
-		     sysfs.pixelformat != current.pixelformat)) {
-			granted = sysfs;
-			granted_valid = true;
-		} else if (have_current) {
-			granted = current;
-			granted_valid = true;
-		}
-
-		if (!granted_valid) {
-			sink->configured = false;
-			sink->last_retry_ms = now_ms();
-			if (!sink->format_warned) {
-				pr_warn("V4L2 sink: format negotiation pending on %s",
-					sink->path);
-				sink->format_warned = true;
-			}
-			return -EBUSY;
-		}
-	}
-
-	/*
-	 * S_FMT was refused, but the device already serves the native mode (e.g.
-	 * another opener holds the writer token).  Writing unchanged frames is
-	 * then correct - no rescale needed.
-	 */
-	if (granted.pixelformat == V4L2_PIX_FMT_YUYV &&
-	    granted.width == width && granted.height == height)
-		return v4l2_sink_adopt_native(sink, &granted);
-
-	return v4l2_sink_adopt_scaled(sink, &granted, "held by reader");
-}
-
-static void v4l2_sink_write(struct v4l2_sink *sink, const void *data,
-			    size_t bytes, unsigned int src_width,
-			    unsigned int src_height)
-{
-	ssize_t written;
-	uint64_t now;
-
-	if (!sink || !data || !sink->path[0])
-		return;
-
-	if (sink->fd < 0 && v4l2_sink_reopen(sink) < 0)
-		return;
-
-	/*
-	 * A reader-locked geometry is only a fallback: keep asking for the native
-	 * mode, and drop the scaler as soon as the reader releases or
-	 * renegotiates.  While a capture consumer really is streaming, skip the
-	 * attempt entirely so its buffers (and the writer fd) are never churned.
-	 */
-	if (sink->scaled) {
-		now = now_ms();
-		if (now - sink->last_upgrade_ms >= V4L2_SINK_UPGRADE_MS) {
-			sink->last_upgrade_ms = now;
-			if (!v4l2_reader_active(sink->path))
-				(void)v4l2_sink_configure(sink,
-							  sink->target_width,
-							  sink->target_height,
-							  NULL);
-		}
-	}
-
-	if (!sink->configured) {
-		if (!sink->target_width || !sink->target_height)
-			return;
-
-		now = now_ms();
-		if (now - sink->last_retry_ms < V4L2_SINK_RETRY_MS)
-			return;
-		sink->last_retry_ms = now;
-
-		(void)v4l2_sink_configure(sink, sink->target_width,
-					  sink->target_height, NULL);
-		if (!sink->configured || sink->fd < 0)
-			return;
-	}
-
-	/*
-	 * Rescale only when the device geometry differs from the frame.  This is
-	 * the whole point of the fallback: frames are delivered instead of being
-	 * dropped, so OBS shows the picture immediately.
-	 */
-	if (sink->scaled && (src_width != sink->width ||
-			     src_height != sink->height)) {
-		if (v4l2_sink_rescale(sink, data, src_width, src_height) < 0) {
-			sink->dropped++;
-			return;
-		}
-		data = sink->scale_buf;
-		bytes = sink->frame_bytes;
-	}
-
-	if (bytes != sink->frame_bytes) {
-		sink->dropped++;
-		return;
-	}
-
-	do {
-		written = write(sink->fd, data, bytes);
-	} while (written < 0 && errno == EINTR);
-
-	if (written == (ssize_t)bytes) {
-		sink->frames++;
-		return;
-	}
-
-	sink->dropped++;
-	if (written < 0 && errno != EAGAIN && errno != EWOULDBLOCK &&
-	    !sink->write_error_reported) {
-		pr_warn("V4L2 sink: write failed: %s", strerror(errno));
-		sink->write_error_reported = true;
-	}
-}
-
-static void v4l2_sink_close(struct v4l2_sink *sink)
-{
-	if (!sink)
-		return;
-
-	v4l2_sink_drop_scaler(sink);
-	if (sink->fd >= 0) {
-		pr_info("V4L2 sink: closing %s (%lu frames, %lu dropped)",
-			sink->path, (unsigned long)sink->frames,
-			(unsigned long)sink->dropped);
-		close(sink->fd);
-		sink->fd = -1;
-	}
-	sink->configured = false;
-	/*
-	 * Clearing the path marks the sink as inactive.  Without it the write
-	 * path would see fd < 0 and silently reopen the node, which is the
-	 * opposite of an explicit detach.
-	 */
-	sink->path[0] = '\0';
-}
-
 /*
  * The loopback sink can now be driven from two threads (the OpenGL render
  * thread and the asynchronous pump), while attach/detach and format changes
@@ -4227,42 +3526,43 @@ static void v4l2_sink_close(struct v4l2_sink *sink)
  */
 static pthread_mutex_t g_v4l2_lock = PTHREAD_MUTEX_INITIALIZER;
 
-static int v4l2_sink_open_guarded(struct v4l2_sink *sink, const char *path)
+static int v4l2_sink_open_guarded(struct everlive_v4l2out *sink, const char *path)
 {
 	int ret;
 
 	pthread_mutex_lock(&g_v4l2_lock);
-	ret = v4l2_sink_open(sink, path);
+	ret = everlive_v4l2out_open(sink, path);
 	pthread_mutex_unlock(&g_v4l2_lock);
 	return ret;
 }
 
-static int v4l2_sink_configure_guarded(struct v4l2_sink *sink,
+static int v4l2_sink_configure_guarded(struct everlive_v4l2out *sink,
 				       unsigned int width, unsigned int height,
 				       const struct gc573_user_video_signal *sig)
 {
 	int ret;
+	unsigned int cs = sig ? v4l2_colorspace_for_signal(sig) : 0;
 
 	pthread_mutex_lock(&g_v4l2_lock);
-	ret = v4l2_sink_configure(sink, width, height, sig);
+	ret = everlive_v4l2out_configure(sink, width, height, cs);
 	pthread_mutex_unlock(&g_v4l2_lock);
 	return ret;
 }
 
-static void v4l2_sink_write_guarded(struct v4l2_sink *sink, const void *data,
+static void v4l2_sink_write_guarded(struct everlive_v4l2out *sink, const void *data,
 				    size_t bytes, unsigned int width,
 				    unsigned int height)
 {
 	pthread_mutex_lock(&g_v4l2_lock);
 	if (sink && (sink->fd >= 0 || sink->path[0]))
-		v4l2_sink_write(sink, data, bytes, width, height);
+		everlive_v4l2out_write(sink, data, bytes, width, height);
 	pthread_mutex_unlock(&g_v4l2_lock);
 }
 
-static void v4l2_sink_close_guarded(struct v4l2_sink *sink)
+static void v4l2_sink_close_guarded(struct everlive_v4l2out *sink)
 {
 	pthread_mutex_lock(&g_v4l2_lock);
-	v4l2_sink_close(sink);
+	everlive_v4l2out_close(sink);
 	pthread_mutex_unlock(&g_v4l2_lock);
 }
 
@@ -4286,7 +3586,7 @@ struct v4l2_pump {
 	int stop;		/* __atomic */
 	uint64_t frames;	/* __atomic */
 	uint64_t writes;
-	struct v4l2_sink *sink;
+	struct everlive_v4l2out *sink;
 	unsigned int width;
 	unsigned int height;
 	size_t bytes;
@@ -4312,7 +3612,7 @@ static void v4l2_pump_stop(void)
 	pump->sink = NULL;
 }
 
-static int v4l2_pump_start(struct v4l2_sink *sink, unsigned int width,
+static int v4l2_pump_start(struct everlive_v4l2out *sink, unsigned int width,
 			   unsigned int height, size_t bytes)
 {
 	struct v4l2_pump *pump = &g_v4l2_pump;
@@ -4369,7 +3669,7 @@ static void *v4l2_pump_thread(void *arg)
 #define STANDBY_INTERVAL_MS	33U
 
 struct standby_state {
-	struct gc573_no_signal frame;
+	struct everlive_no_signal frame;
 	SDL_Texture *texture;
 	uint64_t next_push_ms;
 	uint64_t pushes;
@@ -4377,7 +3677,7 @@ struct standby_state {
 
 /* Set by main() so the signal-loss helpers can reach the shared state. */
 static struct standby_state *g_standby;
-static struct v4l2_sink *g_standby_sink;
+static struct everlive_v4l2out *g_standby_sink;
 
 /*
  * Startup grace: give a connected console a moment to lock its HDMI signal
@@ -4395,7 +3695,7 @@ static bool g_ever_streamed;
  * accepts, so the no-signal feed never has to be rescaled either.  Before the
  * first negotiation (and without a sink) it defaults to 1080p.
  */
-static void standby_geometry(const struct v4l2_sink *sink, unsigned int *width,
+static void standby_geometry(const struct everlive_v4l2out *sink, unsigned int *width,
 			     unsigned int *height)
 {
 	if (sink && sink->path[0] && sink->configured && sink->width &&
@@ -4410,8 +3710,8 @@ static void standby_geometry(const struct v4l2_sink *sink, unsigned int *width,
 		return;
 	}
 
-	*width = GC573_NO_SIGNAL_DEFAULT_WIDTH;
-	*height = GC573_NO_SIGNAL_DEFAULT_HEIGHT;
+	*width = EVERLIVE_NO_SIGNAL_DEFAULT_WIDTH;
+	*height = EVERLIVE_NO_SIGNAL_DEFAULT_HEIGHT;
 }
 
 /*
@@ -4422,7 +3722,7 @@ static void standby_geometry(const struct v4l2_sink *sink, unsigned int *width,
  * throttle for an immediate redraw on a state transition.
  */
 static void standby_present(SDL_Window *window, SDL_Renderer *renderer,
-			    struct v4l2_sink *sink, const char *title,
+			    struct everlive_v4l2out *sink, const char *title,
 			    bool force)
 {
 	unsigned int width = 0;
@@ -4446,10 +3746,10 @@ static void standby_present(SDL_Window *window, SDL_Renderer *renderer,
 		SDL_SetWindowTitle(window, title);
 
 	standby_geometry(sink, &width, &height);
-	if (gc573_no_signal_ensure(&g_standby->frame, width, height) < 0)
+	if (everlive_no_signal_ensure(&g_standby->frame, width, height) < 0)
 		return;
 
-	frame = gc573_no_signal_frame(&g_standby->frame, &bytes);
+	frame = everlive_no_signal_frame(&g_standby->frame, &bytes);
 	if (!frame || !bytes)
 		return;
 
@@ -4706,7 +4006,7 @@ static int audio_open_device(struct audio_playback *playback,
 	playback->bytes_per_frame =
 		(sample_bits > 16 ? 4U : 2U) * have.channels;
 	playback->primed = false;
-	gc573_audio_tap_set_format((unsigned int)playback->rate,
+	everlive_audio_tap_set_format((unsigned int)playback->rate,
 				   playback->channels);
 	/* Stay paused until audio_queue_pcm_bytes() has built the cushion. */
 	SDL_PauseAudioDevice(playback->dev, 1);
@@ -5354,7 +4654,7 @@ static void audio_queue_pcm_bytes(struct audio_stream *as, const void *data,
 	 * Mirror exactly what SDL is about to play.  The tap normalises to S16
 	 * and never feeds back into the playback path.
 	 */
-	gc573_audio_tap_write(data, bytes, (unsigned int)playback->bits);
+	everlive_audio_tap_write(data, bytes, (unsigned int)playback->bits);
 
 	if (SDL_QueueAudio(playback->dev, data, (Uint32)bytes) < 0) {
 		if (!playback->queue_error_reported) {
@@ -7071,7 +6371,7 @@ static void publish_ipc_stats(bool have_signal, bool streaming,
 			      double fps, uint64_t frames,
 			      const struct gc573_user_video *video,
 			      const struct audio_stream *audio,
-			      const struct v4l2_sink *sink)
+			      const struct everlive_v4l2out *sink)
 {
 	struct gc573_stats st;
 	struct gc573_fg_stats fgst;
@@ -7247,7 +6547,7 @@ static void hdr_apply(const struct gc573_user_video_signal *sig,
 static void apply_ipc_command(const struct gc573_ipc_cmd *cmd,
 			      void *bar0,
 			      SDL_Window *window,
-			      struct v4l2_sink *sink,
+			      struct everlive_v4l2out *sink,
 			      uint32_t out_w, uint32_t out_h,
 			      const struct gc573_user_video_signal *sig,
 			      bool have_signal)
@@ -7633,7 +6933,7 @@ int main(int argc, char *argv[])
 	bool ipc_disabled = false;
 	struct gc573_vfio_ctx ctx;
 	struct gc573_user_video video;
-	struct v4l2_sink v4l2_sink = { .fd = -1 };
+	struct everlive_v4l2out v4l2_sink = { .fd = -1 };
 	struct audio_stream audio;
 	struct standby_state standby;
 	bool video_ready = false;
@@ -7790,7 +7090,7 @@ int main(int argc, char *argv[])
 			if (i + 1 < argc && argv[i + 1][0] != '-')
 				audio_tap_node = argv[++i];
 			else
-				audio_tap_node = GC573_AUDIO_TAP_DEFAULT;
+				audio_tap_node = EVERLIVE_AUDIO_TAP_DEFAULT;
 		} else if (strncmp(argv[i], "--audio-tap=", 12) == 0) {
 			audio_tap_node = argv[i] + 12;
 		} else if (strcmp(argv[i], "--audio-channels") == 0 &&
@@ -7927,12 +7227,12 @@ int main(int argc, char *argv[])
 		g_osd_pos = OSD_POS_TOP;
 	}
 
-	gc573_user_log_init();
+	everlive_log_init();
 	printf("==================================================================\n");
 	printf("  EverLive — Userspace VFIO Streamer (v" EVERLIVE_VERSION ")\n");
 	printf("==================================================================\n");
 	printf("[LOG] Started %s; line prefixes are seconds since start.\n\n",
-	       gc573_user_log_start_time());
+	       everlive_log_start_time());
 	if (g_trace_mode)
 		printf("[TRACE] Teardown trace enabled: press T while streaming to start the phase test.\n");
 
@@ -8273,7 +7573,7 @@ int main(int argc, char *argv[])
 	}
 
 	if (audio_tap_node) {
-		int tap_ret = gc573_audio_tap_start(audio_tap_node);
+		int tap_ret = everlive_audio_tap_start(audio_tap_node);
 
 		if (tap_ret < 0)
 			pr_warn("Audio tap unavailable (%s); continuing without it",
@@ -9160,7 +8460,7 @@ int main(int argc, char *argv[])
 						 * and retry on the next 500 ms tick.
 						 */
 						if (pthread_mutex_trylock(&g_v4l2_lock) == 0) {
-							idle = !v4l2_reader_active(
+							idle = !everlive_v4l2out_reader_active(
 								       v4l2_sink.path) &&
 							       v4l2_sink.configured &&
 							       !v4l2_sink.scaled;
@@ -9173,11 +8473,11 @@ int main(int argc, char *argv[])
 								 * locked format now, before the
 								 * next full-rate write.
 								 */
-								(void)v4l2_sink_configure(
+								(void)everlive_v4l2out_configure(
 									&v4l2_sink,
 									v4l2_sink.target_width,
 									v4l2_sink.target_height,
-									NULL);
+									0);
 							}
 							pthread_mutex_unlock(&g_v4l2_lock);
 							__atomic_store_n(
@@ -9590,7 +8890,7 @@ int main(int argc, char *argv[])
 	/* Drop the control socket before the long teardown so the Control Hub
 	 * notices within one poll interval that the session ended. */
 	gc573_ipc_stop();
-	gc573_audio_tap_stop();
+	everlive_audio_tap_stop();
 
 	if (g_trace_requested && ctx.bar0) {
 		v4l2_pump_stop();
@@ -9607,7 +8907,7 @@ int main(int argc, char *argv[])
 			SDL_DestroyTexture(standby.texture);
 			standby.texture = NULL;
 		}
-		gc573_no_signal_destroy(&standby.frame);
+		everlive_no_signal_destroy(&standby.frame);
 		framegen_teardown();
 		run_teardown_trace(&ctx, &video, video_ready, window, renderer,
 				   texture);
@@ -9656,7 +8956,7 @@ int main(int argc, char *argv[])
 		gc573_user_video_cleanup(&video);
 	if (standby.texture)
 		SDL_DestroyTexture(standby.texture);
-	gc573_no_signal_destroy(&standby.frame);
+	everlive_no_signal_destroy(&standby.frame);
 	osd_destroy();
 	help_destroy();
 	/* preview_stop() has joined the capture thread, so the teardown is safe. */

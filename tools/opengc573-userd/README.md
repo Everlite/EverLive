@@ -27,7 +27,7 @@ As of **EverLive v1.0.0**, this userspace engine is the default, primary driver 
 9. **Virtual Camera & Headless Mode:**
    Native unscaled YUYV frames can be written to a `v4l2loopback` node (`--v4l2 /dev/video10`) for OBS, Discord or FFmpeg, either alongside the gaming window or with `--headless` (no SDL window at all). The writer probes the node with `VIDIOC_TRY_FMT` before every negotiation: if a reader (OBS) already holds a fixed format, that geometry is adopted and every frame is rescaled into it with `libswscale`, so the picture appears immediately instead of staying black. The native mode is retried every 2 s and picked up automatically as soon as the reader releases the format.
 10. **Procedural No-Signal Screen:**
-   When no HDMI signal is present (console off, cable pulled, signal loss mid-session), the engine renders a generated "NO HDMI SIGNAL" card — dark gradient, subtle grid, crossed-out monitor icon, bitmap-font text — and pushes it at ~30 fps to both the SDL window and the loopback node, so OBS never sees a frozen or black feed. The picture is generated once per geometry (`src/gc573_user_nosignal.[ch]`), costs no CPU while cached, and is replaced seamlessly by the live DMA feed as soon as the signal locks.
+   When no HDMI signal is present (console off, cable pulled, signal loss mid-session), the engine renders a generated "NO HDMI SIGNAL" card — dark gradient, subtle grid, crossed-out monitor icon, bitmap-font text — and pushes it at ~30 fps to both the SDL window and the loopback node, so OBS never sees a frozen or black feed. The picture is generated once per geometry (`../libeverlive-core/everlive_nosignal.[ch]`), costs no CPU while cached, and is replaced seamlessly by the live DMA feed as soon as the signal locks.
 
 ---
 
@@ -44,10 +44,10 @@ As of **EverLive v1.0.0**, this userspace engine is the default, primary driver 
 | **`gc573_user_fg_native.[ch]`** | Open-source native GPU optical-flow frame generation engine (GL 120 luma pyramid, 3-level dense flow, bilateral smoothing, continuous static HUD lock). |
 | **`everlive_vk_pacer.c`** | Vulkan present pacing layer (`libeverlive-vk-pacer.so`) downstream of LSFG-VK for smooth presentation pacing on 240 Hz+ displays. |
 | **`gc573_user_ipc.[ch]`** | Lock-free JSON-RPC 2.0 Unix control socket (`everlive.sock`) for zero-interrupt runtime mutations. |
-| **`gc573_user_audio_tap.[ch]`** | Dynamic 2/6/8-channel PipeWire virtual audio tap (`EverLive Capture Audio`) for isolated stereo and 5.1 surround OBS recording. |
+| **`../libeverlive-core/everlive_audio_tap.[ch]`** | Shared dynamic 2/6/8-channel PipeWire virtual audio tap (`EverLive Capture Audio`) for isolated stereo and 5.1 surround OBS recording. |
 | **`gc573_user_audio.[ch]`** | PCIe DMA audio ring buffer, IEC 61937 scan/mute guard, audio worker thread and SDL2 playback. |
 | **`gc573_user_bitstream.[ch]`** | IEC 61937 unpacker plus AC-3/DTS decoder (`libavcodec`) and stereo downmix (`libswresample`). |
-| **`gc573_user_nosignal.[ch]`** | Procedural YUYV standby screen (gradient, grid, icon, bitmap-font text) for the window and the V4L2 sink. |
+| **`../libeverlive-core/everlive_nosignal.[ch]`** | Shared procedural YUYV standby screen (gradient, grid, icon, bitmap-font text) for the window and the V4L2 sink. |
 | **`gc573_camera.[ch]`** | Publishes post-tonemap frames and the standby card to the shared `/dev/shm/gc573_v4l2_shm` store. |
 | **`libgc573-v4l2.so`** | Optional module-free `LD_PRELOAD` bridge exposing `/dev/video63` via the shared core V4L2 engine. |
 | **`gc573_user_video.[ch]`** | Mode table, timings verification, and FPGA VIP configuration. |
