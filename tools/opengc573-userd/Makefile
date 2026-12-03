@@ -42,7 +42,6 @@ AUDIO_TAP_OBJ := ../libeverlive-core/everlive_audio_tap-gc573.o
 
 # Hardware / register layer: no SDL, no FFmpeg, no PipeWire.
 HW_OBJS := \
-	src/gc573_vfio.o \
 	src/gc573_user_i2c.o \
 	src/gc573_user_hw.o \
 	src/gc573_user_edid.o \
