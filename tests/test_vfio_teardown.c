@@ -454,17 +454,18 @@ static void test_sysfs_resolve_and_init_errors(void)
 	write_text_file(dev_gc573, "resource",
 			"0x00000000f0000000 0x00000000f0ffffff 0x0000000000040200\n");
 	snprintf(link_target, sizeof(link_target), "%s/iommu_group", dev_gc573);
-	(void)symlink("/sys/kernel/iommu_groups/17", link_target);
+	check(symlink("/sys/kernel/iommu_groups/17", link_target) == 0,
+	      "create fake iommu_group symlink", "symlink failed");
 
 	/* resource0 fallback on gc570d device. */
 	snprintf(res_path, sizeof(res_path), "%s/resource0", dev_gc570d);
 	{
 		int fd = open(res_path, O_CREAT | O_RDWR, 0600);
 
-		if (fd >= 0) {
-			(void)ftruncate(fd, 8192);
+		check(fd >= 0 && ftruncate(fd, 8192) == 0,
+		      "create fake resource0 file", "open/ftruncate failed");
+		if (fd >= 0)
 			close(fd);
-		}
 	}
 
 	check(everlive_vfio_read_iommu_group("0000:02:00.0", root) == 17,
