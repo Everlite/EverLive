@@ -3251,7 +3251,7 @@ if HAS_QT:
             )
 
     class NoSignalCanvas(QWidget):
-        """Full-stage replica of EverLive's gc573_user_nosignal.c standby screen."""
+        """Full-stage replica of EverLive's everlive_nosignal.c standby screen."""
 
         def __init__(self, parent=None):
             super().__init__(parent)
@@ -3280,7 +3280,7 @@ if HAS_QT:
                 s = 0.35
             cx = w * 0.5
 
-            # Background + subtle radial cyan glow + vignette (matches gc573_user_nosignal.c)
+            # Background + subtle radial cyan glow + vignette (matches everlive_nosignal.c)
             p.fillRect(self.rect(), QColor(8, 11, 18))
             from PySide6.QtGui import QRadialGradient
 

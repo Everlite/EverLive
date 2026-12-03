@@ -57,7 +57,6 @@ STREAM_OBJS := \
 	src/gc573_user_video.o \
 	src/gc573_user_audio.o \
 	src/gc573_user_bitstream.o \
-	src/gc573_user_nosignal.o \
 	src/gc573_user_ipc.o \
 	src/gc573_user_hdr.o \
 	src/gc573_camera.o \
