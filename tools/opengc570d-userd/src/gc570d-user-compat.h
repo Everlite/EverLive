@@ -25,6 +25,8 @@
 #include <stdatomic.h>
 #include <limits.h>
 #include <sys/stat.h>
+
+#include "everlive_vfio.h"
 #include <linux/types.h>
 #define array_size(a, b) ((size_t)(a) * (size_t)(b))
 
@@ -630,16 +632,8 @@ struct pci_dev {
 	struct device dev;
 	char bdf[32];
 	struct resource resource[6];
-	void *bar0_vaddr;
-	size_t bar0_size;
-	int vfio_container_fd;
-	int vfio_group_fd;
-	int vfio_device_fd;
-	uint64_t config_offset;
-	int irq_eventfd;
-	uint32_t irq_index;
+	struct everlive_vfio_ctx vfio;
 	bool irq_event_valid;
-	bool msi_enabled;
 };
 
 struct platform_device {

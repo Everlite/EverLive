@@ -52,7 +52,7 @@ As of **EverLive v1.0.0**, this userspace engine is the default, primary driver 
 | **`libgc573-v4l2.so`** | Optional module-free `LD_PRELOAD` bridge exposing `/dev/video63` via the shared core V4L2 engine. |
 | **`gc573_user_video.[ch]`** | Mode table, timings verification, and FPGA VIP configuration. |
 | **`gc573_user_fpga.[ch]`** | Artix-7 FPGA register definitions and RGB lighting control. |
-| **`gc573_vfio.[ch]`** | Low-level VFIO container, group, device, and IOMMU DMA mapping primitives. |
+| **`gc573_vfio.h`** | Thin GC573 wrapper over `libeverlive-core/everlive_vfio.[ch]` (VFIO container, group, device, and IOMMU DMA mapping). |
 | **`vfio_pci_bind.sh`** | Shim for the shared `everlive-vfio-bind` helper (bind, restore, status). |
 
 ---

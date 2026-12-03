@@ -110,7 +110,7 @@ TARGETS := test_card_registry test_compat test_frame_convert test_framestore tes
            test_json_rpc test_v4l2_shim test_v4l2_preload test_handoff \
            test_ipc test_ipc_server test_edid test_config test_framegen \
            test_audio_probe test_log test_nosignal \
-           test_gc573_vfio test_hws_vfio \
+           test_vfio \
            test_gc573_edid test_osd_utf8 test_sigpipe test_doctor
 
 # Every target here is host-testable (no capture hardware required), so the
@@ -243,18 +243,9 @@ test_framegen: test_framegen.c $(GC573_DIR)/src/gc573_user_framegen.c $(PACER_LI
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ test_framegen.c $(GC573_DIR)/src/gc573_user_framegen.c -pthread -lm -ldl
 
 # --- VFIO lifecycle ------------------------------------------------------
-# One source, two binaries: each engine passes its own log prefix and links
-# its own VFIO module.
-test_gc573_vfio: test_vfio_teardown.c $(GC573_DIR)/src/gc573_vfio.c $(CORE_LIB)
-	$(CC) $(CFLAGS) $(INCLUDES) $(DEPFLAGS) -DENGINE_GC573 \
-		-DEVERLIVE_COMPAT_LOG_PREFIX='"GC573-USER"' \
-		-o $@ test_vfio_teardown.c $(GC573_DIR)/src/gc573_vfio.c \
-		$(CORE_LIB)
-
-test_hws_vfio: test_vfio_teardown.c $(HWS_SRC)/hws_vfio.c
-	$(CC) $(CFLAGS) $(INCLUDES) $(DEPFLAGS) -DENGINE_HWS \
-		-DEVERLIVE_COMPAT_LOG_PREFIX='"HWS-USER"' \
-		-o $@ test_vfio_teardown.c $(HWS_SRC)/hws_vfio.c
+test_vfio: test_vfio_teardown.c $(CORE_LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) $(DEPFLAGS) \
+		-o $@ test_vfio_teardown.c $(CORE_LIB) -pthread
 
 # EDID validation is pure parsing; the hardware entry points are stubbed by
 # the test so no VFIO/I2C device is required.
@@ -378,8 +369,7 @@ test: all
 	@./test_framegen
 	@./test_gc573_edid
 	@echo "=== VFIO lifecycle ==="
-	@./test_gc573_vfio
-	@./test_hws_vfio
+	@./test_vfio
 	@echo "=== shared parsers ==="
 	@./test_osd_utf8
 	@echo "=== signal handling ==="
