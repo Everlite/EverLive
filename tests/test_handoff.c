@@ -603,6 +603,7 @@ static void test_two_handles_same_process(void)
 	int watch_b;
 	int lease_a;
 	int lease_b;
+	int rc;
 
 	printf("[*] Two handoff handles in one process...\n");
 	card_name(card_a, sizeof(card_a), "multi-a");
@@ -627,7 +628,8 @@ static void test_two_handles_same_process(void)
 		.expected_rc = EVERLIVE_HANDOFF_RELEASED,
 		.fd_out = -1,
 	};
-	assert(pthread_create(&ta, NULL, requester_thread, &req_a) == 0);
+	rc = pthread_create(&ta, NULL, requester_thread, &req_a);
+	assert(rc == 0);
 
 	for (int i = 0; i < 500; i++) {
 		if (atomic_load_explicit(&slot_a.hits, memory_order_relaxed) > 0)
@@ -642,7 +644,8 @@ static void test_two_handles_same_process(void)
 
 	lease_a = everlive_handoff_release(&ha);
 	assert(lease_a >= 0);
-	assert(pthread_join(ta, NULL) == 0);
+	rc = pthread_join(ta, NULL);
+	assert(rc == 0);
 	assert(req_a.fd_out >= 0);
 
 	/* card_a's socket name is free; card_b and its watcher are still live. */
@@ -660,7 +663,8 @@ static void test_two_handles_same_process(void)
 		.expected_rc = EVERLIVE_HANDOFF_RELEASED,
 		.fd_out = -1,
 	};
-	assert(pthread_create(&tb, NULL, requester_thread, &req_b) == 0);
+	rc = pthread_create(&tb, NULL, requester_thread, &req_b);
+	assert(rc == 0);
 
 	for (int i = 0; i < 500; i++) {
 		if (atomic_load_explicit(&slot_b.hits, memory_order_relaxed) > 0)
@@ -672,7 +676,8 @@ static void test_two_handles_same_process(void)
 
 	lease_b = everlive_handoff_release(&hb);
 	assert(lease_b >= 0);
-	assert(pthread_join(tb, NULL) == 0);
+	rc = pthread_join(tb, NULL);
+	assert(rc == 0);
 	assert(req_b.fd_out >= 0);
 	assert(everlive_handoff_wait(watch_b, 3000) == 1);
 	close(watch_b);
@@ -703,8 +708,10 @@ static void test_two_handles_same_process(void)
 		.expected_rc = EVERLIVE_HANDOFF_GONE,
 		.fd_out = -1,
 	};
-	assert(pthread_create(&ta, NULL, requester_thread, &req_a) == 0);
-	assert(pthread_create(&tb, NULL, requester_thread, &req_b) == 0);
+	rc = pthread_create(&ta, NULL, requester_thread, &req_a);
+	assert(rc == 0);
+	rc = pthread_create(&tb, NULL, requester_thread, &req_b);
+	assert(rc == 0);
 
 	for (int i = 0; i < 500; i++) {
 		if (atomic_load_explicit(&slot_a.hits, memory_order_relaxed) > 0 &&
@@ -719,8 +726,10 @@ static void test_two_handles_same_process(void)
 	assert(lease_a >= 0);
 	everlive_handoff_stop(&hb);
 
-	assert(pthread_join(ta, NULL) == 0);
-	assert(pthread_join(tb, NULL) == 0);
+	rc = pthread_join(ta, NULL);
+	assert(rc == 0);
+	rc = pthread_join(tb, NULL);
+	assert(rc == 0);
 	close(req_a.fd_out);
 	close(req_b.fd_out);
 	assert(everlive_handoff_wait(lease_a, 3000) == 1);
