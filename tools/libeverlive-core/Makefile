@@ -15,7 +15,7 @@ endif
 DEPFLAGS := -MMD -MP
 
 SOVERSION   := 0
-VERSION     := 0.2.0
+VERSION     := 0.3.0
 EVERLIVE_BUILD ?= $(shell git rev-parse --short=7 HEAD 2>/dev/null || echo release)
 CORE_DEFS   := -DEVERLIVE_CORE_VERSION='"$(VERSION)"' -DEVERLIVE_BUILD='"$(EVERLIVE_BUILD)"'
 SONAME      := libeverlive_core.so.$(SOVERSION)
@@ -26,10 +26,10 @@ TARGET_SHARED := libeverlive_core.so
 TARGET_CLI    := everlive-ctl
 
 CORE_OBJS := everlive_card.o everlive_frame.o everlive_framestore.o \
-             everlive_json.o everlive_ipc.o everlive_ctl_proto.o \
-             everlive_handoff.o everlive_log.o everlive_nosignal.o \
-             everlive_vfio.o everlive_v4l2out.o everlive_version.o \
-             third_party/jsmn.o
+             everlive_json.o everlive_ipc.o everlive_ipc_server.o \
+             everlive_ctl_proto.o everlive_handoff.o everlive_log.o \
+             everlive_nosignal.o everlive_vfio.o everlive_v4l2out.o \
+             everlive_version.o third_party/jsmn.o
 
 CTL_OBJS  := everlive_ctl.o everlive_doctor.o
 
@@ -80,7 +80,7 @@ install: all
 	ln -sf $(SONAME) $(DESTDIR)$(LIBDIR)/$(TARGET_SHARED)
 	install -m 0644 $(TARGET_STATIC) $(DESTDIR)$(LIBDIR)/$(TARGET_STATIC)
 	install -m 0644 everlive_card.h everlive_compat.h everlive_export.h everlive_frame.h everlive_framestore.h \
-		everlive_ctl.h everlive_json.h everlive_ipc.h everlive_handoff.h \
+		everlive_ctl.h everlive_json.h everlive_ipc.h everlive_ipc_server.h everlive_handoff.h \
 		everlive_log.h everlive_nosignal.h everlive_v4l2out.h \
 		everlive_vfio.h everlive_version.h $(DESTDIR)$(INCLUDEDIR)/
 	sed 's|/usr/local|$(PREFIX)|g' everlive.service \
@@ -102,6 +102,7 @@ uninstall:
 		$(DESTDIR)$(INCLUDEDIR)/everlive_ctl.h \
 		$(DESTDIR)$(INCLUDEDIR)/everlive_json.h \
 		$(DESTDIR)$(INCLUDEDIR)/everlive_ipc.h \
+		$(DESTDIR)$(INCLUDEDIR)/everlive_ipc_server.h \
 		$(DESTDIR)$(INCLUDEDIR)/everlive_handoff.h \
 		$(DESTDIR)$(INCLUDEDIR)/everlive_log.h \
 		$(DESTDIR)$(INCLUDEDIR)/everlive_nosignal.h \
