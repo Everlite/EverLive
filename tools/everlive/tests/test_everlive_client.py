@@ -95,6 +95,48 @@ class RuntimeDirectoryTests(unittest.TestCase):
             os.unlink(link)
             os.rmdir(os.path.dirname(link))
 
+    def test_paused_state_default_and_per_card(self):
+        default_path = os.path.join(self.tmp, "everlive.paused")
+        card_a_path = os.path.join(self.tmp, "everlive.paused.0000:01:00.0")
+        card_b_path = os.path.join(self.tmp, "everlive.paused.0000:02:00.0")
+
+        with open(default_path, "w", encoding="utf-8") as handle:
+            handle.write(f"pid={os.getpid()}\nholder=alice\ncard=default\n")
+        with open(card_a_path, "w", encoding="utf-8") as handle:
+            handle.write(f"pid={os.getpid()}\nholder=bob\ncard=0000:01:00.0\n")
+        with open(card_b_path, "w", encoding="utf-8") as handle:
+            handle.write(f"pid={os.getpid()}\nholder=carol\ncard=0000:02:00.0\n")
+
+        import builtins
+        import io
+
+        real_open = builtins.open
+
+        def fake_open(path, *args, **kwargs):
+            if path == f"/proc/{os.getpid()}/comm":
+                return io.StringIO("gc573_user_stre\n")
+            return real_open(path, *args, **kwargs)
+
+        with (
+            mock.patch.dict(os.environ, {"XDG_RUNTIME_DIR": self.tmp}, clear=False),
+            mock.patch("builtins.open", side_effect=fake_open),
+        ):
+            self.assertEqual(
+                everlive_client.paused_state(),
+                {"pid": os.getpid(), "holder": "alice"},
+            )
+            self.assertEqual(
+                everlive_client.paused_state("0000:01:00.0"),
+                {"pid": os.getpid(), "holder": "bob"},
+            )
+            self.assertEqual(
+                everlive_client.paused_state("0000:02:00.0"),
+                {"pid": os.getpid(), "holder": "carol"},
+            )
+            self.assertIsNone(everlive_client.paused_state("../etc/passwd"))
+            self.assertIsNone(everlive_client.paused_state("a/b"))
+            self.assertIsNone(everlive_client.paused_state(".."))
+
 
 @contextmanager
 def _unix_server(path: str, handler):

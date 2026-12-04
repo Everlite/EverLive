@@ -31,35 +31,9 @@
 #define HANDOFF_PREFIX		"everlive-handoff-"
 #define HANDOFF_MAGIC		"EVERLIVE-HANDOFF 1 "
 #define HANDOFF_LINE_MAX	64
-#define HANDOFF_MAX_WATCHERS	8
 #define HANDOFF_MAX_GROUPS	1024
 #define HANDOFF_HELLO_MS	3000
 #define HANDOFF_REBIND_MS	1000
-
-static struct {
-	pthread_mutex_t lock;
-	pthread_t thread;
-	bool thread_running;
-	int listen_fd;
-	int wake_fd;
-	int role;
-	char card_id[64];
-	bool have_node;
-	bool node_any;
-	bool node_group;
-	gid_t node_gid;
-	everlive_handoff_cb cb;
-	void *user;
-	int pending_fd;
-	struct everlive_handoff_peer pending_peer;
-	int watchers[HANDOFF_MAX_WATCHERS];
-	unsigned int nr_watchers;
-} hs = {
-	.lock = PTHREAD_MUTEX_INITIALIZER,
-	.listen_fd = -1,
-	.wake_fd = -1,
-	.pending_fd = -1,
-};
 
 static socklen_t handoff_addr(struct sockaddr_un *addr, const char *card_id)
 {
@@ -158,7 +132,8 @@ static int read_line(int fd, char *buf, size_t size, int timeout_ms)
  * node's group.  Users who only reach the node through an ACL are not
  * recognised and keep today's behaviour (the card stays with its holder).
  */
-static bool peer_allowed(int fd, const struct ucred *cred)
+static bool peer_allowed(const struct everlive_handoff *h, int fd,
+			 const struct ucred *cred)
 {
 	gid_t groups[HANDOFF_MAX_GROUPS];
 	socklen_t len = sizeof(groups);
@@ -166,28 +141,28 @@ static bool peer_allowed(int fd, const struct ucred *cred)
 
 	if (cred->uid == getuid() || cred->uid == 0)
 		return true;
-	if (!hs.have_node)
+	if (!h->have_node)
 		return false;
-	if (hs.node_any)
+	if (h->node_any)
 		return true;
-	if (!hs.node_group)
+	if (!h->node_group)
 		return false;
-	if (cred->gid == hs.node_gid)
+	if (cred->gid == h->node_gid)
 		return true;
 	if (getsockopt(fd, SOL_SOCKET, SO_PEERGROUPS, groups, &len) < 0)
 		return false;
 	count = len / sizeof(groups[0]);
 	for (i = 0; i < count; i++) {
-		if (groups[i] == hs.node_gid)
+		if (groups[i] == h->node_gid)
 			return true;
 	}
 	return false;
 }
 
-static int bind_listener(void)
+static int bind_listener(const struct everlive_handoff *h)
 {
 	struct sockaddr_un addr;
-	socklen_t len = handoff_addr(&addr, hs.card_id);
+	socklen_t len = handoff_addr(&addr, h->card_id);
 	int fd;
 
 	if (!len)
@@ -205,7 +180,7 @@ static int bind_listener(void)
 }
 
 /* Returns true when the request was accepted and the thread should stop. */
-static bool handle_client(int fd)
+static bool handle_client(struct everlive_handoff *h, int fd)
 {
 	struct ucred cred;
 	char line[HANDOFF_LINE_MAX];
@@ -214,7 +189,7 @@ static bool handle_client(int fd)
 
 	if (peer_cred(fd, &cred) < 0)
 		goto drop;
-	if (!peer_allowed(fd, &cred)) {
+	if (!peer_allowed(h, fd, &cred)) {
 		(void)send_line(fd, "DENIED\n");
 		goto drop;
 	}
@@ -229,16 +204,16 @@ static bool handle_client(int fd)
 	else
 		goto drop;
 
-	if (resume && hs.role == EVERLIVE_HANDOFF_ROLE_ENGINE) {
+	if (resume && h->role == EVERLIVE_HANDOFF_ROLE_ENGINE) {
 		/* Keep capturing; the peer learns from EOF when we are done. */
 		if (send_line(fd, "BUSY\n") < 0)
 			goto drop;
-		pthread_mutex_lock(&hs.lock);
-		if (hs.nr_watchers < HANDOFF_MAX_WATCHERS) {
-			hs.watchers[hs.nr_watchers++] = fd;
+		pthread_mutex_lock(&h->lock);
+		if (h->nr_watchers < EVERLIVE_HANDOFF_MAX_WATCHERS) {
+			h->watchers[h->nr_watchers++] = fd;
 			fd = -1;
 		}
-		pthread_mutex_unlock(&hs.lock);
+		pthread_mutex_unlock(&h->lock);
 		if (fd >= 0)
 			goto drop;
 		return false;
@@ -247,13 +222,13 @@ static bool handle_client(int fd)
 	if (send_line(fd, "OK\n") < 0)
 		goto drop;
 
-	pthread_mutex_lock(&hs.lock);
-	hs.pending_fd = fd;
-	fill_peer(&hs.pending_peer, &cred);
-	pthread_mutex_unlock(&hs.lock);
+	pthread_mutex_lock(&h->lock);
+	h->pending_fd = fd;
+	fill_peer(&h->pending_peer, &cred);
+	pthread_mutex_unlock(&h->lock);
 
-	if (hs.cb)
-		hs.cb(hs.user);
+	if (h->cb)
+		h->cb(h->user);
 	return true;
 
 drop:
@@ -261,43 +236,43 @@ drop:
 	return false;
 }
 
-static bool wake_requested(int timeout_ms)
+static bool wake_requested(const struct everlive_handoff *h, int timeout_ms)
 {
-	struct pollfd pfd = { .fd = hs.wake_fd, .events = POLLIN };
+	struct pollfd pfd = { .fd = h->wake_fd, .events = POLLIN };
 
 	return poll(&pfd, 1, timeout_ms) > 0;
 }
 
 static void *handoff_thread(void *arg)
 {
-	(void)arg;
+	struct everlive_handoff *h = arg;
 
 	for (;;) {
 		struct pollfd pfds[2];
 		int listen_fd;
 		int fd;
 
-		pthread_mutex_lock(&hs.lock);
-		listen_fd = hs.listen_fd;
-		pthread_mutex_unlock(&hs.lock);
+		pthread_mutex_lock(&h->lock);
+		listen_fd = h->listen_fd;
+		pthread_mutex_unlock(&h->lock);
 
 		if (listen_fd < 0) {
 			/* The previous holder may still own the name. */
-			fd = bind_listener();
+			fd = bind_listener(h);
 			if (fd < 0) {
-				if (wake_requested(HANDOFF_REBIND_MS))
+				if (wake_requested(h, HANDOFF_REBIND_MS))
 					break;
 				continue;
 			}
-			pthread_mutex_lock(&hs.lock);
-			hs.listen_fd = fd;
-			pthread_mutex_unlock(&hs.lock);
+			pthread_mutex_lock(&h->lock);
+			h->listen_fd = fd;
+			pthread_mutex_unlock(&h->lock);
 			listen_fd = fd;
 		}
 
 		pfds[0].fd = listen_fd;
 		pfds[0].events = POLLIN;
-		pfds[1].fd = hs.wake_fd;
+		pfds[1].fd = h->wake_fd;
 		pfds[1].events = POLLIN;
 		if (poll(pfds, 2, -1) < 0) {
 			if (errno == EINTR)
@@ -312,100 +287,153 @@ static void *handoff_thread(void *arg)
 		fd = accept4(listen_fd, NULL, NULL, SOCK_CLOEXEC);
 		if (fd < 0)
 			continue;
-		if (handle_client(fd))
+		if (handle_client(h, fd))
 			break;
 	}
 	return NULL;
 }
 
-int everlive_handoff_serve(const char *card_id, const char *access_node,
+int everlive_handoff_init(struct everlive_handoff *h, const char *card_id)
+{
+	struct sockaddr_un addr;
+	int ret;
+
+	if (!h || !card_id || !card_id[0])
+		return -EINVAL;
+	if (strlen(card_id) >= sizeof(h->card_id) ||
+	    handoff_addr(&addr, card_id) == 0)
+		return -ENAMETOOLONG;
+
+	memset(h, 0, sizeof(*h));
+	ret = pthread_mutex_init(&h->lock, NULL);
+	if (ret != 0)
+		return -ret;
+
+	h->listen_fd = -1;
+	h->wake_fd = -1;
+	h->pending_fd = -1;
+	snprintf(h->card_id, sizeof(h->card_id), "%s", card_id);
+	h->initialized = true;
+	return 0;
+}
+
+void everlive_handoff_destroy(struct everlive_handoff *h)
+{
+	if (!h || !h->initialized)
+		return;
+	everlive_handoff_stop(h);
+	pthread_mutex_destroy(&h->lock);
+	h->initialized = false;
+	h->card_id[0] = '\0';
+}
+
+const char *everlive_handoff_card_id(const struct everlive_handoff *h)
+{
+	if (!h || !h->initialized)
+		return NULL;
+	return h->card_id;
+}
+
+int everlive_handoff_serve(struct everlive_handoff *h, const char *access_node,
 			   int role, everlive_handoff_cb cb, void *user)
 {
 	struct stat st;
 	int ret;
 
-	if (!card_id || !card_id[0] || strlen(card_id) >= sizeof(hs.card_id))
+	if (!h || !h->initialized)
 		return -EINVAL;
-	if (hs.thread_running)
+	if (role != EVERLIVE_HANDOFF_ROLE_ENGINE &&
+	    role != EVERLIVE_HANDOFF_ROLE_KEEPER)
+		return -EINVAL;
+	if (h->thread_running)
 		return 0;
 
-	snprintf(hs.card_id, sizeof(hs.card_id), "%s", card_id);
-	hs.role = role;
-	hs.cb = cb;
-	hs.user = user;
-	hs.have_node = false;
+	h->role = role;
+	h->cb = cb;
+	h->user = user;
+	h->have_node = false;
+	h->node_any = false;
+	h->node_group = false;
+	h->node_gid = 0;
 	if (access_node && stat(access_node, &st) == 0) {
-		hs.have_node = true;
-		hs.node_any = (st.st_mode & (S_IROTH | S_IWOTH)) ==
+		h->have_node = true;
+		h->node_any = (st.st_mode & (S_IROTH | S_IWOTH)) ==
 			      (S_IROTH | S_IWOTH);
-		hs.node_group = (st.st_mode & (S_IRGRP | S_IWGRP)) ==
+		h->node_group = (st.st_mode & (S_IRGRP | S_IWGRP)) ==
 				(S_IRGRP | S_IWGRP);
-		hs.node_gid = st.st_gid;
+		h->node_gid = st.st_gid;
 	}
 
-	hs.wake_fd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
-	if (hs.wake_fd < 0)
+	h->wake_fd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+	if (h->wake_fd < 0)
 		return -errno;
 
-	ret = pthread_create(&hs.thread, NULL, handoff_thread, NULL);
+	ret = pthread_create(&h->thread, NULL, handoff_thread, h);
 	if (ret != 0) {
-		close(hs.wake_fd);
-		hs.wake_fd = -1;
+		close(h->wake_fd);
+		h->wake_fd = -1;
 		return -ret;
 	}
-	hs.thread_running = true;
+	h->thread_running = true;
 	return 0;
 }
 
-bool everlive_handoff_pending(struct everlive_handoff_peer *peer)
+bool everlive_handoff_pending(struct everlive_handoff *h,
+			      struct everlive_handoff_peer *peer)
 {
 	bool pending;
 
-	pthread_mutex_lock(&hs.lock);
-	pending = hs.pending_fd >= 0;
+	if (!h || !h->initialized)
+		return false;
+
+	pthread_mutex_lock(&h->lock);
+	pending = h->pending_fd >= 0;
 	if (pending && peer)
-		*peer = hs.pending_peer;
-	pthread_mutex_unlock(&hs.lock);
+		*peer = h->pending_peer;
+	pthread_mutex_unlock(&h->lock);
 	return pending;
 }
 
-static void stop_thread(void)
+static void stop_thread(struct everlive_handoff *h)
 {
-	if (hs.thread_running) {
+	if (h->thread_running) {
 		uint64_t one = 1;
 
-		if (write(hs.wake_fd, &one, sizeof(one)) < 0) {
+		if (write(h->wake_fd, &one, sizeof(one)) < 0) {
 			/* Nothing to do: the thread also exits on its own. */
 		}
-		pthread_join(hs.thread, NULL);
-		hs.thread_running = false;
+		pthread_join(h->thread, NULL);
+		h->thread_running = false;
 	}
-	if (hs.wake_fd >= 0) {
-		close(hs.wake_fd);
-		hs.wake_fd = -1;
+	if (h->wake_fd >= 0) {
+		close(h->wake_fd);
+		h->wake_fd = -1;
 	}
 
-	pthread_mutex_lock(&hs.lock);
-	if (hs.listen_fd >= 0) {
-		close(hs.listen_fd);
-		hs.listen_fd = -1;
+	pthread_mutex_lock(&h->lock);
+	if (h->listen_fd >= 0) {
+		close(h->listen_fd);
+		h->listen_fd = -1;
 	}
-	while (hs.nr_watchers)
-		close(hs.watchers[--hs.nr_watchers]);
-	pthread_mutex_unlock(&hs.lock);
+	while (h->nr_watchers)
+		close(h->watchers[--h->nr_watchers]);
+	pthread_mutex_unlock(&h->lock);
 }
 
-int everlive_handoff_release(void)
+int everlive_handoff_release(struct everlive_handoff *h)
 {
 	int fd;
 
-	/* Free the name first so the new holder can bind it straight away. */
-	stop_thread();
+	if (!h || !h->initialized)
+		return -1;
 
-	pthread_mutex_lock(&hs.lock);
-	fd = hs.pending_fd;
-	hs.pending_fd = -1;
-	pthread_mutex_unlock(&hs.lock);
+	/* Free the name first so the new holder can bind it straight away. */
+	stop_thread(h);
+
+	pthread_mutex_lock(&h->lock);
+	fd = h->pending_fd;
+	h->pending_fd = -1;
+	pthread_mutex_unlock(&h->lock);
 
 	if (fd >= 0 && send_line(fd, "RELEASED\n") < 0) {
 		close(fd);
@@ -414,16 +442,19 @@ int everlive_handoff_release(void)
 	return fd;
 }
 
-void everlive_handoff_stop(void)
+void everlive_handoff_stop(struct everlive_handoff *h)
 {
-	stop_thread();
+	if (!h || !h->initialized)
+		return;
 
-	pthread_mutex_lock(&hs.lock);
-	if (hs.pending_fd >= 0) {
-		close(hs.pending_fd);
-		hs.pending_fd = -1;
+	stop_thread(h);
+
+	pthread_mutex_lock(&h->lock);
+	if (h->pending_fd >= 0) {
+		close(h->pending_fd);
+		h->pending_fd = -1;
 	}
-	pthread_mutex_unlock(&hs.lock);
+	pthread_mutex_unlock(&h->lock);
 }
 
 /* ---- Requester side --------------------------------------------------- */
@@ -514,43 +545,76 @@ int everlive_handoff_wait(int fd, int timeout_ms)
 
 /* ---- Paused-state marker ---------------------------------------------- */
 
-int everlive_handoff_state_path(char *buf, size_t size)
+static int validate_state_card_id(const char *card_id)
+{
+	if (!card_id || !card_id[0])
+		return 0;
+	if (strchr(card_id, '/') != NULL ||
+	    strcmp(card_id, ".") == 0 || strcmp(card_id, "..") == 0)
+		return -EINVAL;
+	if (strlen(card_id) >= EVERLIVE_HANDOFF_CARD_ID_MAX)
+		return -ENAMETOOLONG;
+	return 0;
+}
+
+int everlive_handoff_state_path_for(const char *card_id, char *buf, size_t size)
 {
 	char dir[EVERLIVE_IPC_PATH_MAX];
-	int ret = everlive_ipc_runtime_dir(dir, sizeof(dir));
+	int ret;
 	int n;
 
+	if (!buf || size == 0)
+		return -EINVAL;
+	ret = validate_state_card_id(card_id);
 	if (ret < 0)
 		return ret;
-	n = snprintf(buf, size, "%s/%s", dir, EVERLIVE_HANDOFF_STATE_NAME);
+	ret = everlive_ipc_runtime_dir(dir, sizeof(dir));
+	if (ret < 0)
+		return ret;
+	if (card_id && card_id[0])
+		n = snprintf(buf, size, "%s/%s.%s", dir,
+			     EVERLIVE_HANDOFF_STATE_NAME, card_id);
+	else
+		n = snprintf(buf, size, "%s/%s", dir,
+			     EVERLIVE_HANDOFF_STATE_NAME);
 	if (n < 0 || (size_t)n >= size)
 		return -ENAMETOOLONG;
 	return 0;
 }
 
-int everlive_handoff_state_write(const char *card_id,
-				 const struct everlive_handoff_peer *holder)
+int everlive_handoff_state_path(char *buf, size_t size)
+{
+	return everlive_handoff_state_path_for(NULL, buf, size);
+}
+
+static int state_write_path(const char *path_card_id,
+			    const char *record_card_id,
+			    const struct everlive_handoff_peer *holder)
 {
 	char dir[EVERLIVE_IPC_PATH_MAX];
-	char path[EVERLIVE_IPC_PATH_MAX + 32];
-	char tmp[EVERLIVE_IPC_PATH_MAX + 40];
+	char path[EVERLIVE_IPC_PATH_MAX + EVERLIVE_HANDOFF_CARD_ID_MAX + 32];
+	char tmp[sizeof(path) + 16];
 	FILE *f;
 	int ret;
+	int n;
 
 	ret = everlive_ipc_prepare_runtime_dir(dir, sizeof(dir));
 	if (ret < 0)
 		return ret;
-	ret = everlive_handoff_state_path(path, sizeof(path));
+	ret = everlive_handoff_state_path_for(path_card_id, path, sizeof(path));
 	if (ret < 0)
 		return ret;
-	snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+	n = snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+	if (n < 0 || (size_t)n >= sizeof(tmp))
+		return -ENAMETOOLONG;
 
 	f = fopen(tmp, "we");
 	if (!f)
 		return -errno;
 	fprintf(f, "pid=%d\nholder_uid=%u\nholder=%s\ncard=%s\n",
 		(int)getpid(), holder ? holder->uid : 0U,
-		holder ? holder->name : "", card_id ? card_id : "");
+		holder ? holder->name : "",
+		record_card_id ? record_card_id : "");
 	if (fclose(f) != 0 || rename(tmp, path) < 0) {
 		int err = errno;
 
@@ -560,10 +624,27 @@ int everlive_handoff_state_write(const char *card_id,
 	return 0;
 }
 
+int everlive_handoff_state_write(const char *card_id,
+				 const struct everlive_handoff_peer *holder)
+{
+	return state_write_path(NULL, card_id, holder);
+}
+
+int everlive_handoff_state_write_for(const char *card_id,
+				     const struct everlive_handoff_peer *holder)
+{
+	return state_write_path(card_id, card_id, holder);
+}
+
+void everlive_handoff_state_clear_for(const char *card_id)
+{
+	char path[EVERLIVE_IPC_PATH_MAX + EVERLIVE_HANDOFF_CARD_ID_MAX + 32];
+
+	if (everlive_handoff_state_path_for(card_id, path, sizeof(path)) == 0)
+		unlink(path);
+}
+
 void everlive_handoff_state_clear(void)
 {
-	char path[EVERLIVE_IPC_PATH_MAX + 32];
-
-	if (everlive_handoff_state_path(path, sizeof(path)) == 0)
-		unlink(path);
+	everlive_handoff_state_clear_for(NULL);
 }

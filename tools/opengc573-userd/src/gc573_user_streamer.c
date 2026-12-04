@@ -6960,6 +6960,7 @@ int main(int argc, char *argv[])
 	unsigned int signal_lost_hits = 0;
 	bool rate_probe_after_scdt = false;
 	char card_id[64] = "";
+	struct everlive_handoff handoff = { 0 };
 	int card_group = -1;
 	bool handoff_resume = getenv(HANDOFF_RESUME_ENV) != NULL;
 	int ret;
@@ -7292,16 +7293,20 @@ int main(int argc, char *argv[])
 		char node[64];
 
 		snprintf(node, sizeof(node), "/dev/vfio/%d", ctx.iommu_group);
-		if (everlive_handoff_serve(card_id, node,
+		if (everlive_handoff_init(&handoff, card_id) < 0 ||
+		    everlive_handoff_serve(&handoff, node,
 					   EVERLIVE_HANDOFF_ROLE_ENGINE,
-					   handoff_request_cb, NULL) < 0)
+					   handoff_request_cb, NULL) < 0) {
+			everlive_handoff_destroy(&handoff);
 			pr_warn("Handoff listener unavailable; other users cannot take over the card");
+		}
 	}
 
 	/* 2. Initialize FPGA bridge, rails, HDMI link, and assert HPD. */
 	ret = gc573_user_hw_init(ctx.bar0);
 	if (ret < 0) {
 		fprintf(stderr, "[ERROR] FPGA/bridge init failed: %d\n", ret);
+		everlive_handoff_destroy(&handoff);
 		gc573_vfio_cleanup(&ctx);
 		return 1;
 	}
@@ -7334,6 +7339,7 @@ int main(int argc, char *argv[])
 			pthread_join(g_led_thread, NULL);
 			g_led_thread_running = false;
 		}
+		everlive_handoff_destroy(&handoff);
 		gc573_vfio_cleanup(&ctx);
 		return 1;
 	}
@@ -7368,6 +7374,7 @@ int main(int argc, char *argv[])
 			pthread_join(g_led_thread, NULL);
 			g_led_thread_running = false;
 		}
+		everlive_handoff_destroy(&handoff);
 		gc573_vfio_cleanup(&ctx);
 		return 1;
 	}
@@ -7386,6 +7393,7 @@ int main(int argc, char *argv[])
 			pthread_join(g_led_thread, NULL);
 			g_led_thread_running = false;
 		}
+		everlive_handoff_destroy(&handoff);
 		gc573_vfio_cleanup(&ctx);
 		return 1;
 	}
@@ -7399,6 +7407,7 @@ int main(int argc, char *argv[])
 			pthread_join(g_led_thread, NULL);
 			g_led_thread_running = false;
 		}
+		everlive_handoff_destroy(&handoff);
 		gc573_vfio_cleanup(&ctx);
 		return 1;
 	}
@@ -7430,6 +7439,7 @@ int main(int argc, char *argv[])
 	if (SDL_Init(g_headless ? SDL_INIT_TIMER :
 		     (SDL_INIT_VIDEO | SDL_INIT_TIMER)) < 0) {
 		fprintf(stderr, "[ERROR] SDL_Init failed: %s\n", SDL_GetError());
+		everlive_handoff_destroy(&handoff);
 		gc573_vfio_cleanup(&ctx);
 		return 1;
 	}
@@ -7467,6 +7477,7 @@ int main(int argc, char *argv[])
 		if (presentation_open(&window, &renderer, &texture, 0, 0) < 0) {
 			fprintf(stderr, "[ERROR] Presentation setup failed\n");
 			SDL_Quit();
+			everlive_handoff_destroy(&handoff);
 			gc573_vfio_cleanup(&ctx);
 			return 1;
 		}
@@ -7492,6 +7503,7 @@ int main(int argc, char *argv[])
 				window = NULL;
 			}
 			SDL_Quit();
+			everlive_handoff_destroy(&handoff);
 			gc573_vfio_cleanup(&ctx);
 			return 1;
 		}
@@ -7565,6 +7577,7 @@ int main(int argc, char *argv[])
 				everlive_ipc_describe_error(ipc_ret, NULL, msg,
 							    sizeof(msg));
 				pr_warn("%s", msg);
+				everlive_handoff_destroy(&handoff);
 				return 1;
 			}
 			pr_warn("IPC control socket unavailable (%s); continuing without remote control",
@@ -8909,6 +8922,7 @@ int main(int argc, char *argv[])
 		}
 		everlive_no_signal_destroy(&standby.frame);
 		framegen_teardown();
+		everlive_handoff_destroy(&handoff);
 		run_teardown_trace(&ctx, &video, video_ready, window, renderer,
 				   texture);
 		return 0;
@@ -8922,13 +8936,13 @@ int main(int argc, char *argv[])
 	 * the daemon can take over the handoff socket.
 	 */
 	struct everlive_handoff_peer handoff_peer;
-	bool yielding = everlive_handoff_pending(&handoff_peer);
+	bool yielding = everlive_handoff_pending(&handoff, &handoff_peer);
 
 	if (yielding)
 		printf("[HANDOFF] Handing the capture card to user '%s'.\n",
 		       handoff_peer.name);
 	else
-		everlive_handoff_stop();
+		everlive_handoff_stop(&handoff);
 
 	/*
 	 * Start the daemon before stopping the video DMA.  It re-arms the
@@ -8976,10 +8990,14 @@ int main(int argc, char *argv[])
 	gc573_vfio_cleanup(&ctx);
 
 	if (yielding) {
+		int lease_fd = everlive_handoff_release(&handoff);
+
+		everlive_handoff_destroy(&handoff);
 		/* Never returns: resumes by re-executing, or exits. */
-		handoff_pause(argv, card_id, everlive_handoff_release(),
-			      &handoff_peer);
+		handoff_pause(argv, card_id, lease_fd, &handoff_peer);
 	}
+
+	everlive_handoff_destroy(&handoff);
 
 	if (g_handoff_lease_fd >= 0) {
 		close(g_handoff_lease_fd);

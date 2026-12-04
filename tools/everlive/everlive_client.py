@@ -120,15 +120,21 @@ def socket_path() -> str:
     return os.path.join(runtime_dir(), SOCKET_NAME)
 
 
-def paused_state():
+def paused_state(card_id: Optional[str] = None):
     """Describe one of this user's engines that handed the card to another user.
 
-    A paused engine publishes ``everlive.paused`` in the runtime directory
-    (see ``everlive_handoff.h``).  Returns ``{"pid": int, "holder": str}``, or
-    ``None`` when no engine is paused.  A marker left behind by a killed
-    process is ignored.
+    A paused engine publishes ``everlive.paused`` (or ``everlive.paused.<card_id>``
+    when ``card_id`` is given) in the runtime directory (see ``everlive_handoff.h``).
+    Returns ``{"pid": int, "holder": str}``, or ``None`` when no engine is paused.
+    A marker left behind by a killed process is ignored.
     """
-    path = os.path.join(runtime_dir(), "everlive.paused")
+    if card_id:
+        if "/" in card_id or card_id in (".", ".."):
+            return None
+        name = f"everlive.paused.{card_id}"
+    else:
+        name = "everlive.paused"
+    path = os.path.join(runtime_dir(), name)
     fields = {}
     try:
         with open(path, "r", errors="ignore") as f:
