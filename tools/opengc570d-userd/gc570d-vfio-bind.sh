@@ -34,4 +34,5 @@ if SETCAP=$(find_tool everlive-setcap); then
 	"$SETCAP" "$SELF_DIR/opengc570d-userd" 2>/dev/null || true
 fi
 
+echo "gc570d-vfio-bind.sh: deprecated; use everlive-vfio-bind --card gc570d instead" >&2
 exec "$HELPER" --card gc570d "$@"

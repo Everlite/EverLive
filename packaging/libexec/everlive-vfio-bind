@@ -1,59 +1,103 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0-only
 #
-# everlive-vfio-bind -- one bind/restore/status path for EverLive PCIe cards.
+# everlive-vfio-bind -- one bind/unbind/status path for EverLive PCIe cards.
 #
 #   everlive-vfio-bind --card gc573   --bind
 #   everlive-vfio-bind --card gc570d  --bind --bdf 0000:84:00.0
 #   everlive-vfio-bind --card hwsuhd  --udev 0000:85:00.0
-#   everlive-vfio-bind --card gc573   --restore
-#   everlive-vfio-bind --card gc573   --status
+#   everlive-vfio-bind --card gc573   --unbind
+#   everlive-vfio-bind --card gc573   --status --json
 #
 # Binding is per BDF and uses driver_override, never vfio-pci/new_id.  After
 # the card is bound, only its own /dev/vfio/<iommu_group> node is handed to
 # root:video 0660.  The shared container node and every unrelated VFIO group
 # node are left alone.
+#
+# Exit codes:
+#   0  Success
+#   1  Invalid usage / arguments / unknown card / invalid BDF
+#   2  Card or PCI device not found
+#   3  No IOMMU group or /dev/vfio/<group> did not appear
+#   4  vfio-pci unavailable or bind/unbind failed
+#   5  Root privileges required
 
 set -eu
 
 PROG=${0##*/}
-SYSFS_PCI=/sys/bus/pci/devices
-PCI_DRIVERS=/sys/bus/pci/drivers
-STATE_DIR=/run/everlive-vfio
+SYSFS_PCI=${EVERLIVE_VFIO_SYSFS_PCI:-/sys/bus/pci/devices}
+PCI_DRIVERS=${EVERLIVE_VFIO_PCI_DRIVERS:-/sys/bus/pci/drivers}
+PCI_DRIVERS_PROBE=${EVERLIVE_VFIO_DRIVERS_PROBE:-/sys/bus/pci/drivers_probe}
+STATE_DIR=${EVERLIVE_VFIO_STATE_DIR:-/run/everlive-vfio}
+DEV_VFIO=${EVERLIVE_VFIO_DEV_VFIO:-/dev/vfio}
+IOMMU_GROUPS_DIR=${EVERLIVE_VFIO_IOMMU_GROUPS:-/sys/kernel/iommu_groups}
 
 CARD=
 BDF=
 ACTION=status
 FORCE=0
+JSON=0
+DRY_RUN=0
 
 usage() {
 	cat <<EOF
-Usage: $PROG --card gc573|gc570d|hwsuhd [--bdf BDF] ACTION
+Usage: $PROG --card gc573|gc570d|hwsuhd [--bdf BDF] [OPTIONS] ACTION
 
 Actions:
   --bind, -b                 bind the card to vfio-pci
-  --restore, -r              return the card to its previous driver
+  --unbind, --restore, -u, -r
+                             return the card to its previous driver
   --status, -s               show card, IOMMU group and VFIO node state
   --udev BDF                 bind from a udev RUN rule (same as --bind --bdf)
 
 Options:
   --bdf BDF                  PCI address, e.g. 0000:84:00.0
+  --json                     emit machine-readable JSON output
+  --dry-run                  show planned actions without modifying sysfs/nodes
   --force                    allow an otherwise-unmatched 1461:0054 GC573
                              (manual use only; never used by udev)
+  -h, --help                 show this help and exit
+
+Exit codes:
+  0  Success
+  1  Invalid arguments / unknown card / invalid BDF
+  2  Card or PCI device not found
+  3  Missing IOMMU group or VFIO group node
+  4  vfio-pci unavailable or bind failed
+  5  Root privileges required
 EOF
 }
 
 say() {
-	printf '%s\n' "$*"
+	if [ "$JSON" -eq 0 ]; then
+		printf '%s\n' "$*"
+	fi
 }
 
 warn() {
 	printf '%s: %s\n' "$PROG" "$*" >&2
 }
 
-die() {
+json_escape() {
+	printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e ':a;N;$!ba;s/\n/\\n/g'
+}
+
+die_code() {
+	_rc=$1
+	shift
+	if [ "$JSON" -eq 1 ]; then
+		printf '{"ok":false,"exit_code":%d,"card":"%s","bdf":"%s","action":"%s","dry_run":%s,"error":"%s"}\n' \
+			"$_rc" "$(json_escape "$CARD")" "$(json_escape "$BDF")" \
+			"$(json_escape "$ACTION")" \
+			"$([ "$DRY_RUN" -eq 1 ] && printf 'true' || printf 'false')" \
+			"$(json_escape "$*")"
+	fi
 	printf '%s: %s\n' "$PROG" "$*" >&2
-	exit 1
+	exit "$_rc"
+}
+
+die() {
+	die_code 1 "$@"
 }
 
 card_name() {
@@ -65,24 +109,20 @@ card_name() {
 	esac
 }
 
+card_expected_driver() {
+	printf 'vfio-pci'
+}
+
+card_reset_policy() {
+	case "$1" in
+		hwsuhd) printf 'disabled' ;;
+		*)      printf 'default' ;;
+	esac
+}
+
 attr() {
 	cat "$1" 2>/dev/null || true
 }
-
-# Mutating actions need root.  Keep the convenience of the old per-card
-# scripts when a user runs the helper directly.
-if [ "$(id -u)" -ne 0 ]; then
-	for arg in "$@"; do
-		case "$arg" in
-			--bind|-b|--restore|--restore-kernel|--unbind|-r|-u|--udev)
-				if command -v sudo >/dev/null 2>&1; then
-					exec sudo "$0" "$@"
-				fi
-				die "root privileges required for $arg"
-				;;
-		esac
-	done
-fi
 
 while [ $# -gt 0 ]; do
 	case "$1" in
@@ -123,6 +163,14 @@ while [ $# -gt 0 ]; do
 			;;
 		--status|-s)
 			ACTION=status
+			shift
+			;;
+		--json)
+			JSON=1
+			shift
+			;;
+		--dry-run|-n)
+			DRY_RUN=1
 			shift
 			;;
 		--force)
@@ -166,16 +214,26 @@ if [ -n "$BDF" ] && ! is_valid_bdf "$BDF"; then
 	die "invalid PCI BDF: $BDF"
 fi
 
+# Mutating actions need root unless --dry-run is active.
+if [ "$DRY_RUN" -eq 0 ] && [ "$(id -u)" -ne 0 ] &&
+   { [ "$ACTION" = "bind" ] || [ "$ACTION" = "restore" ]; }; then
+	die_code 5 "root privileges required for --$ACTION (re-run with sudo or pkexec)"
+fi
+
 current_driver() {
 	if [ -L "$SYSFS_PCI/$1/driver" ]; then
-		basename "$(readlink -f "$SYSFS_PCI/$1/driver")"
-	else
-		printf 'none\n'
+		_target=$(readlink -f "$SYSFS_PCI/$1/driver" 2>/dev/null || readlink "$SYSFS_PCI/$1/driver" 2>/dev/null || true)
+		if [ -n "$_target" ]; then
+			basename "$_target"
+			return 0
+		fi
 	fi
+	printf 'none\n'
 }
 
 iommu_group() {
-	_link=$(readlink -f "$SYSFS_PCI/$1/iommu_group" 2>/dev/null) || return 1
+	_link=$(readlink -f "$SYSFS_PCI/$1/iommu_group" 2>/dev/null || readlink "$SYSFS_PCI/$1/iommu_group" 2>/dev/null || true)
+	[ -n "$_link" ] || return 1
 	_group=${_link##*/}
 	case "$_group" in
 		''|*[!0-9]*) return 1 ;;
@@ -184,6 +242,8 @@ iommu_group() {
 }
 
 # card_matches BDF [allow_force]
+# Matches against the EverLive card registry PCI IDs (with --force fallback for
+# unmatched 1461:0054 GC573 boards).
 card_matches() {
 	_bdf=$1
 	_allow_force=${2:-0}
@@ -248,11 +308,21 @@ card_find() {
 
 resolve_bdf() {
 	if [ -n "$BDF" ]; then
-		[ -d "$SYSFS_PCI/$BDF" ] || die "PCI device $BDF not found"
+		[ -d "$SYSFS_PCI/$BDF" ] || die_code 2 "PCI device $BDF not found"
 		card_matches "$BDF" "$FORCE" ||
-			die "$BDF is not a $(card_name "$CARD") (refusing to use it)"
+			die_code 2 "$BDF is not a $(card_name "$CARD") (refusing to use it)"
 	else
-		BDF=$(card_find) || die "no $(card_name "$CARD") card found"
+		BDF=$(card_find) || die_code 2 "no $(card_name "$CARD") card found"
+	fi
+}
+
+acquire_lock() {
+	[ "$DRY_RUN" -eq 0 ] || return 0
+	mkdir -p "$STATE_DIR"
+	chmod 0755 "$STATE_DIR" 2>/dev/null || true
+	if command -v flock >/dev/null 2>&1; then
+		exec 9>"$STATE_DIR/bind.lock"
+		flock -w 30 9 || die_code 4 "timed out waiting for bind lock ($STATE_DIR/bind.lock)"
 	fi
 }
 
@@ -270,23 +340,69 @@ state_del() {
 	rm -f "$STATE_DIR/$1"
 }
 
+emit_json_result() {
+	_changed=$1
+	_dev="$SYSFS_PCI/$BDF"
+	_group=$(iommu_group "$BDF" 2>/dev/null || true)
+	_drv=$(current_driver "$BDF")
+	_node=
+	_perms=missing
+	if [ -n "$_group" ]; then
+		_node="$DEV_VFIO/$_group"
+		if [ -e "$_node" ]; then
+			_perms=$(stat -c '%U:%G 0%a' "$_node" 2>/dev/null || printf '?')
+		fi
+	fi
+	_v=$(attr "$_dev/vendor")
+	_d=$(attr "$_dev/device")
+	_sv=$(attr "$_dev/subsystem_vendor")
+	_sd=$(attr "$_dev/subsystem_device")
+	_rm=$(attr "$_dev/reset_method")
+	_ps=$(attr "$_dev/power_state")
+	_pm=$(attr "$_dev/power/control")
+	printf '{"ok":true,"action":"%s","dry_run":%s,"changed":%s,"card":"%s","card_name":"%s","bdf":"%s","vendor":"%s","device":"%s","subsystem_vendor":"%s","subsystem_device":"%s","iommu_group":"%s","driver":"%s","expected_driver":"%s","reset_policy":"%s","group_node":"%s","group_perms":"%s","reset_method":"%s","power_state":"%s","runtime_pm":"%s"}\n' \
+		"$(json_escape "$ACTION")" \
+		"$([ "$DRY_RUN" -eq 1 ] && printf 'true' || printf 'false')" \
+		"$([ "$_changed" -eq 1 ] && printf 'true' || printf 'false')" \
+		"$(json_escape "$CARD")" \
+		"$(json_escape "$(card_name "$CARD")")" \
+		"$(json_escape "$BDF")" \
+		"$(json_escape "$_v")" \
+		"$(json_escape "$_d")" \
+		"$(json_escape "$_sv")" \
+		"$(json_escape "$_sd")" \
+		"$(json_escape "${_group:-none}")" \
+		"$(json_escape "$_drv")" \
+		"$(json_escape "$(card_expected_driver)")" \
+		"$(json_escape "$(card_reset_policy "$CARD")")" \
+		"$(json_escape "$_node")" \
+		"$(json_escape "$_perms")" \
+		"$(json_escape "$_rm")" \
+		"$(json_escape "$_ps")" \
+		"$(json_escape "$_pm")"
+}
+
 set_group_perms() {
 	_bdf=$1
 	_group=$(iommu_group "$_bdf") ||
-		die "$(card_name "$CARD") $_bdf: no IOMMU group (enable the IOMMU)"
-	_node="/dev/vfio/$_group"
+		die_code 3 "$(card_name "$CARD") $_bdf: no IOMMU group (enable the IOMMU)"
+	_node="$DEV_VFIO/$_group"
+	if [ "$DRY_RUN" -eq 1 ]; then
+		say "$(card_name "$CARD") $_bdf: [dry-run] would set $_node root:video 0660"
+		return 0
+	fi
 	_i=0
 	while [ ! -e "$_node" ]; do
 		_i=$((_i + 1))
 		if [ "$_i" -ge 50 ]; then
-			die "$(card_name "$CARD") $_bdf: $_node did not appear"
+			die_code 3 "$(card_name "$CARD") $_bdf: $_node did not appear"
 		fi
 		sleep 0.1
 	done
 	chown root:video "$_node" ||
-		die "$(card_name "$CARD") $_bdf: cannot chown $_node"
+		die_code 3 "$(card_name "$CARD") $_bdf: cannot chown $_node"
 	chmod 0660 "$_node" ||
-		die "$(card_name "$CARD") $_bdf: cannot chmod $_node"
+		die_code 3 "$(card_name "$CARD") $_bdf: cannot chmod $_node"
 	if command -v setfacl >/dev/null 2>&1; then
 		setfacl -b "$_node" 2>/dev/null || true
 	fi
@@ -299,6 +415,10 @@ card_post_bind() {
 
 	case "$CARD" in
 		hwsuhd)
+			if [ "$DRY_RUN" -eq 1 ]; then
+				say "$(card_name "$CARD") $_bdf: [dry-run] would disable reset_method and set power/control=on"
+				return 0
+			fi
 			if [ -w "$_dev/reset_method" ]; then
 				printf '\n' > "$_dev/reset_method" 2>/dev/null || true
 			fi
@@ -315,6 +435,10 @@ card_post_restore() {
 
 	case "$CARD" in
 		hwsuhd)
+			if [ "$DRY_RUN" -eq 1 ]; then
+				say "$(card_name "$CARD") $_bdf: [dry-run] would restore reset_method=default and power/control=auto"
+				return 0
+			fi
 			if [ -w "$_dev/reset_method" ]; then
 				printf 'default\n' > "$_dev/reset_method" 2>/dev/null || true
 			fi
@@ -327,26 +451,38 @@ card_post_restore() {
 
 bind_card() {
 	resolve_bdf
+	acquire_lock
 	_dev="$SYSFS_PCI/$BDF"
 	_group=$(iommu_group "$BDF") ||
-		die "$(card_name "$CARD") $BDF: no IOMMU group (enable the IOMMU)"
+		die_code 3 "$(card_name "$CARD") $BDF: no IOMMU group (enable the IOMMU)"
 	_cur=$(current_driver "$BDF")
 
 	if [ "$_cur" = "vfio-pci" ]; then
-		printf 'vfio-pci\n' > "$_dev/driver_override" 2>/dev/null || true
+		if [ "$DRY_RUN" -eq 0 ]; then
+			printf 'vfio-pci\n' > "$_dev/driver_override" 2>/dev/null || true
+		fi
 		say "$(card_name "$CARD") $BDF: already bound to vfio-pci (IOMMU group $_group)"
 		card_post_bind "$BDF"
 		set_group_perms "$BDF"
+		[ "$JSON" -eq 1 ] && emit_json_result 0
+		return 0
+	fi
+
+	if [ "$DRY_RUN" -eq 1 ]; then
+		say "$(card_name "$CARD") $BDF: [dry-run] would save previous driver ($_cur), set driver_override=vfio-pci, unbind $_cur, bind to vfio-pci (IOMMU group $_group)"
+		card_post_bind "$BDF"
+		set_group_perms "$BDF"
+		[ "$JSON" -eq 1 ] && emit_json_result 1
 		return 0
 	fi
 
 	state_put "$BDF" "$_cur"
 	modprobe vfio-pci 2>/dev/null || true
 	[ -d "$PCI_DRIVERS/vfio-pci" ] ||
-		die "$(card_name "$CARD") $BDF: vfio-pci is not available"
+		die_code 4 "$(card_name "$CARD") $BDF: vfio-pci is not available"
 
 	printf 'vfio-pci\n' > "$_dev/driver_override" 2>/dev/null ||
-		die "$(card_name "$CARD") $BDF: cannot set driver_override"
+		die_code 4 "$(card_name "$CARD") $BDF: cannot set driver_override"
 
 	if [ -L "$_dev/driver" ]; then
 		printf '%s\n' "$BDF" > "$_dev/driver/unbind" 2>/dev/null ||
@@ -358,7 +494,7 @@ bind_card() {
 		_bound=1
 	fi
 	if [ "$_bound" -eq 0 ]; then
-		printf '%s\n' "$BDF" > /sys/bus/pci/drivers_probe 2>/dev/null || true
+		printf '%s\n' "$BDF" > "$PCI_DRIVERS_PROBE" 2>/dev/null || true
 	fi
 
 	_i=0
@@ -374,23 +510,34 @@ bind_card() {
 		if [ "$_cur" != "none" ]; then
 			modprobe "$_cur" 2>/dev/null || true
 		fi
-		printf '%s\n' "$BDF" > /sys/bus/pci/drivers_probe 2>/dev/null || true
-		die "$(card_name "$CARD") $BDF: binding to vfio-pci failed (driver: $(current_driver "$BDF"))"
+		printf '%s\n' "$BDF" > "$PCI_DRIVERS_PROBE" 2>/dev/null || true
+		die_code 4 "$(card_name "$CARD") $BDF: binding to vfio-pci failed (driver: $(current_driver "$BDF"))"
 	fi
 
 	say "$(card_name "$CARD") $BDF: bound to vfio-pci (IOMMU group $_group)"
 	card_post_bind "$BDF"
 	set_group_perms "$BDF"
+	[ "$JSON" -eq 1 ] && emit_json_result 1
 }
 
 restore_card() {
 	resolve_bdf
+	acquire_lock
 	_dev="$SYSFS_PCI/$BDF"
 	_prev=$(state_get "$BDF")
 	_cur=$(current_driver "$BDF")
 
+	if [ "$DRY_RUN" -eq 1 ]; then
+		say "$(card_name "$CARD") $BDF: [dry-run] would unbind $_cur, clear driver_override, reprobe (${_prev:-default})"
+		card_post_restore "$BDF"
+		[ "$JSON" -eq 1 ] && emit_json_result 1
+		return 0
+	fi
+
+	_changed=0
 	if [ "$_cur" = "vfio-pci" ]; then
 		printf '%s\n' "$BDF" > "$_dev/driver/unbind" 2>/dev/null || true
+		_changed=1
 	fi
 	printf '\n' > "$_dev/driver_override" 2>/dev/null || true
 
@@ -406,7 +553,7 @@ restore_card() {
 	if [ -n "$_prev" ] && [ "$_prev" != "none" ]; then
 		modprobe "$_prev" 2>/dev/null || true
 	fi
-	printf '%s\n' "$BDF" > /sys/bus/pci/drivers_probe 2>/dev/null || true
+	printf '%s\n' "$BDF" > "$PCI_DRIVERS_PROBE" 2>/dev/null || true
 	state_del "$BDF"
 
 	_i=0
@@ -416,10 +563,15 @@ restore_card() {
 	done
 
 	say "$(card_name "$CARD") $BDF: driver $(current_driver "$BDF")"
+	[ "$JSON" -eq 1 ] && emit_json_result "$_changed"
 }
 
 status_card() {
 	resolve_bdf
+	if [ "$JSON" -eq 1 ]; then
+		emit_json_result 0
+		return 0
+	fi
 	_dev="$SYSFS_PCI/$BDF"
 	_group=$(iommu_group "$BDF" 2>/dev/null || true)
 
@@ -428,7 +580,7 @@ status_card() {
 	say "  Driver      : $(current_driver "$BDF")"
 
 	if [ -n "$_group" ]; then
-		_node="/dev/vfio/$_group"
+		_node="$DEV_VFIO/$_group"
 		if [ -e "$_node" ]; then
 			_perms=$(stat -c '%U:%G 0%a' "$_node" 2>/dev/null || printf '?')
 			say "  Group node  : $_node ($_perms)"
@@ -441,8 +593,8 @@ status_card() {
 		say "  Reset method: $(attr "$_dev/reset_method")"
 		say "  Power       : $(attr "$_dev/power_state") (runtime PM: $(attr "$_dev/power/control"))"
 		if [ -n "$_group" ] &&
-		   [ -d "/sys/kernel/iommu_groups/$_group/devices" ]; then
-			say "  Group peers : $(ls "/sys/kernel/iommu_groups/$_group/devices" | tr '\n' ' ')"
+		   [ -d "$IOMMU_GROUPS_DIR/$_group/devices" ]; then
+			say "  Group peers : $(ls "$IOMMU_GROUPS_DIR/$_group/devices" | tr '\n' ' ')"
 		fi
 	fi
 }
