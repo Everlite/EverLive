@@ -120,13 +120,30 @@ class V4l2ValidationTests(unittest.TestCase):
 
 
 class UnifiedBindHelperTests(unittest.TestCase):
-    def _make_fake_sysfs(self, root: Path, bdf: str, vendor: str, device: str, sub_v: str, sub_d: str, group: str = "25", driver: str = "open_gc573") -> dict:
+    def _make_fake_sysfs(
+        self,
+        root: Path,
+        bdf: str,
+        vendor: str,
+        device: str,
+        sub_v: str,
+        sub_d: str,
+        group: str = "25",
+        driver: str = "open_gc573",
+    ) -> dict:
         sysfs_pci = root / "sys_pci"
         pci_drivers = root / "pci_drivers"
         iommu_groups = root / "iommu_groups"
         dev_vfio = root / "dev_vfio"
         state_dir = root / "state"
-        for d in (sysfs_pci, pci_drivers / driver, pci_drivers / "vfio-pci", iommu_groups / group / "devices", dev_vfio, state_dir):
+        for d in (
+            sysfs_pci,
+            pci_drivers / driver,
+            pci_drivers / "vfio-pci",
+            iommu_groups / group / "devices",
+            dev_vfio,
+            state_dir,
+        ):
             d.mkdir(parents=True, exist_ok=True)
         dev = sysfs_pci / bdf
         dev.mkdir()
@@ -182,7 +199,9 @@ class UnifiedBindHelperTests(unittest.TestCase):
     def test_dry_run_bind_and_unbind_do_not_modify_sysfs(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
-            env = self._make_fake_sysfs(root, "0000:0a:00.0", "0x1461", "0x0054", "0x1461", "0x5730")
+            env = self._make_fake_sysfs(
+                root, "0000:0a:00.0", "0x1461", "0x0054", "0x1461", "0x5730"
+            )
             for action in ("--bind", "--unbind"):
                 res = subprocess.run(
                     ["sh", str(VFIO_BIND), "--card", "gc573", action, "--dry-run", "--json"],
@@ -195,12 +214,19 @@ class UnifiedBindHelperTests(unittest.TestCase):
                 payload = json.loads(res.stdout)
                 self.assertTrue(payload["ok"])
                 self.assertTrue(payload["dry_run"])
-                self.assertEqual((root / "sys_pci" / "0000:0a:00.0" / "driver_override").read_text(encoding="utf-8"), "\n")
+                self.assertEqual(
+                    (root / "sys_pci" / "0000:0a:00.0" / "driver_override").read_text(
+                        encoding="utf-8"
+                    ),
+                    "\n",
+                )
 
     def test_missing_device_and_non_root_exit_codes(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
-            env = self._make_fake_sysfs(root, "0000:0a:00.0", "0x1461", "0x0054", "0x1461", "0x5730")
+            env = self._make_fake_sysfs(
+                root, "0000:0a:00.0", "0x1461", "0x0054", "0x1461", "0x5730"
+            )
             missing = subprocess.run(
                 ["sh", str(VFIO_BIND), "--card", "gc570d", "--status", "--json"],
                 env=env,
@@ -223,9 +249,30 @@ class UnifiedBindHelperTests(unittest.TestCase):
 
     def test_legacy_shims_print_deprecation_warning(self) -> None:
         shims = [
-            (REPO_ROOT / "tools" / "opengc573-userd" / "vfio_pci_bind.sh", "gc573", "0x1461", "0x0054", "0x1461", "0x5730"),
-            (REPO_ROOT / "tools" / "opengc570d-userd" / "gc570d-vfio-bind.sh", "gc570d", "0x1461", "0x0054", "0x1461", "0x5700"),
-            (REPO_ROOT / "tools" / "openhws-userd" / "hws-vfio-bind.sh", "hwsuhd", "0x8888", "0x8581", "0x1234", "0x0007"),
+            (
+                REPO_ROOT / "tools" / "opengc573-userd" / "vfio_pci_bind.sh",
+                "gc573",
+                "0x1461",
+                "0x0054",
+                "0x1461",
+                "0x5730",
+            ),
+            (
+                REPO_ROOT / "tools" / "opengc570d-userd" / "gc570d-vfio-bind.sh",
+                "gc570d",
+                "0x1461",
+                "0x0054",
+                "0x1461",
+                "0x5700",
+            ),
+            (
+                REPO_ROOT / "tools" / "openhws-userd" / "hws-vfio-bind.sh",
+                "hwsuhd",
+                "0x8888",
+                "0x8581",
+                "0x1234",
+                "0x0007",
+            ),
         ]
         for shim, card, v, d, sv, sd in shims:
             with self.subTest(shim=shim.name), tempfile.TemporaryDirectory() as td:
