@@ -24,6 +24,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include "everlive_ipc_server.h"
 #include "gc573_user_ipc.h"
 
 #define TEST_TIMEOUT_MS 2000
@@ -310,6 +311,127 @@ static void test_status_and_hello(void)
 	close(fd);
 }
 
+static bool test_core_dispatch(int client_fd, const char *id,
+			       const char *method, const char *raw_json,
+			       void *userdata)
+{
+	int *calls = userdata;
+
+	(void)raw_json;
+	(*calls)++;
+	if (strcmp(method, "echo") == 0) {
+		everlive_ipc_server_send_result(client_fd, id, "{\"ok\":true}");
+		return true;
+	}
+	if (strcmp(method, "custom_err") == 0) {
+		everlive_ipc_server_send_error(client_fd, id, -32001,
+					       "custom failure");
+		return true;
+	}
+	return false;
+}
+
+static void pump_core_server(struct everlive_ipc_server *srv)
+{
+	struct pollfd fds[1 + EVERLIVE_IPC_SERVER_MAX_CLIENTS];
+
+	for (int i = 0; i < 8; i++) {
+		int n = everlive_ipc_server_fill_pollfds(srv, fds,
+							 (int)(sizeof(fds) /
+							       sizeof(fds[0])));
+		assert(n >= 1);
+		if (poll(fds, (nfds_t)n, 5) <= 0)
+			break;
+		everlive_ipc_server_service(srv);
+	}
+}
+
+static void test_core_poll_mode_and_dispatch_fallback(void)
+{
+	char poll_sock[108];
+	char lock_path[128];
+	char reply[512];
+	struct sockaddr_un addr;
+	struct everlive_ipc_server srv = {
+		.listen_fd = -1,
+		.epoll_fd = -1,
+		.stop_fd = -1,
+		.lock_fd = -1,
+	};
+	int dispatch_calls = 0;
+	struct everlive_ipc_server_config cfg = {
+		.version = "0.3.0-test",
+		.socket_override = poll_sock,
+		.log_prefix = "TEST-CORE",
+		.dispatch = test_core_dispatch,
+		.userdata = &dispatch_calls,
+	};
+	int fd;
+	int n;
+
+	snprintf(poll_sock, sizeof(poll_sock), "%.80s/core-poll.sock", g_dir);
+	assert(everlive_ipc_server_init(&srv, &cfg) == 0);
+	assert(everlive_ipc_server_listen_fd(&srv) >= 0);
+	assert(strcmp(everlive_ipc_server_socket_path(&srv), poll_sock) == 0);
+	assert(!everlive_ipc_server_has_clients(&srv));
+
+	fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+	assert(fd >= 0);
+	memset(&addr, 0, sizeof(addr));
+	addr.sun_family = AF_UNIX;
+	snprintf(addr.sun_path, sizeof(addr.sun_path), "%s", poll_sock);
+	assert(connect(fd, (struct sockaddr *)&addr, sizeof(addr)) == 0);
+	pump_core_server(&srv);
+	assert(everlive_ipc_server_has_clients(&srv));
+
+	/* 1. Custom dispatch result */
+	const char *req_echo = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"echo\"}\n";
+	assert(write(fd, req_echo, strlen(req_echo)) == (ssize_t)strlen(req_echo));
+	pump_core_server(&srv);
+	n = read_line(fd, reply, sizeof(reply));
+	assert(n > 0);
+	assert(strstr(reply, "\"id\":1") != NULL);
+	assert(strstr(reply, "\"ok\":true") != NULL);
+
+	/* 2. Custom dispatch error */
+	const char *req_err = "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"custom_err\"}\n";
+	assert(write(fd, req_err, strlen(req_err)) == (ssize_t)strlen(req_err));
+	pump_core_server(&srv);
+	n = read_line(fd, reply, sizeof(reply));
+	assert(n > 0);
+	assert(strstr(reply, "-32001") != NULL);
+	assert(strstr(reply, "custom failure") != NULL);
+
+	/* 3. Core built-in ping fallback */
+	const char *req_ping = "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"ping\"}\n";
+	assert(write(fd, req_ping, strlen(req_ping)) == (ssize_t)strlen(req_ping));
+	pump_core_server(&srv);
+	n = read_line(fd, reply, sizeof(reply));
+	assert(n > 0);
+	assert(strstr(reply, "\"pong\"") != NULL);
+
+	/* 4. Unhandled method -> -32601 */
+	const char *req_unk = "{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"no.such.method\"}\n";
+	assert(write(fd, req_unk, strlen(req_unk)) == (ssize_t)strlen(req_unk));
+	pump_core_server(&srv);
+	n = read_line(fd, reply, sizeof(reply));
+	assert(n > 0);
+	assert(strstr(reply, "-32601") != NULL);
+	assert(dispatch_calls == 4);
+
+	close(fd);
+	pump_core_server(&srv);
+	assert(!everlive_ipc_server_has_clients(&srv));
+
+	everlive_ipc_server_stop(&srv);
+	/* Stop must be idempotent */
+	everlive_ipc_server_stop(&srv);
+	assert(everlive_ipc_server_listen_fd(&srv) == -1);
+
+	snprintf(lock_path, sizeof(lock_path), "%s.lock", poll_sock);
+	(void)unlink(lock_path);
+}
+
 int main(void)
 {
 	signal(SIGPIPE, SIG_IGN);
@@ -334,6 +456,7 @@ int main(void)
 	test_status_and_hello();
 
 	gc573_ipc_stop();
+	test_core_poll_mode_and_dispatch_fallback();
 	/* The .lock file is intentionally persistent; remove it with the test
 	 * runtime directory. */
 	char lock_path[160];

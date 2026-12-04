@@ -18,48 +18,16 @@
 #include "everlive_compat.h"
 #include "gc573_user_ipc.h"
 
-#include <sys/epoll.h>
-#include <sys/file.h>
-#include <sys/socket.h>
-#include <sys/stat.h>
-#include <sys/un.h>
 #include <time.h>
 
-/* JSON-RPC scanning, escaping, and id formatting live in libeverlive-core. */
+/* JSON-RPC scanning, escaping, and server transport live in libeverlive-core. */
 #include "everlive_json.h"
-
-/* Control socket name and path resolution live in libeverlive-core. */
 #include "everlive_ipc.h"
+#include "everlive_ipc_server.h"
 
 #define IPC_REPLY_MAX		3072U
-#define IPC_METHOD_MAX		48U
-#define IPC_ID_MAX		48U
 
-struct ipc_client {
-	int fd;
-	bool active;
-	bool hello_done;
-	/* A write hit EPIPE/ECONNRESET: drop the client after this request. */
-	bool peer_gone;
-	size_t inlen;
-	char inbuf[GC573_IPC_MAX_FRAME];
-};
-
-struct ipc_server {
-	int listen_fd;
-	int epoll_fd;
-	int stop_fd;
-	int lock_fd;
-	pthread_t thread;
-	int running;			/* accessed with __atomic builtins */
-	bool thread_started;
-	char path[108];
-	char lock_path[120];
-	char version[24];
-	struct ipc_client clients[GC573_IPC_MAX_CLIENTS];
-};
-
-static struct ipc_server g_ipc = {
+static struct everlive_ipc_server g_ipc = {
 	.listen_fd = -1,
 	.epoll_fd = -1,
 	.stop_fd = -1,
@@ -124,98 +92,14 @@ static uint64_t ipc_now_ms(void)
 /* Wire I/O                                                            */
 /* ------------------------------------------------------------------ */
 
-static void ipc_send_raw(struct ipc_client *c, const char *data, size_t len)
+static void ipc_reply(int c, const char *id, const char *result_json)
 {
-	while (len > 0) {
-		ssize_t n = send(c->fd, data, len, MSG_NOSIGNAL);
-
-		if (n < 0) {
-			if (errno == EINTR)
-				continue;
-			/*
-			 * MSG_NOSIGNAL already suppresses SIGPIPE; record the
-			 * terminal peer errors so the control loop closes the
-			 * slot instead of retrying a dead socket.
-			 */
-			if (errno == EPIPE || errno == ECONNRESET ||
-			    errno == ENOTCONN)
-				c->peer_gone = true;
-			return;	/* peer is gone or its window is full */
-		}
-		if (n == 0)
-			return;	/* no progress; never spin here */
-		data += n;
-		len -= (size_t)n;
-	}
+	(void)everlive_ipc_server_send_result(c, id, result_json);
 }
 
-static void ipc_reply(struct ipc_client *c, const char *id,
-		      const char *result_json)
+static void ipc_error(int c, const char *id, int code, const char *message)
 {
-	char esc_id[IPC_ID_MAX * 2];
-	char buf[IPC_REPLY_MAX];
-
-	everlive_json_format_id(esc_id, sizeof(esc_id), id);
-	int n = snprintf(buf, sizeof(buf),
-			 "{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":%s}\n",
-			 esc_id, result_json);
-
-	if (n > 0 && (size_t)n < sizeof(buf))
-		ipc_send_raw(c, buf, (size_t)n);
-}
-
-static void ipc_error(struct ipc_client *c, const char *id, int code,
-		      const char *message)
-{
-	char esc_id[IPC_ID_MAX * 2];
-	char esc_msg[256];
-	char buf[512];
-
-	everlive_json_format_id(esc_id, sizeof(esc_id), id);
-	everlive_json_escape_into(esc_msg, sizeof(esc_msg), message ? message : "error");
-	int n = snprintf(buf, sizeof(buf),
-			 "{\"jsonrpc\":\"2.0\",\"id\":%s,"
-			 "\"error\":{\"code\":%d,\"message\":\"%s\"}}\n",
-			 esc_id, code, esc_msg);
-
-	if (n > 0 && (size_t)n < sizeof(buf))
-		ipc_send_raw(c, buf, (size_t)n);
-}
-
-/* ------------------------------------------------------------------ */
-/* Client table                                                        */
-/* ------------------------------------------------------------------ */
-
-static struct ipc_client *ipc_find_client(struct ipc_server *s, int fd)
-{
-	for (unsigned int i = 0; i < GC573_IPC_MAX_CLIENTS; i++) {
-		if (s->clients[i].active && s->clients[i].fd == fd)
-			return &s->clients[i];
-	}
-	return NULL;
-}
-
-static struct ipc_client *ipc_free_slot(struct ipc_server *s)
-{
-	for (unsigned int i = 0; i < GC573_IPC_MAX_CLIENTS; i++) {
-		if (!s->clients[i].active)
-			return &s->clients[i];
-	}
-	return NULL;
-}
-
-static void ipc_close_client(struct ipc_server *s, struct ipc_client *c)
-{
-	if (!c->active)
-		return;
-	if (s->epoll_fd >= 0)
-		(void)epoll_ctl(s->epoll_fd, EPOLL_CTL_DEL, c->fd, NULL);
-	close(c->fd);
-	c->fd = -1;
-	__atomic_store_n(&c->active, false, __ATOMIC_RELEASE);
-	c->hello_done = false;
-	c->peer_gone = false;
-	c->inlen = 0;
+	(void)everlive_ipc_server_send_error(c, id, code, message);
 }
 
 /* ------------------------------------------------------------------ */
@@ -250,7 +134,7 @@ void gc573_ipc_publish_stats(const struct gc573_stats *stats)
 /* Request handling                                                    */
 /* ------------------------------------------------------------------ */
 
-static void ipc_send_status(struct ipc_server *s, struct ipc_client *c,
+static void ipc_send_status(struct everlive_ipc_server *s, int c,
 			    const char *id)
 {
 	struct gc573_stats st = { 0 };
@@ -351,7 +235,7 @@ static void ipc_send_status(struct ipc_server *s, struct ipc_client *c,
 		ipc_error(c, id, -32603, "status serialization failed");
 }
 
-static void ipc_send_hello(struct ipc_server *s, struct ipc_client *c,
+static void ipc_send_hello(struct everlive_ipc_server *s, int c,
 			   const char *id)
 {
 	char result[512];
@@ -451,7 +335,7 @@ static const char *parse_audio_layout(const char *name)
 	return NULL;
 }
 
-static void ipc_push_and_reply(struct ipc_client *c, const char *id,
+static void ipc_push_and_reply(int c, const char *id,
 			       const struct gc573_ipc_cmd *cmd)
 {
 	if (!ipc_cmd_push(cmd)) {
@@ -461,7 +345,7 @@ static void ipc_push_and_reply(struct ipc_client *c, const char *id,
 	ipc_reply(c, id, "{\"ok\":true}");
 }
 
-static void ipc_handle_led_set(struct ipc_client *c, const char *id,
+static void ipc_handle_led_set(int c, const char *id,
 			       const char *line)
 {
 	struct gc573_ipc_cmd cmd = { .kind = GC573_IPC_CMD_LED_SET };
@@ -479,7 +363,7 @@ static void ipc_handle_led_set(struct ipc_client *c, const char *id,
 	ipc_push_and_reply(c, id, &cmd);
 }
 
-static void ipc_handle_led_mode(struct ipc_client *c, const char *id,
+static void ipc_handle_led_mode(int c, const char *id,
 				const char *line)
 {
 	struct gc573_ipc_cmd cmd = { .kind = GC573_IPC_CMD_LED_MODE };
@@ -502,7 +386,7 @@ static void ipc_handle_led_mode(struct ipc_client *c, const char *id,
 	ipc_push_and_reply(c, id, &cmd);
 }
 
-static void ipc_handle_audio_gain(struct ipc_client *c, const char *id,
+static void ipc_handle_audio_gain(int c, const char *id,
 				  const char *line)
 {
 	struct gc573_ipc_cmd cmd = { .kind = GC573_IPC_CMD_AUDIO_GAIN };
@@ -522,7 +406,7 @@ static void ipc_handle_audio_gain(struct ipc_client *c, const char *id,
 	ipc_push_and_reply(c, id, &cmd);
 }
 
-static void ipc_handle_audio_mute(struct ipc_client *c, const char *id,
+static void ipc_handle_audio_mute(int c, const char *id,
 				  const char *line)
 {
 	struct gc573_ipc_cmd cmd = { .kind = GC573_IPC_CMD_AUDIO_MUTE };
@@ -537,7 +421,7 @@ static void ipc_handle_audio_mute(struct ipc_client *c, const char *id,
 	ipc_push_and_reply(c, id, &cmd);
 }
 
-static void ipc_handle_audio_channels(struct ipc_client *c, const char *id,
+static void ipc_handle_audio_channels(int c, const char *id,
 				      const char *line)
 {
 	struct gc573_ipc_cmd cmd = { .kind = GC573_IPC_CMD_AUDIO_CHANNELS };
@@ -559,7 +443,7 @@ static void ipc_handle_audio_channels(struct ipc_client *c, const char *id,
 	ipc_push_and_reply(c, id, &cmd);
 }
 
-static void ipc_handle_osd_enable(struct ipc_client *c, const char *id,
+static void ipc_handle_osd_enable(int c, const char *id,
 				  const char *line)
 {
 	struct gc573_ipc_cmd cmd = { .kind = GC573_IPC_CMD_OSD_ENABLE };
@@ -574,7 +458,7 @@ static void ipc_handle_osd_enable(struct ipc_client *c, const char *id,
 	ipc_push_and_reply(c, id, &cmd);
 }
 
-static void ipc_handle_osd_position(struct ipc_client *c, const char *id,
+static void ipc_handle_osd_position(int c, const char *id,
 				    const char *line)
 {
 	struct gc573_ipc_cmd cmd = { .kind = GC573_IPC_CMD_OSD_POSITION };
@@ -596,7 +480,7 @@ static void ipc_handle_osd_position(struct ipc_client *c, const char *id,
 	ipc_push_and_reply(c, id, &cmd);
 }
 
-static void ipc_handle_osd_mode(struct ipc_client *c, const char *id,
+static void ipc_handle_osd_mode(int c, const char *id,
 				const char *line)
 {
 	struct gc573_ipc_cmd cmd = { .kind = GC573_IPC_CMD_OSD_MODE };
@@ -618,7 +502,7 @@ static void ipc_handle_osd_mode(struct ipc_client *c, const char *id,
 	ipc_push_and_reply(c, id, &cmd);
 }
 
-static void ipc_handle_record_state(struct ipc_client *c, const char *id,
+static void ipc_handle_record_state(int c, const char *id,
 				    const char *line)
 {
 	struct gc573_ipc_cmd cmd = { .kind = GC573_IPC_CMD_RECORD_STATE };
@@ -632,7 +516,7 @@ static void ipc_handle_record_state(struct ipc_client *c, const char *id,
 	ipc_push_and_reply(c, id, &cmd);
 }
 
-static void ipc_handle_aspect(struct ipc_client *c, const char *id,
+static void ipc_handle_aspect(int c, const char *id,
 			      const char *line)
 {
 	struct gc573_ipc_cmd cmd = { .kind = GC573_IPC_CMD_ASPECT };
@@ -655,7 +539,7 @@ static void ipc_handle_aspect(struct ipc_client *c, const char *id,
 	ipc_push_and_reply(c, id, &cmd);
 }
 
-static void ipc_handle_scale(struct ipc_client *c, const char *id,
+static void ipc_handle_scale(int c, const char *id,
 			     const char *line)
 {
 	struct gc573_ipc_cmd cmd = { .kind = GC573_IPC_CMD_SCALE };
@@ -678,7 +562,7 @@ static void ipc_handle_scale(struct ipc_client *c, const char *id,
 	ipc_push_and_reply(c, id, &cmd);
 }
 
-static void ipc_handle_hdr(struct ipc_client *c, const char *id,
+static void ipc_handle_hdr(int c, const char *id,
 			   const char *line)
 {
 	struct gc573_ipc_cmd cmd = { .kind = GC573_IPC_CMD_HDR };
@@ -719,7 +603,7 @@ static void ipc_handle_hdr(struct ipc_client *c, const char *id,
 	ipc_push_and_reply(c, id, &cmd);
 }
 
-static void ipc_handle_hdr_passthrough(struct ipc_client *c, const char *id,
+static void ipc_handle_hdr_passthrough(int c, const char *id,
 				       const char *line)
 {
 	struct gc573_ipc_cmd cmd = { .kind = GC573_IPC_CMD_HDR };
@@ -740,7 +624,7 @@ static void ipc_handle_hdr_passthrough(struct ipc_client *c, const char *id,
 	ipc_push_and_reply(c, id, &cmd);
 }
 
-static void ipc_handle_framegen(struct ipc_client *c, const char *id,
+static void ipc_handle_framegen(int c, const char *id,
 				const char *line)
 {
 	struct gc573_ipc_cmd cmd = { .kind = GC573_IPC_CMD_FRAMEGEN };
@@ -843,7 +727,7 @@ static void ipc_handle_framegen(struct ipc_client *c, const char *id,
 	ipc_push_and_reply(c, id, &cmd);
 }
 
-static void ipc_handle_mode(struct ipc_client *c, const char *id,
+static void ipc_handle_mode(int c, const char *id,
 			    const char *line)
 {
 	struct gc573_ipc_cmd cmd = { .kind = GC573_IPC_CMD_MODE };
@@ -876,7 +760,7 @@ static void ipc_handle_mode(struct ipc_client *c, const char *id,
 	ipc_push_and_reply(c, id, &cmd);
 }
 
-static void ipc_handle_v4l2(struct ipc_client *c, const char *id,
+static void ipc_handle_v4l2(int c, const char *id,
 			    const char *line)
 {
 	struct gc573_ipc_cmd cmd = { .kind = GC573_IPC_CMD_V4L2 };
@@ -908,7 +792,7 @@ static void ipc_handle_v4l2(struct ipc_client *c, const char *id,
 	ipc_push_and_reply(c, id, &cmd);
 }
 
-static void ipc_handle_edid_set(struct ipc_client *c, const char *id,
+static void ipc_handle_edid_set(int c, const char *id,
 				const char *line)
 {
 	struct gc573_ipc_cmd cmd = { .kind = GC573_IPC_CMD_EDID };
@@ -928,7 +812,7 @@ static void ipc_handle_edid_set(struct ipc_client *c, const char *id,
 	ipc_push_and_reply(c, id, &cmd);
 }
 
-static void ipc_handle_hotplug(struct ipc_client *c, const char *id,
+static void ipc_handle_hotplug(int c, const char *id,
 			       const char *line)
 {
 	struct gc573_ipc_cmd cmd = { .kind = GC573_IPC_CMD_HOTPLUG };
@@ -945,7 +829,7 @@ static void ipc_handle_hotplug(struct ipc_client *c, const char *id,
 	ipc_push_and_reply(c, id, &cmd);
 }
 
-static void ipc_handle_hdr_exposure(struct ipc_client *c, const char *id,
+static void ipc_handle_hdr_exposure(int c, const char *id,
 				    const char *line)
 {
 	struct gc573_ipc_cmd cmd = { .kind = GC573_IPC_CMD_HDR_EV };
@@ -965,7 +849,7 @@ static void ipc_handle_hdr_exposure(struct ipc_client *c, const char *id,
 	ipc_push_and_reply(c, id, &cmd);
 }
 
-static void ipc_handle_toast_show(struct ipc_client *c, const char *id,
+static void ipc_handle_toast_show(int c, const char *id,
 				   const char *line)
 {
 	struct gc573_ipc_cmd cmd = { .kind = GC573_IPC_CMD_TOAST };
@@ -981,413 +865,109 @@ static void ipc_handle_toast_show(struct ipc_client *c, const char *id,
 	ipc_push_and_reply(c, id, &cmd);
 }
 
-static void ipc_handle_line(struct ipc_server *s, struct ipc_client *c,
-			    const char *line)
+static bool ipc_dispatch(int c, const char *id, const char *method,
+			 const char *line, void *userdata)
 {
-	char id[IPC_ID_MAX];
-	char method[IPC_METHOD_MAX];
-	bool has_id = everlive_json_find_value(line, "id", id, sizeof(id)) &&
-		      strcmp(id, "null") != 0;
-
-	if (!everlive_json_get_string(line, "method", method, sizeof(method))) {
-		if (has_id)
-			ipc_error(c, id, -32700, "parse error: missing method");
-		return;
-	}
+	struct everlive_ipc_server *s = userdata;
 
 	if (strcmp(method, "hello") == 0) {
-		c->hello_done = true;
-		ipc_send_hello(s, c, has_id ? id : NULL);
+		ipc_send_hello(s, c, id);
 	} else if (strcmp(method, "ping") == 0) {
-		ipc_reply(c, has_id ? id : NULL, "\"pong\"");
+		ipc_reply(c, id, "\"pong\"");
 	} else if (strcmp(method, "status.get") == 0) {
-		ipc_send_status(s, c, has_id ? id : NULL);
+		ipc_send_status(s, c, id);
 	} else if (strcmp(method, "led.set") == 0) {
-		ipc_handle_led_set(c, has_id ? id : NULL, line);
+		ipc_handle_led_set(c, id, line);
 	} else if (strcmp(method, "led.mode.set") == 0) {
-		ipc_handle_led_mode(c, has_id ? id : NULL, line);
+		ipc_handle_led_mode(c, id, line);
 	} else if (strcmp(method, "audio.volume.set") == 0) {
-		ipc_handle_audio_gain(c, has_id ? id : NULL, line);
+		ipc_handle_audio_gain(c, id, line);
 	} else if (strcmp(method, "audio.mute.set") == 0) {
-		ipc_handle_audio_mute(c, has_id ? id : NULL, line);
+		ipc_handle_audio_mute(c, id, line);
 	} else if (strcmp(method, "audio.channels.set") == 0) {
-		ipc_handle_audio_channels(c, has_id ? id : NULL, line);
+		ipc_handle_audio_channels(c, id, line);
 	} else if (strcmp(method, "osd.set") == 0) {
-		ipc_handle_osd_enable(c, has_id ? id : NULL, line);
+		ipc_handle_osd_enable(c, id, line);
 	} else if (strcmp(method, "osd.position.set") == 0) {
-		ipc_handle_osd_position(c, has_id ? id : NULL, line);
+		ipc_handle_osd_position(c, id, line);
 	} else if (strcmp(method, "osd.mode.set") == 0) {
-		ipc_handle_osd_mode(c, has_id ? id : NULL, line);
+		ipc_handle_osd_mode(c, id, line);
 	} else if (strcmp(method, "osd.quicknav.toggle") == 0) {
 		struct gc573_ipc_cmd cmd = { .kind = GC573_IPC_CMD_QUICKNAV_TOGGLE };
-		ipc_push_and_reply(c, has_id ? id : NULL, &cmd);
+		ipc_push_and_reply(c, id, &cmd);
 	} else if (strcmp(method, "record.state") == 0) {
-		ipc_handle_record_state(c, has_id ? id : NULL, line);
+		ipc_handle_record_state(c, id, line);
 	} else if (strcmp(method, "aspect.set") == 0) {
-		ipc_handle_aspect(c, has_id ? id : NULL, line);
+		ipc_handle_aspect(c, id, line);
 	} else if (strcmp(method, "mode.set") == 0) {
-		ipc_handle_mode(c, has_id ? id : NULL, line);
+		ipc_handle_mode(c, id, line);
 	} else if (strcmp(method, "v4l2.set") == 0) {
-		ipc_handle_v4l2(c, has_id ? id : NULL, line);
+		ipc_handle_v4l2(c, id, line);
 	} else if (strcmp(method, "hdr.set") == 0) {
-		ipc_handle_hdr(c, has_id ? id : NULL, line);
+		ipc_handle_hdr(c, id, line);
 	} else if (strcmp(method, "hdr.passthrough") == 0) {
-		ipc_handle_hdr_passthrough(c, has_id ? id : NULL, line);
+		ipc_handle_hdr_passthrough(c, id, line);
 	} else if (strcmp(method, "hdr.exposure") == 0) {
-		ipc_handle_hdr_exposure(c, has_id ? id : NULL, line);
+		ipc_handle_hdr_exposure(c, id, line);
 	} else if (strcmp(method, "edid.set") == 0) {
-		ipc_handle_edid_set(c, has_id ? id : NULL, line);
+		ipc_handle_edid_set(c, id, line);
 	} else if (strcmp(method, "hotplug") == 0) {
-		ipc_handle_hotplug(c, has_id ? id : NULL, line);
+		ipc_handle_hotplug(c, id, line);
 	} else if (strcmp(method, "scale.set") == 0) {
-		ipc_handle_scale(c, has_id ? id : NULL, line);
+		ipc_handle_scale(c, id, line);
 	} else if (strcmp(method, "framegen.set") == 0) {
-		ipc_handle_framegen(c, has_id ? id : NULL, line);
+		ipc_handle_framegen(c, id, line);
 	} else if (strcmp(method, "toast.show") == 0) {
-		ipc_handle_toast_show(c, has_id ? id : NULL, line);
+		ipc_handle_toast_show(c, id, line);
 	} else {
-		ipc_error(c, has_id ? id : NULL, -32601, "method not found");
+		return false;
 	}
+	return true;
 }
-
-/* Process every complete line and keep the partial tail. */
-static void ipc_drain_lines(struct ipc_server *s, struct ipc_client *c)
-{
-	size_t consumed = 0;
-
-	while (consumed < c->inlen) {
-		char *line = c->inbuf + consumed;
-		size_t avail = c->inlen - consumed;
-		char *nl = memchr(line, '\n', avail);
-		size_t len;
-
-		if (!nl)
-			break;
-		len = (size_t)(nl - line);
-		*nl = '\0';
-		if (len > 0 && line[len - 1] == '\r')
-			line[len - 1] = '\0';
-		if (line[0] != '\0')
-			ipc_handle_line(s, c, line);
-		consumed += len + 1U;
-		if (c->peer_gone) {
-			/* The reply hit EPIPE/ECONNRESET: retire this client. */
-			ipc_close_client(s, c);
-			return;
-		}
-		if (!c->active)
-			return;
-	}
-
-	if (consumed > 0) {
-		memmove(c->inbuf, c->inbuf + consumed, c->inlen - consumed);
-		c->inlen -= consumed;
-	}
-	c->inbuf[c->inlen] = '\0';
-}
-
-static void ipc_client_read(struct ipc_server *s, struct ipc_client *c)
-{
-	for (;;) {
-		size_t space = sizeof(c->inbuf) - c->inlen - 1U;
-		ssize_t n;
-
-		if (space == 0) {
-			ipc_error(c, NULL, -32000, "frame too large");
-			ipc_close_client(s, c);
-			return;
-		}
-
-		n = recv(c->fd, c->inbuf + c->inlen, space, MSG_DONTWAIT);
-		if (n == 0) {
-			ipc_close_client(s, c);
-			return;
-		}
-		if (n < 0) {
-			if (errno == EINTR)
-				continue;
-			if (errno == EAGAIN || errno == EWOULDBLOCK)
-				return;
-			ipc_close_client(s, c);
-			return;
-		}
-
-		c->inlen += (size_t)n;
-		c->inbuf[c->inlen] = '\0';
-		ipc_drain_lines(s, c);
-		if (!c->active)
-			return;
-	}
-}
-
-static void ipc_accept_all(struct ipc_server *s)
-{
-	for (;;) {
-		uid_t peer_uid = (uid_t)-1;
-		pid_t peer_pid = -1;
-		struct ipc_client *c;
-		struct epoll_event ev;
-		int fd = accept4(s->listen_fd, NULL, NULL,
-				 SOCK_NONBLOCK | SOCK_CLOEXEC);
-
-		if (fd < 0) {
-			if (errno == EINTR)
-				continue;
-			return;	/* EAGAIN or a real accept error */
-		}
-
-		/*
-		 * The socket mode is already 0600, but an explicit credential
-		 * check keeps the guarantee even if an administrator widens the
-		 * permissions or the socket is rebound in a shared directory.
-		 */
-		if (everlive_ipc_peer_identity(fd, &peer_uid, &peer_pid) < 0 ||
-		    peer_uid != geteuid()) {
-			pr_warn("IPC client rejected: uid=%u pid=%d",
-				(unsigned int)peer_uid, (int)peer_pid);
-			close(fd);
-			continue;
-		}
-
-		c = ipc_free_slot(s);
-		if (!c) {
-			close(fd);
-			continue;
-		}
-
-		c->fd = fd;
-		c->hello_done = false;
-		c->peer_gone = false;
-		c->inlen = 0;
-		c->inbuf[0] = '\0';
-		__atomic_store_n(&c->active, true, __ATOMIC_RELEASE);
-
-		ev.events = EPOLLIN;
-		ev.data.fd = fd;
-		if (epoll_ctl(s->epoll_fd, EPOLL_CTL_ADD, fd, &ev) < 0) {
-			__atomic_store_n(&c->active, false, __ATOMIC_RELEASE);
-			c->fd = -1;
-			close(fd);
-		}
-	}
-}
-
-/* ------------------------------------------------------------------ */
-/* Control thread                                                      */
-/* ------------------------------------------------------------------ */
-
-static void *ipc_thread(void *arg)
-{
-	struct ipc_server *s = arg;
-	struct epoll_event events[GC573_IPC_MAX_CLIENTS + 2];
-
-	while (__atomic_load_n(&s->running, __ATOMIC_ACQUIRE)) {
-		int n = epoll_wait(s->epoll_fd, events,
-				   (int)ARRAY_SIZE(events), 500);
-
-		if (n < 0) {
-			if (errno == EINTR)
-				continue;
-			break;
-		}
-
-		for (int i = 0; i < n; i++) {
-			int fd = events[i].data.fd;
-
-			if (fd == s->stop_fd)
-				return NULL;
-			if (fd == s->listen_fd) {
-				ipc_accept_all(s);
-				continue;
-			}
-
-			struct ipc_client *c = ipc_find_client(s, fd);
-
-			if (c)
-				ipc_client_read(s, c);
-		}
-	}
-	return NULL;
-}
-
-/* ------------------------------------------------------------------ */
-/* Lifecycle                                                           */
-/* ------------------------------------------------------------------ */
 
 int gc573_ipc_start(const char *version, const char *socket_override)
 {
-	struct ipc_server *s = &g_ipc;
-	struct sockaddr_un addr;
-	struct epoll_event ev;
-	const char *stage = "resolve path";
+	struct everlive_ipc_server_config cfg = {
+		.version = version,
+		.socket_override = socket_override,
+		.log_prefix = "GC573-USER",
+		.dispatch = ipc_dispatch,
+		.userdata = &g_ipc,
+	};
 	int ret;
 
-	if (__atomic_load_n(&s->running, __ATOMIC_ACQUIRE))
+	if (everlive_ipc_server_listen_fd(&g_ipc) >= 0)
 		return 0;
 
-	memset(s, 0, sizeof(*s));
-	s->listen_fd = -1;
-	s->epoll_fd = -1;
-	s->stop_fd = -1;
-	s->lock_fd = -1;
 	__atomic_store_n(&g_cmdq.head, 0, __ATOMIC_RELAXED);
 	__atomic_store_n(&g_cmdq.tail, 0, __ATOMIC_RELAXED);
-	snprintf(s->version, sizeof(s->version), "%s",
-		 version && *version ? version : "unknown");
 
-	/*
-	 * 1. Resolve the socket path.  Precedence: explicit --ipc-socket,
-	 * $EVERLIVE_SOCKET, legacy $EVERLIVE_CONTROL_SOCKET, then the user
-	 * runtime directory.  prepare() also creates /tmp/everlive-<uid>.
-	 */
-	ret = everlive_ipc_prepare_socket_path(s->path, sizeof(s->path),
-					       socket_override);
+	ret = everlive_ipc_server_init(&g_ipc, &cfg);
 	if (ret < 0)
-		goto fail;
+		return ret;
 
-	/* 2. Take the lock file — this is the authoritative ownership test. */
-	stage = "lock file";
-	ret = everlive_ipc_acquire_socket_lock(s->path, &s->lock_fd);
-	if (ret < 0)
-		goto fail;
-
-	/* 3. A leftover socket without a live lock owner is stale. */
-	if (access(s->path, F_OK) == 0)
-		(void)unlink(s->path);
-
-	stage = "bind socket";
-	memset(&addr, 0, sizeof(addr));
-	addr.sun_family = AF_UNIX;
-	memcpy(addr.sun_path, s->path, strlen(s->path) + 1);
-
-	s->listen_fd = socket(AF_UNIX,
-			      SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
-	if (s->listen_fd < 0) {
-		ret = -errno;
-		goto fail;
-	}
-	{
-		mode_t old_umask = umask(077);
-		int bind_ret = bind(s->listen_fd, (struct sockaddr *)&addr,
-				    sizeof(addr));
-		int bind_err = errno;
-
-		(void)umask(old_umask);
-		if (bind_ret < 0) {
-			ret = -bind_err;
-			goto fail;
-		}
-	}
-	(void)chmod(s->path, 0600);
-	if (listen(s->listen_fd, GC573_IPC_MAX_CLIENTS) < 0) {
-		ret = -errno;
-		goto fail;
+	ret = everlive_ipc_server_start_thread(&g_ipc);
+	if (ret < 0) {
+		everlive_ipc_server_stop(&g_ipc);
+		return ret;
 	}
 
-	s->epoll_fd = epoll_create1(EPOLL_CLOEXEC);
-	if (s->epoll_fd < 0) {
-		ret = -errno;
-		goto fail;
-	}
-
-	stage = "epoll listen fd";
-	ev.events = EPOLLIN;
-	ev.data.fd = s->listen_fd;
-	if (epoll_ctl(s->epoll_fd, EPOLL_CTL_ADD, s->listen_fd, &ev) < 0) {
-		ret = -errno;
-		goto fail;
-	}
-
-	s->stop_fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
-	if (s->stop_fd < 0) {
-		ret = -errno;
-		goto fail;
-	}
-	stage = "epoll stop fd";
-	ev.events = EPOLLIN;
-	ev.data.fd = s->stop_fd;
-	if (epoll_ctl(s->epoll_fd, EPOLL_CTL_ADD, s->stop_fd, &ev) < 0) {
-		ret = -errno;
-		goto fail;
-	}
-
-	stage = "control thread";
-	__atomic_store_n(&s->running, 1, __ATOMIC_RELEASE);
-	if (pthread_create(&s->thread, NULL, ipc_thread, s) != 0) {
-		__atomic_store_n(&s->running, 0, __ATOMIC_RELEASE);
-		ret = -EAGAIN;
-		goto fail;
-	}
-	s->thread_started = true;
-
-	pr_info("IPC control socket: %s (JSON-RPC %d, read-only)", s->path,
+	pr_info("IPC control socket: %s (JSON-RPC %d, read-only)", g_ipc.path,
 		GC573_IPC_PROTO_VERSION);
 	return 0;
-
-fail:
-	pr_warn("IPC setup failed while %s: %s", stage, strerror(-ret));
-	gc573_ipc_stop();
-	return ret;
 }
 
 void gc573_ipc_stop(void)
 {
-	struct ipc_server *s = &g_ipc;
-
-	if (!__atomic_load_n(&s->running, __ATOMIC_ACQUIRE) && !s->path[0])
-		return;
-
-	__atomic_store_n(&s->running, 0, __ATOMIC_RELEASE);
-
-	if (s->stop_fd >= 0) {
-		uint64_t one = 1;
-		ssize_t written = write(s->stop_fd, &one, sizeof(one));
-
-		(void)written;
-	}
-
-	if (s->thread_started) {
-		pthread_join(s->thread, NULL);
-		s->thread_started = false;
-	}
-
-	for (unsigned int i = 0; i < GC573_IPC_MAX_CLIENTS; i++)
-		ipc_close_client(s, &s->clients[i]);
-
-	if (s->listen_fd >= 0) {
-		close(s->listen_fd);
-		s->listen_fd = -1;
-	}
-	if (s->epoll_fd >= 0) {
-		close(s->epoll_fd);
-		s->epoll_fd = -1;
-	}
-	if (s->stop_fd >= 0) {
-		close(s->stop_fd);
-		s->stop_fd = -1;
-	}
-	if (s->path[0]) {
-		(void)unlink(s->path);
-		s->path[0] = '\0';
-	}
-	if (s->lock_fd >= 0) {
-		(void)flock(s->lock_fd, LOCK_UN);
-		close(s->lock_fd);
-		s->lock_fd = -1;
-	}
-	s->lock_path[0] = '\0';
+	everlive_ipc_server_stop(&g_ipc);
 }
 
 bool gc573_ipc_has_clients(void)
 {
-	for (unsigned int i = 0; i < GC573_IPC_MAX_CLIENTS; i++) {
-		if (__atomic_load_n(&g_ipc.clients[i].active, __ATOMIC_RELAXED))
-			return true;
-	}
-	return false;
+	return everlive_ipc_server_has_clients(&g_ipc);
 }
 
 const char *gc573_ipc_socket_path(void)
 {
-	return g_ipc.path;
+	return everlive_ipc_server_socket_path(&g_ipc);
 }
