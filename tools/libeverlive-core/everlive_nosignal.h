@@ -11,6 +11,8 @@
 #ifndef EVERLIVE_NOSIGNAL_H
 #define EVERLIVE_NOSIGNAL_H
 
+
+#include "everlive_export.h"
 #include <pthread.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -43,7 +45,7 @@ struct everlive_no_signal {
  * Returns 0 on success, -EINVAL for unusable geometry, -ENOMEM on allocation
  * failure.
  */
-int everlive_no_signal_ensure(struct everlive_no_signal *ns, unsigned int width,
+EVERLIVE_API int everlive_no_signal_ensure(struct everlive_no_signal *ns, unsigned int width,
 			      unsigned int height);
 
 /**
@@ -54,16 +56,16 @@ int everlive_no_signal_ensure(struct everlive_no_signal *ns, unsigned int width,
  * The returned buffer stays valid until the next everlive_no_signal_ensure()
  * call that changes the geometry, and must not be freed by the caller.
  */
-const void *everlive_no_signal_frame(struct everlive_no_signal *ns,
+EVERLIVE_API const void *everlive_no_signal_frame(struct everlive_no_signal *ns,
 				     size_t *bytes);
 
-unsigned int everlive_no_signal_width(const struct everlive_no_signal *ns);
+EVERLIVE_API unsigned int everlive_no_signal_width(const struct everlive_no_signal *ns);
 unsigned int everlive_no_signal_height(const struct everlive_no_signal *ns);
 
 /**
  * everlive_no_signal_destroy - Release the cached frame
  */
-void everlive_no_signal_destroy(struct everlive_no_signal *ns);
+EVERLIVE_API void everlive_no_signal_destroy(struct everlive_no_signal *ns);
 
 #ifdef __cplusplus
 }

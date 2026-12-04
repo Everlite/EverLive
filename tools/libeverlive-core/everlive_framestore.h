@@ -20,6 +20,8 @@
 #ifndef EVERLIVE_FRAMESTORE_H
 #define EVERLIVE_FRAMESTORE_H
 
+
+#include "everlive_export.h"
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -73,7 +75,7 @@ struct everlive_framestore_frame {
  * Returns NULL on invalid arguments, ownership or mode failure, allocation
  * failure, SHM creation failure, or mapping failure.
  */
-struct everlive_framestore *
+EVERLIVE_API struct everlive_framestore *
 everlive_framestore_create(const struct everlive_framestore_config *cfg);
 
 /*
@@ -92,11 +94,11 @@ struct everlive_framestore *everlive_framestore_attach(const char *name);
  * Unmap a store.  When @fs was created by this process, unlink the object
  * only if it is still the same inode that this handle created.
  */
-void everlive_framestore_destroy(struct everlive_framestore *fs);
+EVERLIVE_API void everlive_framestore_destroy(struct everlive_framestore *fs);
 
-const char *everlive_framestore_bdf(const struct everlive_framestore *fs);
+EVERLIVE_API const char *everlive_framestore_bdf(const struct everlive_framestore *fs);
 unsigned int everlive_framestore_port_count(const struct everlive_framestore *fs);
-unsigned int everlive_framestore_slot_count(const struct everlive_framestore *fs);
+EVERLIVE_API unsigned int everlive_framestore_slot_count(const struct everlive_framestore *fs);
 unsigned int everlive_framestore_frame_stride(const struct everlive_framestore *fs);
 
 /*
@@ -105,7 +107,7 @@ unsigned int everlive_framestore_frame_stride(const struct everlive_framestore *
  * @bytes must be non-zero and no larger than the configured frame stride.
  * The producer never blocks on readers.
  */
-bool everlive_framestore_publish(struct everlive_framestore *fs,
+EVERLIVE_API bool everlive_framestore_publish(struct everlive_framestore *fs,
 				 unsigned int port,
 				 const void *frame, size_t bytes,
 				 uint32_t width, uint32_t height,
@@ -119,7 +121,7 @@ bool everlive_framestore_publish(struct everlive_framestore *fs,
  * copy/convert from @out->data and then call
  * everlive_framestore_read_validate().
  */
-bool everlive_framestore_read_begin(struct everlive_framestore *fs,
+EVERLIVE_API bool everlive_framestore_read_begin(struct everlive_framestore *fs,
 				    unsigned int port,
 				    struct everlive_framestore_frame *out);
 
@@ -127,7 +129,7 @@ bool everlive_framestore_read_begin(struct everlive_framestore *fs,
  * Validate that the frame view is still the one the producer published when
  * read_begin() returned.  Returns false if the sequence changed.
  */
-bool everlive_framestore_read_validate(struct everlive_framestore *fs,
+EVERLIVE_API bool everlive_framestore_read_validate(struct everlive_framestore *fs,
 				       unsigned int port,
 				       const struct everlive_framestore_frame *frame);
 
@@ -139,7 +141,7 @@ bool everlive_framestore_read_validate(struct everlive_framestore *fs,
  * of times when the producer is publishing.  On failure @out is zeroed and
  * @dst is zero-filled up to @dst_size.
  */
-bool everlive_framestore_read_snapshot(struct everlive_framestore *fs,
+EVERLIVE_API bool everlive_framestore_read_snapshot(struct everlive_framestore *fs,
 				       unsigned int port,
 				       void *dst, size_t dst_size,
 				       struct everlive_framestore_frame *out);
@@ -150,14 +152,14 @@ bool everlive_framestore_read_snapshot(struct everlive_framestore *fs,
  * A heartbeat of 0 means the store has never been published.  max_age_ns is
  * measured against CLOCK_MONOTONIC.
  */
-bool everlive_framestore_alive(const struct everlive_framestore *fs,
+EVERLIVE_API bool everlive_framestore_alive(const struct everlive_framestore *fs,
 			       uint64_t max_age_ns);
 
 /*
  * Reset a port to its initial state: seq = 0, no_signal = 1, streaming = 0,
  * zero geometry and slot indices.  The heartbeat is left untouched.
  */
-void everlive_framestore_reset(struct everlive_framestore *fs,
+EVERLIVE_API void everlive_framestore_reset(struct everlive_framestore *fs,
 			       unsigned int port);
 
 /*
@@ -166,7 +168,7 @@ void everlive_framestore_reset(struct everlive_framestore *fs,
  * non-zero sequence number.  Useful for diagnostics and for preserving the
  * previous "initial width/height" behaviour.
  */
-void everlive_framestore_set_geometry(struct everlive_framestore *fs,
+EVERLIVE_API void everlive_framestore_set_geometry(struct everlive_framestore *fs,
 				      unsigned int port,
 				      uint32_t width, uint32_t height);
 
@@ -174,7 +176,7 @@ void everlive_framestore_set_geometry(struct everlive_framestore *fs,
  * Mark a port as temporarily unavailable: no_signal = 1, streaming = 0.
  * Does not clear seq or the heartbeat.
  */
-void everlive_framestore_mark_no_signal(struct everlive_framestore *fs,
+EVERLIVE_API void everlive_framestore_mark_no_signal(struct everlive_framestore *fs,
 					unsigned int port);
 
 #ifdef __cplusplus

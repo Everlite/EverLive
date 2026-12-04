@@ -6,6 +6,8 @@
 #ifndef EVERLIVE_VERSION_H
 #define EVERLIVE_VERSION_H
 
+
+#include "everlive_export.h"
 #include <stddef.h>
 
 #ifdef __cplusplus
@@ -15,12 +17,12 @@ extern "C" {
 /**
  * everlive_core_version - Return the libeverlive-core version string.
  */
-const char *everlive_core_version(void);
+EVERLIVE_API const char *everlive_core_version(void);
 
 /**
  * everlive_build_id - Return the build identifier (short git SHA or "release").
  */
-const char *everlive_build_id(void);
+EVERLIVE_API const char *everlive_build_id(void);
 
 /**
  * everlive_format_version - Format a uniform engine --version line.
@@ -36,13 +38,13 @@ const char *everlive_build_id(void);
  * Returns 0 on success, -EINVAL for invalid arguments, or -ENAMETOOLONG when
  * @buf is too small.
  */
-int everlive_format_version(char *buf, size_t size, const char *prog_name,
+EVERLIVE_API int everlive_format_version(char *buf, size_t size, const char *prog_name,
 			    const char *card_slug, const char *engine_version);
 
 /**
  * everlive_print_version - Print the uniform engine --version line to stdout.
  */
-void everlive_print_version(const char *prog_name, const char *card_slug,
+EVERLIVE_API void everlive_print_version(const char *prog_name, const char *card_slug,
 			    const char *engine_version);
 
 #ifdef __cplusplus

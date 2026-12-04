@@ -93,3 +93,20 @@ All PCIe userspace engines (`gc573_user_streamer`, `opengc570d-userd`, `hws_user
 | Bind script | `everlive-vfio-bind` (`vfio_pci_bind.sh` shim) | `everlive-vfio-bind` (`gc570d-vfio-bind.sh` shim) | `everlive-vfio-bind` (`hws-vfio-bind.sh` shim) |
 | v4l2 mmap base | `0x50000000` | `0x51000000` | `0x58000000` |
 | Audio tap | `everlive_audio_tap` (`--audio-tap`) | `everlive_audio_tap` (`--audio-tap`) + per-input sinks | `everlive_audio_tap` (`--audio-tap`) |
+
+## ABI, Symbol Visibility & Build Hardening
+
+- **Core Shared Library (`libeverlive_core.so.<SOVERSION>.<VERSION>`):**
+  - Compiled with `-fvisibility=hidden`; only declarations marked `EVERLIVE_API` (via `everlive_export.h`) are exported. Vendored internals such as `jsmn_*` remain hidden.
+  - **Versioning rules:**
+    - Removing, renaming, or changing the signature/struct layout of an `EVERLIVE_API` symbol requires bumping `SOVERSION` in `tools/libeverlive-core/Makefile` and updating `tools/libeverlive-core/abi/libeverlive_core.syms` (`python3 tools/check_abi.py --update`).
+    - Adding new backwards-compatible `EVERLIVE_API` symbols bumps minor `VERSION` (keeping `SOVERSION`) and updates `abi/libeverlive_core.syms`.
+- **Preload Shims (`lib*-v4l2.so`) & Vulkan Pacer (`libeverlive-vk-pacer.so`):**
+  - V4L2 preload DSOs are built with `-fvisibility=hidden -Wl,--exclude-libs,ALL` so `libeverlive_core.a` symbols are never re-exported; only the `LD_PRELOAD` interposers in `everlive_v4l2_preload.c` (`tools/libeverlive-core/abi/v4l2_shim.syms`) are public.
+  - `libeverlive-vk-pacer.so` exports only the Vulkan loader entrypoints and `everlive_vk_pacer_*` control symbols.
+- **Shared-Memory Frame Store ABI (`/dev/shm/*_v4l2_shm`):**
+  - Versioned via `EVERLIVE_FRAMESTORE_MAGIC` (`0x45564c53`) and `EVERLIVE_FRAMESTORE_VERSION` (`4U`) in `tools/libeverlive-core/everlive_framestore.h`.
+  - Any incompatible change to the private SHM header or slot layout must increment `EVERLIVE_FRAMESTORE_VERSION`; readers reject mismatched versions cleanly so mismatched engine/shim pairs fail closed instead of reading corrupt frames.
+- **Build Hardening & CI Gate:**
+  - Optimized builds enable `-U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3` (automatically omitted for `-O0` and sanitizer builds) and link with `-Wl,-z,relro,-z,now` (full RELRO + `BIND_NOW`).
+  - `make abi-check` (`tools/check_abi.py`) verifies exact symbol parity against `abi/*.syms` and `GNU_RELRO` + `BIND_NOW` across all DSOs and binaries in CI.

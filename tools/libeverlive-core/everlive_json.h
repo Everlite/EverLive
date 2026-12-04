@@ -11,6 +11,8 @@
 #ifndef EVERLIVE_JSON_H
 #define EVERLIVE_JSON_H
 
+
+#include "everlive_export.h"
 #include <stdbool.h>
 #include <stddef.h>
 
@@ -31,11 +33,11 @@ extern "C" {
  * Typed getters.  Return false when the key is absent, the document is
  * malformed, or the value type does not match.
  */
-bool everlive_json_get_string(const char *json, const char *key,
+EVERLIVE_API bool everlive_json_get_string(const char *json, const char *key,
 			      char *out, size_t outsz);
-bool everlive_json_get_long(const char *json, const char *key, long *out);
+EVERLIVE_API bool everlive_json_get_long(const char *json, const char *key, long *out);
 bool everlive_json_get_double(const char *json, const char *key, double *out);
-bool everlive_json_get_bool(const char *json, const char *key, bool *out);
+EVERLIVE_API bool everlive_json_get_bool(const char *json, const char *key, bool *out);
 bool everlive_json_get_raw(const char *json, const char *key,
 			   char *out, size_t outsz);
 
@@ -44,7 +46,7 @@ bool everlive_json_get_raw(const char *json, const char *key,
  * an unquoted string, every other key as its raw token (number, null, or the
  * unquoted contents of a string).  Preserves `id` echo semantics.
  */
-bool everlive_json_find_value(const char *json, const char *key,
+EVERLIVE_API bool everlive_json_find_value(const char *json, const char *key,
 			      char *out, size_t outsz);
 
 /*
@@ -52,21 +54,21 @@ bool everlive_json_find_value(const char *json, const char *key,
  * scanning for JSON-RPC error detection.  Falls back to a quote+colon scan
  * when the document cannot be parsed (e.g. a truncated reply).
  */
-bool everlive_json_has_top_level_key(const char *json, const char *key);
+EVERLIVE_API bool everlive_json_has_top_level_key(const char *json, const char *key);
 
 /*
  * Escape @src as the body of a JSON string literal.  Always NUL-terminates
  * and never writes past dstsz-1.  dst == NULL or dstsz == 0 is a no-op;
  * src == NULL writes an empty string.
  */
-void everlive_json_escape_into(char *dst, size_t dstsz, const char *src);
+EVERLIVE_API void everlive_json_escape_into(char *dst, size_t dstsz, const char *src);
 
 /*
  * Normalise a JSON-RPC "id" token for echoing: NULL/empty/"null" -> null,
  * canonical integers are emitted verbatim, everything else is quoted and
  * re-escaped.  dstsz < 3 yields "null".
  */
-void everlive_json_format_id(char *dst, size_t dstsz, const char *id);
+EVERLIVE_API void everlive_json_format_id(char *dst, size_t dstsz, const char *id);
 
 #ifdef __cplusplus
 }

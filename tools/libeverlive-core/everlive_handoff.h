@@ -33,6 +33,8 @@
 #ifndef EVERLIVE_HANDOFF_H
 #define EVERLIVE_HANDOFF_H
 
+
+#include "everlive_export.h"
 #include <pthread.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -101,7 +103,7 @@ struct everlive_handoff {
  * Returns 0, -EINVAL for invalid arguments, or -ENAMETOOLONG if @card_id
  * exceeds the socket or buffer limit.
  */
-int everlive_handoff_init(struct everlive_handoff *h, const char *card_id);
+EVERLIVE_API int everlive_handoff_init(struct everlive_handoff *h, const char *card_id);
 
 /**
  * everlive_handoff_destroy - Stop serving and release handle resources
@@ -109,7 +111,7 @@ int everlive_handoff_init(struct everlive_handoff *h, const char *card_id);
  *
  * Safe to call on an uninitialised or already-destroyed handle, or NULL.
  */
-void everlive_handoff_destroy(struct everlive_handoff *h);
+EVERLIVE_API void everlive_handoff_destroy(struct everlive_handoff *h);
 
 /**
  * everlive_handoff_card_id - Return the card identifier bound to @h
@@ -117,7 +119,7 @@ void everlive_handoff_destroy(struct everlive_handoff *h);
  *
  * Returns the NUL-terminated card id, or NULL when @h is NULL/uninitialised.
  */
-const char *everlive_handoff_card_id(const struct everlive_handoff *h);
+EVERLIVE_API const char *everlive_handoff_card_id(const struct everlive_handoff *h);
 
 /**
  * everlive_handoff_serve - Start answering handoff requests for a card
@@ -132,7 +134,7 @@ const char *everlive_handoff_card_id(const struct everlive_handoff *h);
  * the thread keeps retrying once per second.  Returns 0 or a negative errno;
  * a failure only means this process cannot be asked to yield.
  */
-int everlive_handoff_serve(struct everlive_handoff *h, const char *access_node,
+EVERLIVE_API int everlive_handoff_serve(struct everlive_handoff *h, const char *access_node,
 			   int role, everlive_handoff_cb cb, void *user);
 
 /**
@@ -140,7 +142,7 @@ int everlive_handoff_serve(struct everlive_handoff *h, const char *access_node,
  * @h: Initialised handoff handle
  * @peer: Optional; receives the requester's identity
  */
-bool everlive_handoff_pending(struct everlive_handoff *h,
+EVERLIVE_API bool everlive_handoff_pending(struct everlive_handoff *h,
 			      struct everlive_handoff_peer *peer);
 
 /**
@@ -151,7 +153,7 @@ bool everlive_handoff_pending(struct everlive_handoff *h,
  * new holder and returns the connection to the requester (wait on it with
  * everlive_handoff_wait()), or -1 when no request was pending.
  */
-int everlive_handoff_release(struct everlive_handoff *h);
+EVERLIVE_API int everlive_handoff_release(struct everlive_handoff *h);
 
 /**
  * everlive_handoff_stop - Stop serving and drop every connection
@@ -159,7 +161,7 @@ int everlive_handoff_release(struct everlive_handoff *h);
  *
  * Safe to call when never started and safe to call twice.
  */
-void everlive_handoff_stop(struct everlive_handoff *h);
+EVERLIVE_API void everlive_handoff_stop(struct everlive_handoff *h);
 
 /* ---- Requester side --------------------------------------------------- */
 
@@ -169,7 +171,7 @@ void everlive_handoff_stop(struct everlive_handoff *h);
  * Returns a connected fd and fills @holder, -ENOENT when nobody is
  * listening, or another negative errno.
  */
-int everlive_handoff_connect(const char *card_id,
+EVERLIVE_API int everlive_handoff_connect(const char *card_id,
 			     struct everlive_handoff_peer *holder);
 
 /**
@@ -187,7 +189,7 @@ int everlive_handoff_connect(const char *card_id,
  *   -ETIMEDOUT  holder accepted but did not release in time
  * The caller closes @fd in every case except RELEASED and -EBUSY.
  */
-int everlive_handoff_request(int fd, bool resume, int timeout_ms);
+EVERLIVE_API int everlive_handoff_request(int fd, bool resume, int timeout_ms);
 
 /**
  * everlive_handoff_wait - Wait for the other end of a handoff connection
@@ -195,7 +197,7 @@ int everlive_handoff_request(int fd, bool resume, int timeout_ms);
  * Returns 1 when the peer is gone, 0 on timeout or when interrupted by a
  * signal (so callers can re-check their flags).
  */
-int everlive_handoff_wait(int fd, int timeout_ms);
+EVERLIVE_API int everlive_handoff_wait(int fd, int timeout_ms);
 
 /* ---- Paused-state marker for UIs --------------------------------------- */
 
@@ -205,16 +207,16 @@ int everlive_handoff_wait(int fd, int timeout_ms);
  * Control Hub can show who has the card and offer to take it back (SIGUSR1
  * to @pid).
  */
-int everlive_handoff_state_path(char *buf, size_t size);
+EVERLIVE_API int everlive_handoff_state_path(char *buf, size_t size);
 int everlive_handoff_state_write(const char *card_id,
 				 const struct everlive_handoff_peer *holder);
-void everlive_handoff_state_clear(void);
+EVERLIVE_API void everlive_handoff_state_clear(void);
 
-int everlive_handoff_state_path_for(const char *card_id, char *buf,
+EVERLIVE_API int everlive_handoff_state_path_for(const char *card_id, char *buf,
 				    size_t size);
-int everlive_handoff_state_write_for(const char *card_id,
+EVERLIVE_API int everlive_handoff_state_write_for(const char *card_id,
 				     const struct everlive_handoff_peer *holder);
-void everlive_handoff_state_clear_for(const char *card_id);
+EVERLIVE_API void everlive_handoff_state_clear_for(const char *card_id);
 
 #ifdef __cplusplus
 }

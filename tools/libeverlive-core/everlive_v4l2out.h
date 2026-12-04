@@ -11,6 +11,8 @@
 #ifndef EVERLIVE_V4L2OUT_H
 #define EVERLIVE_V4L2OUT_H
 
+
+#include "everlive_export.h"
 #include <limits.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -45,14 +47,14 @@ struct everlive_v4l2out {
 	uint64_t dropped;
 };
 
-int everlive_v4l2out_open(struct everlive_v4l2out *sink, const char *path);
+EVERLIVE_API int everlive_v4l2out_open(struct everlive_v4l2out *sink, const char *path);
 int everlive_v4l2out_configure(struct everlive_v4l2out *sink,
 			       unsigned int width, unsigned int height,
 			       unsigned int colorspace);
-void everlive_v4l2out_write(struct everlive_v4l2out *sink, const void *data,
+EVERLIVE_API void everlive_v4l2out_write(struct everlive_v4l2out *sink, const void *data,
 			    size_t bytes, unsigned int src_width,
 			    unsigned int src_height);
-void everlive_v4l2out_close(struct everlive_v4l2out *sink);
+EVERLIVE_API void everlive_v4l2out_close(struct everlive_v4l2out *sink);
 bool everlive_v4l2out_reader_active(const char *device);
 
 #endif /* EVERLIVE_V4L2OUT_H */

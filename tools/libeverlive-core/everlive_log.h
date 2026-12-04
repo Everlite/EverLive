@@ -7,6 +7,8 @@
 #ifndef EVERLIVE_LOG_H
 #define EVERLIVE_LOG_H
 
+
+#include "everlive_export.h"
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -17,10 +19,10 @@ extern "C" {
  * as "[  12.345] ".  Call once from main(), after argument parsing
  * (so --help stays plain) and before the startup banner.
  */
-void everlive_log_init(void);
+EVERLIVE_API void everlive_log_init(void);
 
 /** Wall-clock time everlive_log_init() ran, for the log banner. */
-const char *everlive_log_start_time(void);
+EVERLIVE_API const char *everlive_log_start_time(void);
 
 #ifdef __cplusplus
 }
