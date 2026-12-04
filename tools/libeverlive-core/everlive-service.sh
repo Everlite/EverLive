@@ -21,92 +21,29 @@ CARD_MODEL=""
 CARD_PCI=""
 IS_BOUND=0
 
-# 1. Detect the installed card.  Prefer the core registry (everlive-ctl),
-#    then fall back to sysfs when the CLI is unavailable.
-detect_card_sysfs() {
-    local dev vendor device subsystem
-
-    CARD_MODEL=""
-    CARD_PCI=""
-    for dev in /sys/bus/pci/devices/*; do
-        [ -f "$dev/vendor" ] || continue
-        [ -f "$dev/device" ] || continue
-        vendor=$(cat "$dev/vendor" 2>/dev/null || true)
-        device=$(cat "$dev/device" 2>/dev/null || true)
-        if [ "$vendor" != "0x1461" ]; then
-            continue
-        fi
-        if [ "$device" = "0x0054" ]; then
-            subsystem=$(cat "$dev/subsystem_device" 2>/dev/null || true)
-            if [ "$subsystem" = "0x5700" ]; then
-                CARD_MODEL="gc570d"
-            else
-                CARD_MODEL="gc573"
-            fi
-            CARD_PCI=$(basename "$dev")
-            break
-        elif [ "$device" = "0x0055" ]; then
-            CARD_MODEL="gc573"
-            CARD_PCI=$(basename "$dev")
-            break
-        fi
-    done
-}
-
-# HWS UHD capture card (subsystem 0x0007): its own engine in
-# tools/openhws-userd, auto-detected only when no AVerMedia card is installed
-# (or chosen explicitly, see select_card_explicit).
-detect_hwsuhd_sysfs() {
-    local dev ids
-
-    for dev in /sys/bus/pci/devices/*; do
-        [ -f "$dev/subsystem_device" ] || continue
-        ids="$(cat "$dev/vendor" "$dev/device" "$dev/subsystem_device" 2>/dev/null | tr '\n' ' ')"
-        case "$ids" in
-            "0x8888 0x8581 0x0007 "|"0x8888 0x85a1 0x0007 "|"0x8888 0x8591 0x0007 "|"0x1f33 0x8581 0x0007 ")
-                CARD_MODEL="hwsuhd"
-                CARD_PCI=$(basename "$dev")
-                return 0
-                ;;
-        esac
-    done
-    return 1
-}
-
-# Explicit card choice, in order: EVERLIVE_CARD_PCI (the Console Hub sets it
-# when switching cards), EVERLIVE_CARD (gc573|gc570d|hwsuhd), the card chosen
-# in the Hub's card selector (card_pci in settings.json).  Without one, the
-# auto-detection below applies unchanged.
-card_model_for_bdf() {
-    local dev="/sys/bus/pci/devices/${1:-}" ids
-
-    [ -n "${1:-}" ] && [ -f "$dev/subsystem_device" ] || return 1
-    ids="$(cat "$dev/vendor" "$dev/device" "$dev/subsystem_device" 2>/dev/null | tr '\n' ' ')"
-    case "$ids" in
-        "0x1461 0x0054 0x5700 ") echo gc570d ;;
-        "0x1461 0x0054 "*|"0x1461 0x0055 "*) echo gc573 ;;
-        "0x8888 0x8581 0x0007 "|"0x8888 0x85a1 0x0007 "|"0x8888 0x8591 0x0007 "|"0x1f33 0x8581 0x0007 ") echo hwsuhd ;;
-        *) return 1 ;;
-    esac
-}
-
-find_card_of_model() {
-    local dev bdf
-
-    for dev in /sys/bus/pci/devices/*; do
-        bdf="$(basename "$dev")"
-        if [ "$(card_model_for_bdf "$bdf" || true)" = "$1" ]; then
-            echo "$bdf"
-            return 0
-        fi
-    done
-    return 1
-}
+# 1. Detect the installed card via generated everlive-card-env helper
+#    (prefers everlive-ctl detect --json, with manifest-derived sysfs fallback).
+CARD_ENV_SH=""
+for cand in \
+    "${REPO_DIR}/packaging/libexec/everlive-card-env" \
+    "/usr/local/libexec/everlive-card-env" \
+    "/usr/libexec/everlive-card-env"; do
+    if [ -r "${cand}" ]; then
+        CARD_ENV_SH="${cand}"
+        break
+    fi
+done
+if [ -z "${CARD_ENV_SH}" ]; then
+    echo "[!] everlive-service: everlive-card-env not found." >&2
+    exit 1
+fi
+# shellcheck source=/dev/null
+. "${CARD_ENV_SH}"
 
 use_card() {
     local model
 
-    model="$(card_model_for_bdf "$1")" || return 1
+    model="$(everlive_card_model_for_bdf "$1")" || return 1
     CARD_MODEL="$model"
     CARD_PCI="$1"
 }
@@ -120,7 +57,7 @@ select_card_explicit() {
     fi
     case "${EVERLIVE_CARD:-}" in
         gc573|gc570d|hwsuhd)
-            pci="$(find_card_of_model "${EVERLIVE_CARD}" || true)"
+            pci="$(everlive_find_card_of_model "${EVERLIVE_CARD}" || true)"
             if [ -z "$pci" ]; then
                 echo "[!] EVERLIVE_CARD=${EVERLIVE_CARD}, aber keine solche Karte gefunden." >&2
                 exit 1
@@ -140,30 +77,19 @@ select_card_explicit() {
 
 select_card_explicit || true
 
-if [ -z "$CARD_MODEL" ] && [ -n "${CTL_BIN}" ] && [ -x "${CTL_BIN}" ]; then
-    detect_out="$("${CTL_BIN}" detect 2>/dev/null || true)"
-    CARD_MODEL="$(printf '%s\n' "${detect_out}" \
-        | sed -n 's/.*Model Slug:[[:space:]]*//p' | head -n 1)"
-    CARD_PCI="$(printf '%s\n' "${detect_out}" \
-        | sed -n 's/.*PCI BDF:[[:space:]]*//p' | head -n 1)"
-    case "${CARD_MODEL}" in
-        gc573|gc570d) ;;
-        *) CARD_MODEL="" ;;
-    esac
-    if printf '%s\n' "${detect_out}" | grep -q "Driver Bound: vfio-pci"; then
-        IS_BOUND=1
-    fi
-fi
-
 if [ -z "$CARD_MODEL" ]; then
-    detect_card_sysfs
-    [ -n "$CARD_MODEL" ] || detect_hwsuhd_sysfs || true
-    if [ -n "$CARD_PCI" ]; then
-        driver_link="/sys/bus/pci/devices/${CARD_PCI}/driver"
-        if [ -L "$driver_link" ] &&
-           [ "$(basename "$(readlink -f "$driver_link")")" = "vfio-pci" ]; then
-            IS_BOUND=1
-        fi
+    everlive_detect_primary_card "${CTL_BIN}" || true
+fi
+case "${CARD_MODEL}" in
+    gc573|gc570d|hwsuhd) ;;
+    *) CARD_MODEL="" ;;
+esac
+
+if [ -n "$CARD_PCI" ]; then
+    driver_link="/sys/bus/pci/devices/${CARD_PCI}/driver"
+    if [ -L "$driver_link" ] &&
+       [ "$(basename "$(readlink -f "$driver_link")")" = "vfio-pci" ]; then
+        IS_BOUND=1
     fi
 fi
 
