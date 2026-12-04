@@ -2,6 +2,8 @@
 #ifndef EVERLIVE_FRAME_H
 #define EVERLIVE_FRAME_H
 
+
+#include "everlive_export.h"
 #include <stdint.h>
 #include <stddef.h>
 #include <stdbool.h>
@@ -20,7 +22,7 @@ extern "C" {
  * @param width   Frame width in pixels (must be even).
  * @param height  Frame height in pixels.
  */
-void everlive_yuy2_to_rgb(const uint8_t *src, uint8_t *dst, int width, int height);
+EVERLIVE_API void everlive_yuy2_to_rgb(const uint8_t *src, uint8_t *dst, int width, int height);
 
 /**
  * Convert and downscale packed YUY2 (YUYV) buffer to packed 24-bit RGB (RGB888).
@@ -34,7 +36,7 @@ void everlive_yuy2_to_rgb(const uint8_t *src, uint8_t *dst, int width, int heigh
  * @param dst_w  Destination width in pixels.
  * @param dst_h  Destination height in pixels.
  */
-void everlive_yuy2_to_rgb_scaled(const uint8_t *src, uint8_t *dst,
+EVERLIVE_API void everlive_yuy2_to_rgb_scaled(const uint8_t *src, uint8_t *dst,
                                 int src_w, int src_h,
                                 int dst_w, int dst_h);
 

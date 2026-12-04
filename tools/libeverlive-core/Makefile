@@ -6,7 +6,9 @@
 CC ?= gcc
 AR ?= ar
 CFLAGS ?= -O2 -g -Wall -Wextra -Wno-unused-parameter
-override CFLAGS += -std=gnu11 -D_GNU_SOURCE -fPIC
+FORTIFY_CFLAGS := $(if $(filter -O0 -fsanitize=%,$(CFLAGS)),,-U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3)
+override CFLAGS += -std=gnu11 -D_GNU_SOURCE -fPIC -fvisibility=hidden $(FORTIFY_CFLAGS)
+HARDEN_LDFLAGS := -Wl,-z,relro,-z,now
 ifeq ($(STRICT),1)
 override CFLAGS += -Werror
 endif
@@ -46,7 +48,7 @@ $(TARGET_STATIC): $(CORE_OBJS)
 	$(AR) rcs $@ $^
 
 $(SHARED_REAL): $(CORE_OBJS)
-	$(CC) -shared -Wl,-soname,$(SONAME) -o $@ $^ -lm -pthread
+	$(CC) -shared -Wl,-soname,$(SONAME) $(HARDEN_LDFLAGS) -o $@ $^ -lm -pthread
 
 $(SONAME): $(SHARED_REAL)
 	ln -sf $(SHARED_REAL) $@
@@ -55,7 +57,7 @@ $(TARGET_SHARED): $(SONAME)
 	ln -sf $(SONAME) $@
 
 $(TARGET_CLI): $(CTL_OBJS) $(TARGET_STATIC)
-	$(CC) $(CFLAGS) -o $@ $(CTL_OBJS) $(TARGET_STATIC)
+	$(CC) $(CFLAGS) $(HARDEN_LDFLAGS) -o $@ $(CTL_OBJS) $(TARGET_STATIC)
 
 third_party/jsmn.o: third_party/jsmn.c third_party/jsmn.h
 	$(CC) $(CFLAGS) $(INCLUDES) $(DEPFLAGS) -c -o $@ $<
@@ -77,7 +79,7 @@ install: all
 	ln -sf $(SHARED_REAL) $(DESTDIR)$(LIBDIR)/$(SONAME)
 	ln -sf $(SONAME) $(DESTDIR)$(LIBDIR)/$(TARGET_SHARED)
 	install -m 0644 $(TARGET_STATIC) $(DESTDIR)$(LIBDIR)/$(TARGET_STATIC)
-	install -m 0644 everlive_card.h everlive_compat.h everlive_frame.h everlive_framestore.h \
+	install -m 0644 everlive_card.h everlive_compat.h everlive_export.h everlive_frame.h everlive_framestore.h \
 		everlive_ctl.h everlive_json.h everlive_ipc.h everlive_handoff.h \
 		everlive_log.h everlive_nosignal.h everlive_v4l2out.h \
 		everlive_vfio.h everlive_version.h $(DESTDIR)$(INCLUDEDIR)/
@@ -94,6 +96,7 @@ uninstall:
 		$(DESTDIR)$(LIBDIR)/$(TARGET_STATIC) \
 		$(DESTDIR)$(INCLUDEDIR)/everlive_card.h \
 		$(DESTDIR)$(INCLUDEDIR)/everlive_compat.h \
+		$(DESTDIR)$(INCLUDEDIR)/everlive_export.h \
 		$(DESTDIR)$(INCLUDEDIR)/everlive_frame.h \
 		$(DESTDIR)$(INCLUDEDIR)/everlive_framestore.h \
 		$(DESTDIR)$(INCLUDEDIR)/everlive_ctl.h \

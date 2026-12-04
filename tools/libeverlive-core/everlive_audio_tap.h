@@ -15,6 +15,8 @@
 #ifndef EVERLIVE_AUDIO_TAP_H
 #define EVERLIVE_AUDIO_TAP_H
 
+
+#include "everlive_export.h"
 #include <stdbool.h>
 #include <stddef.h>
 
@@ -32,7 +34,7 @@
  *
  * Returns 0 on success, a negative errno otherwise.  Safe to call twice.
  */
-int everlive_audio_tap_start(const char *node_name);
+EVERLIVE_API int everlive_audio_tap_start(const char *node_name);
 
 /**
  * everlive_audio_tap_set_format - (Re)connect the stream for rate and layout
@@ -41,7 +43,7 @@ int everlive_audio_tap_start(const char *node_name);
  *
  * No-op when the tap is disabled or both rate and channel count are unchanged.
  */
-void everlive_audio_tap_set_format(unsigned int rate_hz, unsigned int channels);
+EVERLIVE_API void everlive_audio_tap_set_format(unsigned int rate_hz, unsigned int channels);
 
 /**
  * everlive_audio_tap_write - Queue PCM for the tap
@@ -52,17 +54,17 @@ void everlive_audio_tap_set_format(unsigned int rate_hz, unsigned int channels);
  * The block is truncated to whole frames of the active channel count.
  * Lock-free: called from the audio worker, read from the PipeWire RT thread.
  */
-void everlive_audio_tap_write(const void *data, size_t bytes,
+EVERLIVE_API void everlive_audio_tap_write(const void *data, size_t bytes,
 			      unsigned int sample_bits);
 
 /**
  * everlive_audio_tap_stop - Tear the PipeWire client down
  */
-void everlive_audio_tap_stop(void);
+EVERLIVE_API void everlive_audio_tap_stop(void);
 
 /**
  * everlive_audio_tap_active - True when the tap is running
  */
-bool everlive_audio_tap_active(void);
+EVERLIVE_API bool everlive_audio_tap_active(void);
 
 #endif /* EVERLIVE_AUDIO_TAP_H */

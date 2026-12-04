@@ -95,7 +95,7 @@ L := $(DESTDIR)$(EVERLIVE_LIBDIR)
 .PHONY: all core gc573 gc570d hwsuhd cam test check asan tsan coverage fuzz \
 	fuzz-build clean install install-app install-system uninstall uninstall-app \
 	uninstall-system osd-theme lint lint-c lint-analyzer lint-tidy lint-shell \
-	lint-python release-check
+	lint-python release-check abi-check
 
 all: core gc573 gc570d cam
 
@@ -198,6 +198,9 @@ lint-python:
 
 release-check:
 	$(PYTHON) tools/check_version_sync.py --check-binaries
+
+abi-check: all hwsuhd
+	$(PYTHON) tools/check_abi.py
 
 
 asan:

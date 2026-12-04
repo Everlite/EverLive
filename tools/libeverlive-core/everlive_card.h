@@ -9,6 +9,8 @@
 #ifndef EVERLIVE_CARD_H
 #define EVERLIVE_CARD_H
 
+
+#include "everlive_export.h"
 #include <stdint.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -169,10 +171,10 @@ struct everlive_device {
  * ------------------------------------------------------------------------- */
 
 /* Returns a pointer to the static registry table and sets out_count */
-const struct everlive_device_desc *everlive_get_card_registry(size_t *out_count);
+EVERLIVE_API const struct everlive_device_desc *everlive_get_card_registry(size_t *out_count);
 
 /* Returns the registry entry for @model_slug, or NULL when unknown. */
-const struct everlive_device_desc *
+EVERLIVE_API const struct everlive_device_desc *
 everlive_find_card_by_slug(const char *model_slug);
 
 /*
@@ -190,7 +192,7 @@ everlive_find_card_by_slug(const char *model_slug);
  * -EBUSY if the registry is already frozen, or -ENOSPC when the binding table
  * is full.
  */
-int everlive_register_card_ops(const char *model_slug,
+EVERLIVE_API int everlive_register_card_ops(const char *model_slug,
 			       const struct everlive_card_ops *ops);
 
 /*
@@ -200,21 +202,21 @@ int everlive_register_card_ops(const char *model_slug,
  * order, and never NULL.  The first call freezes the registry; register all
  * backends before calling this function.
  */
-const struct everlive_card_ops *
+EVERLIVE_API const struct everlive_card_ops *
 everlive_card_ops_for(const struct everlive_device_desc *desc);
 
 /* Matches vendor, device, and subsystem IDs to a registered card descriptor */
-const struct everlive_device_desc *everlive_match_card(uint16_t vendor,
+EVERLIVE_API const struct everlive_device_desc *everlive_match_card(uint16_t vendor,
 						       uint16_t device,
 						       uint16_t subsystem);
 
 /* Scans sysfs (/sys/bus/pci/devices) and detects installed capture cards */
-int everlive_detect_installed_cards(struct everlive_device *out_devices,
+EVERLIVE_API int everlive_detect_installed_cards(struct everlive_device *out_devices,
 				    size_t max_devices,
 				    const char *sysfs_pci_root);
 
 /* Checks if a given PCI BDF is currently bound to vfio-pci */
-bool everlive_is_pci_vfio_bound(const char *pci_bdf, const char *sysfs_pci_root);
+EVERLIVE_API bool everlive_is_pci_vfio_bound(const char *pci_bdf, const char *sysfs_pci_root);
 
 #ifdef __cplusplus
 }

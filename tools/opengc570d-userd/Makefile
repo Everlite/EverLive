@@ -8,6 +8,7 @@
 CC ?= gcc
 PKG_CONFIG ?= pkg-config
 CFLAGS ?= -O2 -g
+FORTIFY_CFLAGS := $(if $(filter -O0 -fsanitize=%,$(CFLAGS)),,-U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3)
 LDFLAGS ?= -pthread
 DEPFLAGS := -MMD -MP
 EVERLIVE_VERSION := $(shell tr -d '[:space:]' < ../../VERSION 2>/dev/null || echo 2.0.3)
@@ -22,11 +23,11 @@ CORE_DIR := ../libeverlive-core
 CORE_LIB := $(CORE_DIR)/libeverlive_core.a
 CORE_V4L2_DIR := $(CORE_DIR)/v4l2
 
-USER_CFLAGS := $(CFLAGS) $(WARN_CFLAGS) -std=gnu11 \
+USER_CFLAGS := $(CFLAGS) $(FORTIFY_CFLAGS) $(WARN_CFLAGS) -std=gnu11 \
 	-D_GNU_SOURCE -DGC570D_USERSPACE -DGC570D_DEVELOPER_DEBUGFS \
 	-DEVERLIVE_VERSION='"$(EVERLIVE_VERSION)"' \
 	-Isrc -I. -I$(CORE_DIR) -I$(CORE_DIR)/osd
-override LDFLAGS += -pthread
+override LDFLAGS += -pthread -Wl,-z,relro,-z,now
 USER_LDFLAGS := $(LDFLAGS) -lm -lrt
 
 # P2-3 / #103: these two files are kernel-derived and compare signed Linux
@@ -106,8 +107,8 @@ $(AUDIO_TAP_OBJ): $(CORE_DIR)/everlive_audio_tap.c $(CORE_DIR)/everlive_audio_ta
 	$(CC) $(USER_CFLAGS) $(DEPFLAGS) -c -o $@ $<
 
 gc570d-ctl: src/gc570d-ctl.c $(CORE_LIB)
-	$(CC) $(CFLAGS) $(WARN_CFLAGS) -std=gnu11 -D_GNU_SOURCE \
-		-I$(CORE_DIR) -o $@ src/gc570d-ctl.c $(CORE_LIB)
+	$(CC) $(CFLAGS) $(FORTIFY_CFLAGS) $(WARN_CFLAGS) -std=gnu11 -D_GNU_SOURCE \
+		-I$(CORE_DIR) -o $@ src/gc570d-ctl.c $(CORE_LIB) $(LDFLAGS)
 	@chmod 0755 $@
 
 libgc570d-v4l2.so: src/gc570d-v4l2.c \
@@ -117,13 +118,13 @@ libgc570d-v4l2.so: src/gc570d-v4l2.c \
 		$(CORE_V4L2_DIR)/everlive_v4l2_preload.c \
 		$(CORE_DIR)/everlive_framestore.h \
 		$(CORE_LIB)
-	$(CC) $(CFLAGS) $(WARN_CFLAGS) -std=gnu11 -D_GNU_SOURCE \
-		-shared -fPIC -Wl,-Bsymbolic \
+	$(CC) $(CFLAGS) $(FORTIFY_CFLAGS) $(WARN_CFLAGS) -std=gnu11 -D_GNU_SOURCE \
+		-fvisibility=hidden -shared -fPIC -Wl,-Bsymbolic -Wl,--exclude-libs,ALL \
 		-Isrc -I$(CORE_DIR) -I$(CORE_V4L2_DIR) \
 		-o $@ src/gc570d-v4l2.c \
 		$(CORE_V4L2_DIR)/everlive_v4l2_state.c \
 		$(CORE_V4L2_DIR)/everlive_v4l2_preload.c \
-		$(CORE_LIB) -ldl -lrt -pthread
+		$(CORE_LIB) $(LDFLAGS) -ldl -lrt
 	@chmod 0644 $@
 
 test selftest:

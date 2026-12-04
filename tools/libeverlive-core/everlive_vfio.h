@@ -10,6 +10,8 @@
 #ifndef EVERLIVE_VFIO_H
 #define EVERLIVE_VFIO_H
 
+
+#include "everlive_export.h"
 #include <linux/vfio.h>
 #include <pthread.h>
 #include <stdbool.h>
@@ -108,7 +110,7 @@ static inline void everlive_vfio_irq_unlock(struct everlive_vfio_ctx *ctx)
  * @ctx: Context structure to initialize
  * @ops: Optional card-specific ops/policy hooks (copied by value)
  */
-void everlive_vfio_ctx_init(struct everlive_vfio_ctx *ctx,
+EVERLIVE_API void everlive_vfio_ctx_init(struct everlive_vfio_ctx *ctx,
 			    const struct everlive_vfio_ops *ops);
 
 /**
@@ -118,7 +120,7 @@ void everlive_vfio_ctx_init(struct everlive_vfio_ctx *ctx,
  *
  * Returns the non-negative IOMMU group number, or -1 if unavailable.
  */
-int everlive_vfio_read_iommu_group(const char *bdf, const char *sysfs_pci_root);
+EVERLIVE_API int everlive_vfio_read_iommu_group(const char *bdf, const char *sysfs_pci_root);
 
 /**
  * everlive_vfio_read_sysfs_bar0_size - Read BAR0 size from sysfs
@@ -128,7 +130,7 @@ int everlive_vfio_read_iommu_group(const char *bdf, const char *sysfs_pci_root);
  *
  * Returns 0 on success, negative errno on failure.
  */
-int everlive_vfio_read_sysfs_bar0_size(const char *bdf,
+EVERLIVE_API int everlive_vfio_read_sysfs_bar0_size(const char *bdf,
 				       const char *sysfs_pci_root,
 				       size_t *out_size);
 
@@ -143,7 +145,7 @@ int everlive_vfio_read_sysfs_bar0_size(const char *bdf,
  * Returns 0 on success, or a negative errno if either size is zero,
  * unaligned, implausible, or VFIO claims more than sysfs advertises.
  */
-int everlive_vfio_validate_bar0_size(size_t region_size, size_t sysfs_size,
+EVERLIVE_API int everlive_vfio_validate_bar0_size(size_t region_size, size_t sysfs_size,
 				     size_t page_size, size_t max_size,
 				     size_t *out_size);
 
@@ -157,7 +159,7 @@ int everlive_vfio_validate_bar0_size(size_t region_size, size_t sysfs_size,
  *
  * Returns 0 on success, negative errno on failure.
  */
-int everlive_vfio_resolve(const char *pci_addr,
+EVERLIVE_API int everlive_vfio_resolve(const char *pci_addr,
 			  const struct everlive_vfio_ops *ops,
 			  char *bdf, size_t len, int *iommu_group);
 
@@ -169,14 +171,14 @@ int everlive_vfio_resolve(const char *pci_addr,
  *
  * Returns 0 on success, negative errno on failure.
  */
-int everlive_vfio_init(struct everlive_vfio_ctx *ctx, const char *pci_addr,
+EVERLIVE_API int everlive_vfio_init(struct everlive_vfio_ctx *ctx, const char *pci_addr,
 		       const struct everlive_vfio_ops *ops);
 
 /**
  * everlive_vfio_cleanup - Unmap memory and close all VFIO descriptors
  * @ctx: Context structure
  */
-void everlive_vfio_cleanup(struct everlive_vfio_ctx *ctx);
+EVERLIVE_API void everlive_vfio_cleanup(struct everlive_vfio_ctx *ctx);
 
 /**
  * everlive_vfio_prepare_inherit - Drop DMA, IRQs and the BAR mapping, but keep
@@ -184,7 +186,7 @@ void everlive_vfio_cleanup(struct everlive_vfio_ctx *ctx);
  * the FPGA.
  * @ctx: Context structure
  */
-void everlive_vfio_prepare_inherit(struct everlive_vfio_ctx *ctx);
+EVERLIVE_API void everlive_vfio_prepare_inherit(struct everlive_vfio_ctx *ctx);
 
 /**
  * everlive_vfio_keep_fds - Clear FD_CLOEXEC on the VFIO descriptors only
@@ -193,19 +195,19 @@ void everlive_vfio_prepare_inherit(struct everlive_vfio_ctx *ctx);
  * Used for an early daemon handoff: the parent keeps using its DMA, IRQ and
  * BAR while the child inherits the VFIO context.
  */
-void everlive_vfio_keep_fds(struct everlive_vfio_ctx *ctx);
+EVERLIVE_API void everlive_vfio_keep_fds(struct everlive_vfio_ctx *ctx);
 
 /**
  * everlive_vfio_release_irq - Disable the device IRQ and close its eventfd
  * @ctx: Context structure
  */
-void everlive_vfio_release_irq(struct everlive_vfio_ctx *ctx);
+EVERLIVE_API void everlive_vfio_release_irq(struct everlive_vfio_ctx *ctx);
 
 /**
  * everlive_vfio_unmap_bar - Unmap BAR0 but keep the VFIO descriptors open
  * @ctx: Context structure
  */
-void everlive_vfio_unmap_bar(struct everlive_vfio_ctx *ctx);
+EVERLIVE_API void everlive_vfio_unmap_bar(struct everlive_vfio_ctx *ctx);
 
 /**
  * everlive_vfio_map_dma - Map userspace virtual buffer into IOMMU for DMA
@@ -216,7 +218,7 @@ void everlive_vfio_unmap_bar(struct everlive_vfio_ctx *ctx);
  *
  * Returns 0 on success, negative errno on failure.
  */
-int everlive_vfio_map_dma(struct everlive_vfio_ctx *ctx, void *vaddr,
+EVERLIVE_API int everlive_vfio_map_dma(struct everlive_vfio_ctx *ctx, void *vaddr,
 			  size_t size, uint64_t iova);
 
 /**
@@ -227,7 +229,7 @@ int everlive_vfio_map_dma(struct everlive_vfio_ctx *ctx, void *vaddr,
  *
  * Returns 0 on success, negative errno on failure.
  */
-int everlive_vfio_unmap_dma(struct everlive_vfio_ctx *ctx, uint64_t iova,
+EVERLIVE_API int everlive_vfio_unmap_dma(struct everlive_vfio_ctx *ctx, uint64_t iova,
 			    size_t size);
 
 /**
@@ -236,13 +238,13 @@ int everlive_vfio_unmap_dma(struct everlive_vfio_ctx *ctx, uint64_t iova,
  *
  * Returns 0 on success, negative errno on failure.
  */
-int everlive_vfio_setup_msi(struct everlive_vfio_ctx *ctx);
+EVERLIVE_API int everlive_vfio_setup_msi(struct everlive_vfio_ctx *ctx);
 
 /**
  * everlive_vfio_unmask_intx - Unmask level-triggered INTx interrupt if active
  * @ctx: Context structure
  */
-void everlive_vfio_unmask_intx(struct everlive_vfio_ctx *ctx);
+EVERLIVE_API void everlive_vfio_unmask_intx(struct everlive_vfio_ctx *ctx);
 
 #ifdef __cplusplus
 }
