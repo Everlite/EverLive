@@ -50,6 +50,9 @@ endif
 ifneq ($(strip $(PW_LIBS)),)
 USER_CFLAGS += -DHAVE_LIBPIPEWIRE $(PW_CFLAGS)
 USER_LDFLAGS += $(PW_LIBS)
+AUDIO_TAP_DEPS := $(CORE_DIR)/everlive_audio_tap-gc570d.o
+else
+AUDIO_TAP_DEPS :=
 endif
 
 USERD_SRCS := \
@@ -70,6 +73,7 @@ USERD_SRCS := \
 USERD_OBJS := $(USERD_SRCS:.c=.o)
 OSD_DIR := $(CORE_DIR)/osd
 OSD_OBJ := $(OSD_DIR)/everlive_osd-gc570d.o
+AUDIO_TAP_OBJ := $(CORE_DIR)/everlive_audio_tap-gc570d.o
 
 USER_HEADERS := \
 	src/gc570d.h \
@@ -84,8 +88,8 @@ TARGETS := opengc570d-userd gc570d-ctl libgc570d-v4l2.so
 
 all: $(TARGETS)
 
-opengc570d-userd: $(USERD_OBJS) $(OSD_OBJ) $(CORE_LIB)
-	$(CC) $(USER_CFLAGS) -o $@ $(USERD_OBJS) $(OSD_OBJ) $(USER_LDFLAGS) $(LDFLAGS) $(CORE_LIB)
+opengc570d-userd: $(USERD_OBJS) $(OSD_OBJ) $(AUDIO_TAP_DEPS) $(CORE_LIB)
+	$(CC) $(USER_CFLAGS) -o $@ $(USERD_OBJS) $(OSD_OBJ) $(AUDIO_TAP_DEPS) $(USER_LDFLAGS) $(LDFLAGS) $(CORE_LIB)
 	@chmod 0755 $@
 
 $(CORE_LIB):
@@ -96,6 +100,9 @@ src/%.o: src/%.c $(USER_HEADERS)
 
 $(OSD_OBJ): $(OSD_DIR)/everlive_osd.c $(OSD_DIR)/everlive_osd.h \
 	    $(OSD_DIR)/everlive_osd_theme.h
+	$(CC) $(USER_CFLAGS) $(DEPFLAGS) -c -o $@ $<
+
+$(AUDIO_TAP_OBJ): $(CORE_DIR)/everlive_audio_tap.c $(CORE_DIR)/everlive_audio_tap.h
 	$(CC) $(USER_CFLAGS) $(DEPFLAGS) -c -o $@ $<
 
 gc570d-ctl: src/gc570d-ctl.c $(CORE_LIB)
@@ -122,7 +129,7 @@ libgc570d-v4l2.so: src/gc570d-v4l2.c \
 test selftest:
 	$(MAKE) -C ../../tests test
 
--include $(USERD_OBJS:.o=.d) $(OSD_OBJ:.o=.d)
+-include $(USERD_OBJS:.o=.d) $(OSD_OBJ:.o=.d) $(AUDIO_TAP_DEPS:.o=.d)
 
 PREFIX ?= /usr/local
 DESTDIR ?=
@@ -178,6 +185,7 @@ uninstall-system:
 uninstall: uninstall-bin uninstall-system
 
 clean:
-	rm -f $(USERD_OBJS) $(USERD_OBJS:.o=.d) $(TARGETS)
+	rm -f $(USERD_OBJS) $(USERD_OBJS:.o=.d) $(OSD_OBJ) $(OSD_OBJ:.o=.d) \
+		$(AUDIO_TAP_OBJ) $(AUDIO_TAP_OBJ:.o=.d) $(TARGETS)
 
 .PHONY: all clean test selftest install uninstall

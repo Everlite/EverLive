@@ -13,6 +13,7 @@ case "${1:-post}" in
     post|resume|*)
         if [ -x "${LIBEXECDIR}/everlive-vfio-bind" ]; then
             "${LIBEXECDIR}/everlive-vfio-bind" --card gc573 --bind >/dev/null 2>&1 || true
+            "${LIBEXECDIR}/everlive-vfio-bind" --card gc570d --bind >/dev/null 2>&1 || true
             "${LIBEXECDIR}/everlive-vfio-bind" --card hwsuhd --bind >/dev/null 2>&1 || true
         fi
         sleep 1

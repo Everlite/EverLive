@@ -532,23 +532,18 @@ if [ "$WANT_V4L2" -eq 1 ]; then
 fi
 
 # 4. Direct CLI passthrough: if --cli or streamer-specific flags are passed (without --tray), launch streamer directly.
-# The GC570D daemon defaults to headless, so add --sdl unless the caller
-# explicitly asked for headless/studio mode.
+# All engines default to the SDL2 window unless --headless/--studio is passed;
+# GC570D also receives --v4l2-2 when a second loopback node is configured.
 streamer_exec() {
     local -a extra=()
     if [ "$CARD_MODEL" = "gc570d" ]; then
-        local headless=0 has_sdl=0 has_v4l2_2=0
+        local has_v4l2_2=0
         local a
         for a in "$@"; do
             case "$a" in
-                --headless|--studio|-s) headless=1 ;;
-                --sdl) has_sdl=1 ;;
                 --v4l2-2|--v4l2-2=*|--loopback-2|--loopback-2=*) has_v4l2_2=1 ;;
             esac
         done
-        if [ "$headless" -eq 0 ] && [ "$has_sdl" -eq 0 ]; then
-            extra+=(--sdl)
-        fi
         if [ "$WANT_V4L2" -eq 1 ] && [ "$has_v4l2_2" -eq 0 ] && [ -n "${V4L2_DEV_2:-}" ] && [ -e "$V4L2_DEV_2" ]; then
             extra+=(--v4l2-2 "$V4L2_DEV_2")
         fi
@@ -574,10 +569,10 @@ done
 if [ "$HAS_TRAY" -eq 0 ]; then
     for arg in "$@"; do
         case "$arg" in
-            --aspect|--aspect=*|--scale|--scale=*|--integer-scale|--edid|--edid=*|--v4l2|--loopback|--headless|--v4l2-2|--loopback-2|--v4l2=*|--loopback=*|--v4l2-2=*|--loopback-2=*|--osd|--no-osd|--osd-pos|--osd-pos=*)
+            --aspect|--aspect=*|--scale|--scale=*|--integer-scale|--edid|--edid=*|--v4l2|--loopback|--headless|--sdl|--v4l2-2|--loopback-2|--v4l2=*|--loopback=*|--v4l2-2=*|--loopback-2=*|--osd|--no-osd|--osd-pos|--osd-pos=*)
                 streamer_exec "$@"
                 ;;
-            --sdl|--port|--port=*|--pip|--studio|-s|--copy-edid|--no-auto-hdmi1)
+            --port|--port=*|--pip|--studio|-s|--copy-edid|--no-auto-hdmi1)
                 if [ "$CARD_MODEL" = "gc570d" ]; then
                     streamer_exec "$@"
                 fi

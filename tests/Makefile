@@ -109,7 +109,7 @@ FUZZ_JOBS_FLAG := $(if $(filter 1,$(FUZZ_JOBS)),,-jobs=$(FUZZ_JOBS))
 TARGETS := test_card_registry test_compat test_frame_convert test_framestore test_ctl_proto \
            test_json_rpc test_v4l2_shim test_v4l2_preload test_handoff \
            test_ipc test_ipc_server test_edid test_config test_framegen \
-           test_audio_probe test_log test_nosignal \
+           test_audio_probe test_log test_nosignal test_version \
            test_vfio \
            test_gc573_edid test_osd_utf8 test_sigpipe test_doctor
 
@@ -202,6 +202,9 @@ test_handoff: test_handoff.c $(CORE_LIB)
 
 test_log: test_log.c $(CORE_DIR)/everlive_log.h $(CORE_LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) $(DEPFLAGS) -o $@ test_log.c $(CORE_LIB)
+
+test_version: test_version.c $(CORE_DIR)/everlive_version.h $(CORE_LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) $(DEPFLAGS) -o $@ test_version.c $(CORE_LIB)
 
 test_ipc: test_ipc.c $(CORE_LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) $(DEPFLAGS) -o $@ $< $(CORE_LIB)
@@ -360,6 +363,7 @@ test: all
 	@./test_doctor
 	@./test_log
 	@./test_nosignal
+	@./test_version
 	@echo "=== everlive_display ==="
 	@./test_audio_probe
 	@echo "=== GC570D (Live Gamer DUO) ==="

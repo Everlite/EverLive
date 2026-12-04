@@ -74,6 +74,7 @@ tests/test_sigpipe
 tests/test_doctor
 tests/test_log
 tests/test_nosignal
+tests/test_version
 
 # libFuzzer harness binaries and transient artifacts.  Keep the sources and
 # the committed corpora/regressions tracked.

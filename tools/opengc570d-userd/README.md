@@ -56,8 +56,8 @@ Set `GC570D_DEBUG=1` to enable the kernel-parity `dev_dbg()` diagnostics
 ## Run
 
 ```sh
-# Interactive window, HDMI IN 1, virtual camera on /dev/video10
-./tools/opengc570d-userd/opengc570d-userd --sdl --v4l2 /dev/video10
+# Interactive window (default), HDMI IN 1, virtual camera on /dev/video10
+./tools/opengc570d-userd/opengc570d-userd --v4l2 /dev/video10
 
 # Headless Studio mode, both HDMI inputs published to OBS
 ./tools/opengc570d-userd/opengc570d-userd --headless \
@@ -69,6 +69,9 @@ Set `GC570D_DEBUG=1` to enable the kernel-parity `dev_dbg()` diagnostics
 
 The BDF may be passed positionally or with `--pci`. `--copy-edid` copies the
 downstream display EDID; without it the internal 4K60 bridge EDID is used.
+Common EverLive flags (`--sdl`, `--headless`, `--ipc-socket`, `--no-ipc`,
+`--v4l2`, `--audio-tap`, `--osd-pos`, `--fg-backend`, `--version`, `--help`)
+are all accepted; `--fg-backend` is a parity no-op on GC570D.
 
 | Hotkey | Action |
 | --- | --- |
