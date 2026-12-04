@@ -182,12 +182,22 @@ if [ "$CARD_MODEL" = "hwsuhd" ]; then
         ENGINE_BIN="$(command -v hws_user_streamer 2>/dev/null || echo /usr/local/bin/hws_user_streamer)"
     fi
     BIND_SCRIPT=""
+    BIND_NEEDS_CARD=1
     for candidate in \
-        "${REPO_DIR}/tools/openhws-userd/hws-vfio-bind.sh" \
-        "/usr/local/libexec/hws-vfio-bind.sh" \
-        "/usr/libexec/hws-vfio-bind.sh"; do
+        "${REPO_DIR}/packaging/libexec/everlive-vfio-bind" \
+        "/usr/local/libexec/everlive-vfio-bind" \
+        "/usr/libexec/everlive-vfio-bind"; do
         [ -x "${candidate}" ] && BIND_SCRIPT="${candidate}" && break
     done
+    if [ -z "${BIND_SCRIPT}" ]; then
+        BIND_NEEDS_CARD=0
+        for candidate in \
+            "${REPO_DIR}/tools/openhws-userd/hws-vfio-bind.sh" \
+            "/usr/local/libexec/hws-vfio-bind.sh" \
+            "/usr/libexec/hws-vfio-bind.sh"; do
+            [ -x "${candidate}" ] && BIND_SCRIPT="${candidate}" && break
+        done
+    fi
     ENGINE_ARGS=(--headless)
 elif [ "$CARD_MODEL" = "gc570d" ]; then
     if [ -x "${REPO_DIR}/tools/opengc570d-userd/opengc570d-userd" ]; then
@@ -198,14 +208,24 @@ elif [ "$CARD_MODEL" = "gc570d" ]; then
         ENGINE_BIN="$(command -v opengc570d-userd 2>/dev/null || echo /usr/local/bin/opengc570d-userd)"
     fi
     BIND_SCRIPT=""
+    BIND_NEEDS_CARD=1
     for candidate in \
-        "${REPO_DIR}/tools/opengc570d-userd/gc570d-vfio-bind.sh" \
-        "/usr/local/libexec/gc570d-vfio-bind.sh" \
-        "/usr/local/bin/gc570d-vfio-bind.sh" \
-        "/usr/libexec/gc570d-vfio-bind.sh" \
-        "/usr/bin/gc570d-vfio-bind.sh"; do
+        "${REPO_DIR}/packaging/libexec/everlive-vfio-bind" \
+        "/usr/local/libexec/everlive-vfio-bind" \
+        "/usr/libexec/everlive-vfio-bind"; do
         [ -x "${candidate}" ] && BIND_SCRIPT="${candidate}" && break
     done
+    if [ -z "${BIND_SCRIPT}" ]; then
+        BIND_NEEDS_CARD=0
+        for candidate in \
+            "${REPO_DIR}/tools/opengc570d-userd/gc570d-vfio-bind.sh" \
+            "/usr/local/libexec/gc570d-vfio-bind.sh" \
+            "/usr/local/bin/gc570d-vfio-bind.sh" \
+            "/usr/libexec/gc570d-vfio-bind.sh" \
+            "/usr/bin/gc570d-vfio-bind.sh"; do
+            [ -x "${candidate}" ] && BIND_SCRIPT="${candidate}" && break
+        done
+    fi
     ENGINE_ARGS=(--headless)
 else
     if [ -x "${REPO_DIR}/tools/opengc573-userd/gc573_user_streamer" ]; then
@@ -216,14 +236,24 @@ else
         ENGINE_BIN="$(command -v gc573_user_streamer 2>/dev/null || echo /usr/local/bin/gc573_user_streamer)"
     fi
     BIND_SCRIPT=""
+    BIND_NEEDS_CARD=1
     for candidate in \
-        "${REPO_DIR}/tools/opengc573-userd/vfio_pci_bind.sh" \
-        "/usr/local/libexec/vfio_pci_bind.sh" \
-        "/usr/local/bin/vfio_pci_bind.sh" \
-        "/usr/libexec/vfio_pci_bind.sh" \
-        "/usr/bin/vfio_pci_bind.sh"; do
+        "${REPO_DIR}/packaging/libexec/everlive-vfio-bind" \
+        "/usr/local/libexec/everlive-vfio-bind" \
+        "/usr/libexec/everlive-vfio-bind"; do
         [ -x "${candidate}" ] && BIND_SCRIPT="${candidate}" && break
     done
+    if [ -z "${BIND_SCRIPT}" ]; then
+        BIND_NEEDS_CARD=0
+        for candidate in \
+            "${REPO_DIR}/tools/opengc573-userd/vfio_pci_bind.sh" \
+            "/usr/local/libexec/vfio_pci_bind.sh" \
+            "/usr/local/bin/vfio_pci_bind.sh" \
+            "/usr/libexec/vfio_pci_bind.sh" \
+            "/usr/bin/vfio_pci_bind.sh"; do
+            [ -x "${candidate}" ] && BIND_SCRIPT="${candidate}" && break
+        done
+    fi
     ENGINE_ARGS=(--headless)
 fi
 
@@ -302,6 +332,7 @@ if [ "$IS_BOUND" -eq 0 ] && [ -n "$CARD_PCI" ]; then
         echo "[*] everlive-service: Device not bound to vfio-pci. Executing bind script..."
         if [ -x "${BIND_SCRIPT}" ]; then
             BIND_ARGS=(--bind)
+            [ "${BIND_NEEDS_CARD:-0}" -eq 1 ] && BIND_ARGS=(--card "$CARD_MODEL" --bind)
             [ -n "$CARD_PCI" ] && BIND_ARGS+=(--bdf "$CARD_PCI")
             if [ "$EUID" -ne 0 ]; then
                 if command -v pkexec >/dev/null 2>&1 && [ ! -t 0 ]; then

@@ -251,19 +251,31 @@ if [ ! -x "${STREAMER_BIN}" ]; then
         STREAMER_BIN="$(command -v gc573_user_streamer)"
     fi
 fi
-if [ ! -x "${BIND_SCRIPT}" ]; then
+BIND_SCRIPT=""
+for cand in "${SCRIPT_DIR}/packaging/libexec/everlive-vfio-bind" \
+            /usr/local/libexec/everlive-vfio-bind \
+            /usr/libexec/everlive-vfio-bind; do
+    [ -x "$cand" ] && BIND_SCRIPT="$cand" && break
+done
+BIND_NEEDS_CARD=1
+if [ -z "${BIND_SCRIPT}" ]; then
+    BIND_NEEDS_CARD=0
     if [ "$CARD_MODEL" = "gc570d" ]; then
-        for cand in /usr/local/libexec/gc570d-vfio-bind.sh \
+        for cand in "${USERD_DIR}/gc570d-vfio-bind.sh" \
+                    /usr/local/libexec/gc570d-vfio-bind.sh \
                     /usr/libexec/gc570d-vfio-bind.sh \
                     "$(command -v gc570d-vfio-bind.sh 2>/dev/null || true)"; do
             [ -n "$cand" ] && [ -x "$cand" ] && BIND_SCRIPT="$cand" && break
         done
     elif [ "$CARD_MODEL" = "hwsuhd" ]; then
-        for cand in /usr/local/libexec/hws-vfio-bind.sh /usr/libexec/hws-vfio-bind.sh; do
+        for cand in "${USERD_DIR}/hws-vfio-bind.sh" \
+                    /usr/local/libexec/hws-vfio-bind.sh \
+                    /usr/libexec/hws-vfio-bind.sh; do
             [ -x "$cand" ] && BIND_SCRIPT="$cand" && break
         done
     else
-        for cand in /usr/local/libexec/vfio_pci_bind.sh \
+        for cand in "${USERD_DIR}/vfio_pci_bind.sh" \
+                    /usr/local/libexec/vfio_pci_bind.sh \
                     /usr/libexec/vfio_pci_bind.sh \
                     "$(command -v vfio_pci_bind.sh 2>/dev/null || true)"; do
             [ -n "$cand" ] && [ -x "$cand" ] && BIND_SCRIPT="$cand" && break
@@ -321,6 +333,7 @@ if [ -n "$CARD_PCI" ] && [ "$IS_VFIO" -eq 0 ]; then
             echo "[!] GC573 ist noch nicht an vfio-pci gebunden. Binde an Userspace-Treiber..."
         fi
         BIND_ARGS=(--bind)
+        [ "$BIND_NEEDS_CARD" -eq 1 ] && BIND_ARGS=(--card "$CARD_MODEL" --bind)
         [ -n "$CARD_PCI" ] && BIND_ARGS+=(--bdf "$CARD_PCI")
         if [ "$EUID" -ne 0 ]; then
             if command -v pkexec >/dev/null 2>&1 && [ ! -t 0 ]; then

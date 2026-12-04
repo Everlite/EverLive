@@ -9,7 +9,11 @@ case "${1:-post}" in
         exit 0
         ;;
     post|resume|*)
-        /usr/local/libexec/gc570d-vfio-bind.sh --bind || true
+        if [ -x /usr/local/libexec/everlive-vfio-bind ]; then
+            /usr/local/libexec/everlive-vfio-bind --card gc570d --bind || true
+        else
+            /usr/local/libexec/gc570d-vfio-bind.sh --bind || true
+        fi
         sleep 1
         for rdir in /run/user/*; do
             [ -d "$rdir" ] || continue

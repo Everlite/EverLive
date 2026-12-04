@@ -9007,33 +9007,44 @@ if HAS_QT:
             self._bind_card(card, label)
 
         def _bind_card(self, card: Dict[str, Optional[str]], label: str):
-            """Hand ``card`` to vfio-pci with its trusted bind script (pkexec)."""
-            scripts = {
-                MODEL_GC573: "vfio_pci_bind.sh",
-                MODEL_GC570D: "gc570d-vfio-bind.sh",
-                MODEL_HWSUHD: "hws-vfio-bind.sh",
-            }
-            name = scripts.get(card["model"], "")
-            candidates = (
-                [
-                    f"/usr/local/libexec/{name}",
-                    f"/usr/libexec/{name}",
-                    f"/usr/local/bin/{name}",
-                    f"/usr/bin/{name}",
-                ]
-                if name
-                else []
-            )
+            """Hand ``card`` to vfio-pci with the unified bind helper (pkexec)."""
+            unified_candidates = [
+                "/usr/local/libexec/everlive-vfio-bind",
+                "/usr/libexec/everlive-vfio-bind",
+            ]
             script = next(
-                (os.path.normpath(c) for c in candidates if _trusted_helper(c)),
+                (os.path.normpath(c) for c in unified_candidates if _trusted_helper(c)),
                 None,
             )
+            if script is not None:
+                args = [script, "--card", card["model"], "--bind"]
+            else:
+                scripts = {
+                    MODEL_GC573: "vfio_pci_bind.sh",
+                    MODEL_GC570D: "gc570d-vfio-bind.sh",
+                    MODEL_HWSUHD: "hws-vfio-bind.sh",
+                }
+                name = scripts.get(card["model"], "")
+                candidates = (
+                    [
+                        f"/usr/local/libexec/{name}",
+                        f"/usr/libexec/{name}",
+                        f"/usr/local/bin/{name}",
+                        f"/usr/bin/{name}",
+                    ]
+                    if name
+                    else []
+                )
+                script = next(
+                    (os.path.normpath(c) for c in candidates if _trusted_helper(c)),
+                    None,
+                )
+                args = [script, "--bind"] if script is not None else []
             if script is None or not shutil.which("pkexec"):
                 self._card_switch_failed(
                     f"{label} is not bound to vfio-pci; run sudo ./install.sh or ./play.sh once."
                 )
                 return
-            args = [script, "--bind"]
             pci = card.get("pci")
             if pci:
                 if not _VALID_BDF_RE.match(pci):
