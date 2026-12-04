@@ -11,6 +11,11 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+/* This file defines libc LD_PRELOAD interposers (read/pread/open/...);
+ * glibc's fortify inline wrappers cannot coexist with re-exporting them. */
+#ifdef _FORTIFY_SOURCE
+#undef _FORTIFY_SOURCE
+#endif
 
 #include <stdio.h>
 #include <stdlib.h>
