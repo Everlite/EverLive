@@ -14,7 +14,7 @@
 #ifndef GC573_USER_RX_EQ_H
 #define GC573_USER_RX_EQ_H
 
-#include "gc573-user-compat.h"
+#include "everlive_compat.h"
 #include <stdbool.h>
 
 #define GC573_RX_TMDS_CHANNELS	3

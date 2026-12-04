@@ -46,7 +46,7 @@
 #define GL_GLEXT_PROTOTYPES 1
 #include <GL/gl.h>
 #include <GL/glext.h>
-#include "font8x8.h"
+#include "third_party/font8x8.h"
 #include "everlive_audio_probe.h"
 #include "everlive_card.h"
 

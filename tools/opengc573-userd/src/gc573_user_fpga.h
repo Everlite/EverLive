@@ -10,7 +10,7 @@
 #ifndef GC573_USER_FPGA_H
 #define GC573_USER_FPGA_H
 
-#include "gc573-user-compat.h"
+#include "everlive_compat.h"
 
 #define GC573_FPGA_MAX_WIDTH		4096U
 #define GC573_FPGA_MAX_HEIGHT		2160U

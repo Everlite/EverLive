@@ -52,6 +52,7 @@ tools/opengc573-userd/libgc573-v4l2.so
 tests/test_edid
 tests/test_config
 tests/test_card_registry
+tests/test_compat
 tests/test_frame_convert
 tests/test_framestore
 tests/test_ctl_proto

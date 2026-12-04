@@ -6,7 +6,7 @@
 #ifndef GC573_USER_HW_H
 #define GC573_USER_HW_H
 
-#include "gc573-user-compat.h"
+#include "everlive_compat.h"
 
 #define GC573_REG_VIDEO_SOURCE		0x01000
 #define GC573_REG_VIDEO_STATUS		0x01004

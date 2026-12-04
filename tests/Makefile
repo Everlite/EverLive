@@ -106,7 +106,7 @@ FUZZ_TARGETS  := everlive_json everlive_ctl_proto edid v4l2_ioctl osd_utf8
 FUZZ_BINS     := $(addprefix $(FUZZ_DIR)/fuzz_,$(FUZZ_TARGETS))
 FUZZ_JOBS_FLAG := $(if $(filter 1,$(FUZZ_JOBS)),,-jobs=$(FUZZ_JOBS))
 
-TARGETS := test_card_registry test_frame_convert test_framestore test_ctl_proto \
+TARGETS := test_card_registry test_compat test_frame_convert test_framestore test_ctl_proto \
            test_json_rpc test_v4l2_shim test_v4l2_preload test_handoff \
            test_ipc test_ipc_server test_edid test_config test_framegen \
            test_audio_probe test_log test_nosignal \
@@ -132,6 +132,10 @@ $(CORE_LIB): FORCE
 # --- libeverlive-core ---------------------------------------------------
 test_card_registry: test_card_registry.c $(CORE_LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) $(DEPFLAGS) -o $@ $< $(CORE_LIB)
+
+test_compat: test_compat.c $(CORE_DIR)/everlive_compat.h $(CORE_DIR)/third_party/font8x8.h
+	$(CC) $(CFLAGS) $(INCLUDES) -DEVERLIVE_COMPAT_LOG_PREFIX='"TEST-COMPAT"' \
+		$(DEPFLAGS) -o $@ test_compat.c -pthread
 
 test_frame_convert: test_frame_convert.c $(CORE_LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) $(DEPFLAGS) -o $@ $< $(CORE_LIB)
@@ -206,7 +210,8 @@ test_ipc: test_ipc.c $(CORE_LIB)
 # host-testable on its own: its control thread never touches VFIO or SDL.
 test_ipc_server: test_ipc_server.c $(GC573_DIR)/src/gc573_user_ipc.c \
 		$(GC573_DIR)/src/gc573_user_ipc.h $(CORE_LIB)
-	$(CC) $(CFLAGS) $(INCLUDES) $(DEPFLAGS) -o $@ \
+	$(CC) $(CFLAGS) $(INCLUDES) -DEVERLIVE_COMPAT_LOG_PREFIX='"GC573-USER"' \
+		$(DEPFLAGS) -o $@ \
 		test_ipc_server.c $(GC573_DIR)/src/gc573_user_ipc.c \
 		$(CORE_LIB) -pthread
 
@@ -246,7 +251,8 @@ test_vfio: test_vfio_teardown.c $(CORE_LIB)
 # the test so no VFIO/I2C device is required.
 test_gc573_edid: test_gc573_edid.c $(GC573_DIR)/src/gc573_user_edid.c \
 		$(GC573_DIR)/src/gc573_user_edid.h
-	$(CC) $(CFLAGS) $(INCLUDES) $(DEPFLAGS) -o $@ \
+	$(CC) $(CFLAGS) $(INCLUDES) -DEVERLIVE_COMPAT_LOG_PREFIX='"GC573-USER"' \
+		$(DEPFLAGS) -o $@ \
 		test_gc573_edid.c $(GC573_DIR)/src/gc573_user_edid.c
 
 # The UTF-8 decoder lives in an SDL-free header so it can run under ASan
@@ -290,6 +296,7 @@ $(FUZZ_DIR)/fuzz_edid: $(FUZZ_DIR)/fuzz_edid.c \
 		$(GC570D_SRC)/gc570d-receiver.c \
 		$(GC570D_SRC)/gc570d-splitter.c $(FUZZ_CORE_STAMP)
 	$(FUZZ_CC) $(FUZZ_CFLAGS) $(INCLUDES) $(DEFS_GC570D) \
+		-DEVERLIVE_COMPAT_LOG_PREFIX='"GC573-USER"' \
 		-Wno-sign-compare -o $@ \
 		$(FUZZ_DIR)/fuzz_edid.c \
 		$(GC573_DIR)/src/gc573_user_edid.c \
@@ -340,6 +347,7 @@ fuzz-regressions: fuzz-build
 test: all
 	@echo "=== libeverlive-core ==="
 	@./test_card_registry
+	@./test_compat
 	@./test_frame_convert
 	@./test_framestore
 	@./test_ctl_proto

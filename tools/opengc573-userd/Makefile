@@ -19,7 +19,8 @@ WARN_CFLAGS := -Wall -Wextra -Wno-unused-parameter
 ifeq ($(STRICT),1)
 WARN_CFLAGS += -Werror
 endif
-BASE_CFLAGS := $(CFLAGS) $(WARN_CFLAGS) -std=gnu11 -D_GNU_SOURCE -DEVERLIVE_VERSION='"$(EVERLIVE_VERSION)"'
+BASE_CFLAGS := $(CFLAGS) $(WARN_CFLAGS) -std=gnu11 -D_GNU_SOURCE -DEVERLIVE_VERSION='"$(EVERLIVE_VERSION)"' \
+	-DEVERLIVE_COMPAT_LOG_PREFIX='"GC573-USER"'
 BASE_CFLAGS += -Isrc -I../libeverlive-core -I../libeverlive-core/osd
 override LDFLAGS += -pthread
 

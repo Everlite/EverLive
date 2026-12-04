@@ -15,7 +15,7 @@
  *    on its next read instead of being queued indefinitely.
  */
 
-#include "gc573-user-compat.h"
+#include "everlive_compat.h"
 #include "gc573_user_ipc.h"
 
 #include <sys/epoll.h>
