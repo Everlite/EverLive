@@ -5,12 +5,15 @@
 from __future__ import annotations
 
 import argparse
+import shutil
 import subprocess  # nosec B404
 import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 ABI_DIR = REPO_ROOT / "tools" / "libeverlive-core" / "abi"
+NM_BIN = shutil.which("nm") or "nm"
+READELF_BIN = shutil.which("readelf") or "readelf"
 
 VK_PACER_SYMS = {
     "everlive_vk_pacer_get_period_ns",
@@ -24,7 +27,7 @@ VK_PACER_SYMS = {
 
 def _exported_symbols(path: Path) -> list[str]:
     res = subprocess.run(  # nosec B603
-        ["nm", "-D", "--defined-only", str(path)],
+        [NM_BIN, "-D", "--defined-only", str(path)],
         capture_output=True,
         text=True,
         check=True,
@@ -40,7 +43,7 @@ def _exported_symbols(path: Path) -> list[str]:
 def _check_elf_hardening(path: Path) -> list[str]:
     errors: list[str] = []
     ph = subprocess.run(  # nosec B603
-        ["readelf", "-lW", str(path)],
+        [READELF_BIN, "-lW", str(path)],
         capture_output=True,
         text=True,
         check=True,
@@ -49,7 +52,7 @@ def _check_elf_hardening(path: Path) -> list[str]:
         errors.append(f"{path}: missing GNU_RELRO segment")
 
     dyn = subprocess.run(  # nosec B603
-        ["readelf", "-d", str(path)],
+        [READELF_BIN, "-d", str(path)],
         capture_output=True,
         text=True,
         check=True,
