@@ -57,7 +57,13 @@ class CardManifestTests(unittest.TestCase):
 
     def test_everlive_ctl_detect_json_reports_all_four_models(self) -> None:
         ctl = REPO_ROOT / "tools" / "libeverlive-core" / "everlive-ctl"
-        self.assertTrue(ctl.exists(), "everlive-ctl must be built before running Python tests")
+        if not ctl.exists():
+            subprocess.run(
+                ["make", "-C", str(REPO_ROOT / "tools" / "libeverlive-core"), "everlive-ctl"],
+                check=True,
+                capture_output=True,
+            )
+        self.assertTrue(ctl.exists(), "everlive-ctl build failed")
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             pci = root / "pci"

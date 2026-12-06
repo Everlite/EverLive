@@ -146,6 +146,19 @@ def render_c_header(manifests: List[Dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
+def _py_str(val: str) -> str:
+    return json.dumps(val, ensure_ascii=False)
+
+
+def _py_tuple_items(items: List[str]) -> str:
+    if not items:
+        return ""
+    joined = ", ".join(_py_str(x) for x in items)
+    if len(items) == 1:
+        return f"{joined},"
+    return joined
+
+
 def render_python_data(manifests: List[Dict[str, Any]]) -> str:
     lines = [
         "#!/usr/bin/env python3",
@@ -159,33 +172,33 @@ def render_python_data(manifests: List[Dict[str, Any]]) -> str:
         "CARD_MANIFESTS: Dict[str, Dict[str, Any]] = {",
     ]
     for card in manifests:
-        caps = ", ".join(repr(c) for c in card["capabilities"])
-        v4l2 = ", ".join(repr(n) for n in card["v4l2_nodes"])
-        if len(card["v4l2_nodes"]) == 1:
-            v4l2 += ","
-        preload = ", ".join(repr(n) for n in card["preload_nodes"])
-        if len(card["preload_nodes"]) == 1:
-            preload += ","
-        kdrv = ", ".join(repr(k) for k in card["kernel_drivers"])
-        if len(card["kernel_drivers"]) == 1:
-            kdrv += ","
+        v4l2 = _py_tuple_items(card["v4l2_nodes"])
+        preload = _py_tuple_items(card["preload_nodes"])
+        kdrv = _py_tuple_items(card["kernel_drivers"])
+        caps_inline = _py_tuple_items(card["capabilities"])
         lines.extend(
             [
-                f"    {card['slug']!r}: {{",
-                f"        'slug': {card['slug']!r},",
-                f"        'name': {card['name']!r},",
-                f"        'display_name': {card['display_name']!r},",
-                f"        'bus': {card['bus']!r},",
-                f"        'socket': {card['socket']!r},",
-                f"        'input_count': {card['input_count']!r},",
-                f"        'v4l2_nodes': ({v4l2}),",
-                f"        'preload_nodes': ({preload}),",
-                f"        'preload_library': {card['preload_library']!r},",
-                f"        'kernel_drivers': ({kdrv}),",
-                f"        'capabilities': ({caps}),",
-                "    },",
+                f"    {_py_str(card['slug'])}: {{",
+                f'        "slug": {_py_str(card["slug"])},',
+                f'        "name": {_py_str(card["name"])},',
+                f'        "display_name": {_py_str(card["display_name"])},',
+                f'        "bus": {_py_str(card["bus"])},',
+                f'        "socket": {_py_str(card["socket"])},',
+                f'        "input_count": {card["input_count"]!r},',
+                f'        "v4l2_nodes": ({v4l2}),',
+                f'        "preload_nodes": ({preload}),',
+                f'        "preload_library": {_py_str(card["preload_library"])},',
+                f'        "kernel_drivers": ({kdrv}),',
             ]
         )
+        if len(f'        "capabilities": ({caps_inline}),') > 88:
+            lines.append('        "capabilities": (')
+            for c in card["capabilities"]:
+                lines.append(f"            {_py_str(c)},")
+            lines.append("        ),")
+        else:
+            lines.append(f'        "capabilities": ({caps_inline}),')
+        lines.append("    },")
     lines.append("}")
     lines.append("")
     lines.append("PCI_EXACT_MATCHES: Dict[Tuple[str, str, str], str] = {")
@@ -193,7 +206,7 @@ def render_python_data(manifests: List[Dict[str, Any]]) -> str:
         for entry in card.get("pci_ids", []):
             if entry["subsystem"] != "0x0000":
                 lines.append(
-                    f"    ({entry['vendor'].lower()!r}, {entry['device'].lower()!r}, {entry['subsystem'].lower()!r}): {card['slug']!r},"
+                    f"    ({_py_str(entry['vendor'].lower())}, {_py_str(entry['device'].lower())}, {_py_str(entry['subsystem'].lower())}): {_py_str(card['slug'])},"
                 )
     lines.append("}")
     lines.append("")
@@ -202,7 +215,7 @@ def render_python_data(manifests: List[Dict[str, Any]]) -> str:
         for entry in card.get("pci_ids", []):
             if entry["subsystem"] == "0x0000" or entry.get("fallback_match"):
                 lines.append(
-                    f"    ({entry['vendor'].lower()!r}, {entry['device'].lower()!r}): {card['slug']!r},"
+                    f"    ({_py_str(entry['vendor'].lower())}, {_py_str(entry['device'].lower())}): {_py_str(card['slug'])},"
                 )
     lines.append("}")
     lines.append("")
@@ -211,7 +224,7 @@ def render_python_data(manifests: List[Dict[str, Any]]) -> str:
         for entry in card.get("usb_ids", []):
             v = entry["vendor"].lower().removeprefix("0x")
             p = entry["product"].lower().removeprefix("0x")
-            lines.append(f"    ({v!r}, {p!r}): {card['slug']!r},")
+            lines.append(f"    ({_py_str(v)}, {_py_str(p)}): {_py_str(card['slug'])},")
     lines.append("}")
     lines.append("")
     return "\n".join(lines)
@@ -226,6 +239,7 @@ def render_shell_env(manifests: List[Dict[str, Any]]) -> str:
         "#",
         "# Maps a card slug (or detected card from everlive-ctl detect --json) to",
         "# shell metadata variables for play.sh, everlive-service.sh, and installers.",
+        "# shellcheck disable=SC2034",
         "",
         "everlive_card_env() {",
         '\tcase "${1:-}" in',

@@ -5,6 +5,7 @@
 #
 # Maps a card slug (or detected card from everlive-ctl detect --json) to
 # shell metadata variables for play.sh, everlive-service.sh, and installers.
+# shellcheck disable=SC2034
 
 everlive_card_env() {
 	case "${1:-}" in
