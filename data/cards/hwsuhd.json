@@ -1,0 +1,53 @@
+{
+  "slug": "hwsuhd",
+  "name": "HWS UHD 4K60 Capture (VS2583)",
+  "display_name": "HWS UHD · 4K60 Capture",
+  "bus": "pci",
+  "socket": "hwsuhd.sock",
+  "engine_bin": "hws_user_streamer",
+  "engine_dir": "tools/openhws-userd",
+  "bind_card": "hwsuhd",
+  "input_count": 1,
+  "v4l2_nodes": ["/dev/video10"],
+  "preload_nodes": ["/dev/video64"],
+  "preload_library": "libhwsuhd-v4l2.so",
+  "kernel_drivers": [],
+  "reset_policy": "disabled",
+  "capabilities": [
+    "video",
+    "audio",
+    "passthrough",
+    "4k60",
+    "1080p60"
+  ],
+  "pci_ids": [
+    {
+      "vendor": "0x8888",
+      "device": "0x8581",
+      "subsystem": "0x0007",
+      "name": "HWS UHD 4K60 Capture (VS2583)",
+      "fallback_match": false
+    },
+    {
+      "vendor": "0x8888",
+      "device": "0x85a1",
+      "subsystem": "0x0007",
+      "name": "HWS UHD 4K60 Capture (VS2583)",
+      "fallback_match": false
+    },
+    {
+      "vendor": "0x8888",
+      "device": "0x8591",
+      "subsystem": "0x0007",
+      "name": "HWS UHD 4K60 Capture (VS2583)",
+      "fallback_match": false
+    },
+    {
+      "vendor": "0x1f33",
+      "device": "0x8581",
+      "subsystem": "0x0007",
+      "name": "HWS UHD 4K60 Capture (VC12-4K)",
+      "fallback_match": false
+    }
+  ]
+}

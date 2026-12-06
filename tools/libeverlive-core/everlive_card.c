@@ -4,6 +4,7 @@
  */
 
 #include "everlive_card.h"
+#include "everlive_card_registry.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -135,67 +136,7 @@ static bool kEverliveOpsFrozen;
  * Static Hardware Registry of Supported Capture Cards
  * ------------------------------------------------------------------------- */
 static const struct everlive_device_desc kEverliveCardRegistry[] = {
-	{
-		.vendor_id = 0x1461,
-		.device_id = 0x0054,
-		.subsystem_id = 0x5700,
-		.model_slug = "gc570d",
-		.name = "AVerMedia Live Gamer DUO (GC570D)",
-		.capabilities = EVERLIVE_CAP_VIDEO_CAPTURE |
-				EVERLIVE_CAP_AUDIO_CAPTURE |
-				EVERLIVE_CAP_PASSTHROUGH |
-				EVERLIVE_CAP_1080P60 |
-				EVERLIVE_CAP_DUAL_INPUT |
-				EVERLIVE_CAP_RGB_LED |
-				EVERLIVE_CAP_HARDWARE_SPLITTER |
-				EVERLIVE_CAP_EDID_PASSTHROUGH,
-		.num_input_ports = 2,
-		.ops = &kEverliveDefaultOps,
-	},
-	{
-		.vendor_id = 0x1461,
-		.device_id = 0x0054,
-		.subsystem_id = 0x5730,
-		.model_slug = "gc573",
-		.name = "AVerMedia Live Gamer 4K (GC573)",
-		.capabilities = EVERLIVE_CAP_VIDEO_CAPTURE |
-				EVERLIVE_CAP_AUDIO_CAPTURE |
-				EVERLIVE_CAP_PASSTHROUGH |
-				EVERLIVE_CAP_1080P60 |
-				EVERLIVE_CAP_4K60 |
-				EVERLIVE_CAP_1440P120 |
-				EVERLIVE_CAP_1080P240 |
-				EVERLIVE_CAP_HDR10 |
-				EVERLIVE_CAP_RGB_LED |
-				EVERLIVE_CAP_BITSTREAM_AUDIO |
-				EVERLIVE_CAP_FRAMEGEN |
-				EVERLIVE_CAP_EDID_PASSTHROUGH,
-		.num_input_ports = 1,
-		.ops = &kEverliveDefaultOps,
-		/* A 0x0054 device with any other subsystem is a GC573. */
-		.fallback_match = true,
-	},
-	{
-		.vendor_id = 0x1461,
-		.device_id = 0x0055,
-		.subsystem_id = 0, /* GC573 BOLT / Alternative PCIe ID */
-		.model_slug = "gc573",
-		.name = "AVerMedia Live Gamer 4K / BOLT (GC573)",
-		.capabilities = EVERLIVE_CAP_VIDEO_CAPTURE |
-				EVERLIVE_CAP_AUDIO_CAPTURE |
-				EVERLIVE_CAP_PASSTHROUGH |
-				EVERLIVE_CAP_1080P60 |
-				EVERLIVE_CAP_4K60 |
-				EVERLIVE_CAP_1440P120 |
-				EVERLIVE_CAP_1080P240 |
-				EVERLIVE_CAP_HDR10 |
-				EVERLIVE_CAP_RGB_LED |
-				EVERLIVE_CAP_BITSTREAM_AUDIO |
-				EVERLIVE_CAP_FRAMEGEN |
-				EVERLIVE_CAP_EDID_PASSTHROUGH,
-		.num_input_ports = 1,
-		.ops = &kEverliveDefaultOps,
-	},
+	EVERLIVE_GENERATED_PCI_REGISTRY_ENTRIES(&kEverliveDefaultOps)
 	{
 		.vendor_id = 0x1461,
 		.device_id = 0x0057,
@@ -408,8 +349,10 @@ bool everlive_is_pci_vfio_bound(const char *pci_bdf, const char *sysfs_pci_root)
 	if (!pci_bdf || !*pci_bdf)
 		return false;
 
+	const char *env_pci = getenv("EVERLIVE_SYSFS_PCI");
 	const char *root = (sysfs_pci_root && *sysfs_pci_root) ?
-			    sysfs_pci_root : DEFAULT_PCI_SYSFS_PATH;
+			    sysfs_pci_root :
+			    ((env_pci && *env_pci) ? env_pci : DEFAULT_PCI_SYSFS_PATH);
 
 	char driver_link[PATH_MAX];
 	char target[PATH_MAX];
@@ -433,8 +376,10 @@ int everlive_detect_installed_cards(struct everlive_device *out_devices,
 	if (!out_devices || max_devices == 0)
 		return 0;
 
+	const char *env_pci = getenv("EVERLIVE_SYSFS_PCI");
 	const char *root = (sysfs_pci_root && *sysfs_pci_root) ?
-			    sysfs_pci_root : DEFAULT_PCI_SYSFS_PATH;
+			    sysfs_pci_root :
+			    ((env_pci && *env_pci) ? env_pci : DEFAULT_PCI_SYSFS_PATH);
 
 	DIR *dir = opendir(root);
 	if (!dir)

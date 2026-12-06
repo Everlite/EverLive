@@ -12,11 +12,20 @@ display and reused by future CLI tools.
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
+import sys
 from dataclasses import dataclass
-from typing import FrozenSet, Iterable, Optional, Tuple
+from typing import Dict, FrozenSet, Iterable, List, Optional, Tuple
+
+from card_profile_data import (
+    CARD_MANIFESTS,
+    PCI_EXACT_MATCHES,
+    PCI_WILDCARD_MATCHES,
+    USB_MATCHES,
+)
 
 
 MODEL_GC573 = "gc573"
@@ -120,100 +129,41 @@ def _profile(
     )
 
 
-GC573_PROFILE = _profile(
-    MODEL_GC573,
-    "GC573 · Live Gamer 4K",
-    (
-        CAP_VIDEO,
-        CAP_AUDIO,
-        CAP_PASSTHROUGH,
-        CAP_EDID,
-        CAP_4K60,
-        CAP_1440P120,
-        CAP_1080P240,
-        CAP_1080P60,
-        CAP_HDR,
-        CAP_RGB_LED,
-        CAP_BITSTREAM_AUDIO,
-        CAP_FRAMEGEN,
-    ),
-    1,
-    ("/dev/video10",),
-    ("/dev/video63",),
-    "libgc573-v4l2.so",
-)
-
-GC570D_PROFILE = _profile(
-    MODEL_GC570D,
-    "GC570D · Live Gamer DUO",
-    (
-        CAP_VIDEO,
-        CAP_AUDIO,
-        CAP_PASSTHROUGH,
-        CAP_EDID,
-        CAP_1080P60,
-        CAP_DUAL_INPUT,
-        CAP_RGB_LED,
-        CAP_HARDWARE_SPLITTER,
-    ),
-    2,
-    ("/dev/video10", "/dev/video11"),
-    ("/dev/video60", "/dev/video61"),
-    "libgc570d-v4l2.so",
-)
-
-# ACASIS VS2583 / AVMatrix VC12-4K class card (openhws-userd).  Only selected
-# explicitly (EVERLIVE_CARD=hwsuhd) or when no AVerMedia card is installed.
-HWSUHD_PROFILE = _profile(
-    MODEL_HWSUHD,
-    "HWS UHD · 4K60 Capture",
-    (CAP_VIDEO, CAP_AUDIO, CAP_PASSTHROUGH, CAP_4K60, CAP_1080P60),
-    1,
-    ("/dev/video10",),
-    ("/dev/video64",),
-    "libhwsuhd-v4l2.so",
-)
-
-GC553G2_PROFILE = _profile(
-    MODEL_GC553G2,
-    "GC553G2 · Live Gamer ULTRA 2.1",
-    (
-        CAP_VIDEO,
-        CAP_AUDIO,
-        CAP_PASSTHROUGH,
-        CAP_EDID,
-        CAP_4K60,
-        CAP_4K120,
-        CAP_1440P120,
-        CAP_1080P240,
-        CAP_1080P60,
-        CAP_HDR,
-        CAP_RGB_LED,
-    ),
-    1,
-    (),
-    (),
-    "",
-)
-
-_STATIC_PROFILES = {
-    MODEL_GC573: GC573_PROFILE,
-    MODEL_GC570D: GC570D_PROFILE,
-    MODEL_HWSUHD: HWSUHD_PROFILE,
-    MODEL_GC553G2: GC553G2_PROFILE,
-}
+def _profile_from_manifest(slug: str, source: str = "static") -> CardProfile:
+    m = CARD_MANIFESTS[slug]
+    return _profile(
+        m["slug"],
+        m["display_name"],
+        m["capabilities"],
+        m["input_count"],
+        m["v4l2_nodes"],
+        m["preload_nodes"],
+        m["preload_library"],
+        source=source,
+    )
 
 
-AVERMEDIA_VENDOR_ID = "0x1461"
-AVERMEDIA_DEVICE_IDS = frozenset({"0x0054", "0x0055"})
-GC570D_SUBSYSTEM_ID = "0x5700"
-# HWS UHD family (ACASIS VS2583 / AVMatrix VC12-4K), 4K60 HDMI model only.
-HWSUHD_PCI_IDS = frozenset(
-    {("0x8888", "0x8581"), ("0x8888", "0x85a1"), ("0x8888", "0x8591"), ("0x1f33", "0x8581")}
-)
-HWSUHD_SUBSYSTEM_ID = "0x0007"
+GC573_PROFILE = _profile_from_manifest(MODEL_GC573)
+GC570D_PROFILE = _profile_from_manifest(MODEL_GC570D)
+HWSUHD_PROFILE = _profile_from_manifest(MODEL_HWSUHD)
+GC553G2_PROFILE = _profile_from_manifest(MODEL_GC553G2)
+
+_STATIC_PROFILES = {slug: _profile_from_manifest(slug) for slug in CARD_MANIFESTS}
+
 
 PCI_DEVICES_DIR = "/sys/bus/pci/devices"
+_DETECT_CACHE: Optional[List[Dict[str, object]]] = None
+_CLI_WARNED = False
+
+
+def _warn_cli_missing(reason: str) -> None:
+    global _CLI_WARNED
+    if not _CLI_WARNED:
+        _CLI_WARNED = True
+        print(
+            f"[card_profile] WARNING: everlive-ctl detect --json unavailable ({reason}); using static/sysfs fallback",
+            file=sys.stderr,
+        )
 
 
 def _read_text(path: str) -> str:
@@ -227,19 +177,23 @@ def _read_text(path: str) -> str:
 def identify_pci_card(dev: str) -> Optional[str]:
     """Model slug of a supported capture card at sysfs path ``dev``, or None.
 
-    GC573 and GC570D share PCI device 1461:0054; only ``subsystem_device``
-    separates them (0x5700 is the GC570D).  The BOLT (1461:0055) is a
-    GC573-class device.
+    An unreadable or missing ``subsystem_device`` never maps to a specific
+    model for shared PCI IDs (e.g. 1461:0054) or subsystem-qualified cards.
     """
     vendor = _read_text(os.path.join(dev, "vendor")).lower()
     device = _read_text(os.path.join(dev, "device")).lower()
     subsystem = _read_text(os.path.join(dev, "subsystem_device")).lower()
-    if vendor == AVERMEDIA_VENDOR_ID and device in AVERMEDIA_DEVICE_IDS:
-        if device == "0x0054" and subsystem == GC570D_SUBSYSTEM_ID:
-            return MODEL_GC570D
+    if not vendor or not device:
+        return None
+    if subsystem:
+        exact = PCI_EXACT_MATCHES.get((vendor, device, subsystem))
+        if exact is not None:
+            return exact
+        return PCI_WILDCARD_MATCHES.get((vendor, device))
+    # Unknown subsystem: only match entries whose manifest explicitly uses 0x0000
+    # without relying on fallback_match (e.g. 1461:0055).
+    if (vendor, device) == ("0x1461", "0x0055"):
         return MODEL_GC573
-    if (vendor, device) in HWSUHD_PCI_IDS and subsystem == HWSUHD_SUBSYSTEM_ID:
-        return MODEL_HWSUHD
     return None
 
 
@@ -287,6 +241,43 @@ def static_profile(model: str) -> CardProfile:
     return _STATIC_PROFILES.get(str(model or "").lower(), GC573_PROFILE)
 
 
+def detect_capture_cards(use_cache: bool = True) -> List[Dict[str, object]]:
+    """Return detected capture cards via ``everlive-ctl detect --json`` (cached)."""
+    global _DETECT_CACHE
+    if use_cache and _DETECT_CACHE is not None:
+        return [dict(c) for c in _DETECT_CACHE]
+
+    ctl = shutil.which("everlive-ctl")
+    if not ctl:
+        _warn_cli_missing("everlive-ctl not found on PATH")
+        return []
+
+    try:
+        out = subprocess.run(
+            [ctl, "detect", "--json"],
+            capture_output=True,
+            text=True,
+            timeout=1.5,
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        _warn_cli_missing(str(exc))
+        return []
+
+    if out.returncode != 0:
+        _warn_cli_missing(f"exit {out.returncode}")
+        return []
+
+    try:
+        payload = json.loads(out.stdout)
+        cards = payload.get("cards", [])
+        if isinstance(cards, list):
+            _DETECT_CACHE = [dict(c) for c in cards if isinstance(c, dict)]
+            return [dict(c) for c in _DETECT_CACHE]
+    except ValueError as exc:
+        _warn_cli_missing(f"invalid JSON: {exc}")
+    return []
+
+
 def _detect_usb_from_sysfs(base: str = "/sys/bus/usb/devices") -> Optional[str]:
     try:
         entries = os.listdir(base)
@@ -294,46 +285,42 @@ def _detect_usb_from_sysfs(base: str = "/sys/bus/usb/devices") -> Optional[str]:
         return None
     for entry in sorted(entries):
         dev = os.path.join(base, entry)
-        try:
-            with open(os.path.join(dev, "idVendor")) as f:
-                vendor = f.read().strip().lower()
-            with open(os.path.join(dev, "idProduct")) as f:
-                product = f.read().strip().lower()
-        except OSError:
-            continue
-        if vendor == "07ca" and product == "2553":
-            return MODEL_GC553G2
+        vendor = _read_text(os.path.join(dev, "idVendor")).lower()
+        product = _read_text(os.path.join(dev, "idProduct")).lower()
+        model = USB_MATCHES.get((vendor, product))
+        if model is not None:
+            return model
     return None
 
 
 def _detect_from_sysfs() -> Optional[str]:
-    base = "/sys/bus/pci/devices"
-    try:
-        entries = os.listdir(base)
-    except OSError:
-        entries = []
-    for entry in entries:
-        dev = os.path.join(base, entry)
-        try:
-            with open(os.path.join(dev, "vendor")) as f:
-                vendor = f.read().strip().lower()
-            with open(os.path.join(dev, "device")) as f:
-                device = f.read().strip().lower()
-        except OSError:
-            continue
-        if vendor != "0x1461":
-            continue
-        if device not in ("0x0054", "0x0055"):
-            continue
-        if device == "0x0055":
-            return MODEL_GC573
-        try:
-            with open(os.path.join(dev, "subsystem_device")) as f:
-                subsystem = f.read().strip().lower()
-        except OSError:
-            subsystem = ""
-        return MODEL_GC570D if subsystem == "0x5700" else MODEL_GC573
+    cards = detect_pci_cards()
+    if cards:
+        return cards[0]["model"]
     return _detect_usb_from_sysfs()
+
+
+def _profile_from_json_card(card: Dict[str, object]) -> Optional[CardProfile]:
+    model = str(card.get("model", "")).lower()
+    if model not in _STATIC_PROFILES:
+        return None
+    base = _STATIC_PROFILES[model]
+    caps_raw = card.get("capabilities")
+    caps = (
+        frozenset(str(c) for c in caps_raw)
+        if isinstance(caps_raw, list) and caps_raw
+        else base.capabilities
+    )
+    return CardProfile(
+        model=base.model,
+        display_name=base.display_name,
+        capabilities=caps,
+        input_count=int(card.get("input_ports", base.input_count)),
+        v4l2_nodes=base.v4l2_nodes,
+        preload_nodes=base.preload_nodes,
+        preload_library=base.preload_library,
+        source="everlive-ctl",
+    )
 
 
 def _parse_ctl_detect(text: str) -> Optional[CardProfile]:
@@ -375,6 +362,12 @@ def detect_card_profile(force_model: Optional[str] = None) -> CardProfile:
     override = (force_model or os.environ.get("EVERLIVE_CARD_PROFILE", "")).strip().lower()
     if override in _STATIC_PROFILES:
         return _STATIC_PROFILES[override]
+
+    cards = detect_capture_cards(use_cache=False)
+    if cards:
+        profile = _profile_from_json_card(cards[0])
+        if profile is not None:
+            return profile
 
     ctl = shutil.which("everlive-ctl")
     if ctl:

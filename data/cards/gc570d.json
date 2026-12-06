@@ -1,0 +1,35 @@
+{
+  "slug": "gc570d",
+  "name": "AVerMedia Live Gamer DUO (GC570D)",
+  "display_name": "GC570D · Live Gamer DUO",
+  "bus": "pci",
+  "socket": "gc570d.sock",
+  "engine_bin": "opengc570d-userd",
+  "engine_dir": "tools/opengc570d-userd",
+  "bind_card": "gc570d",
+  "input_count": 2,
+  "v4l2_nodes": ["/dev/video10", "/dev/video11"],
+  "preload_nodes": ["/dev/video60", "/dev/video61"],
+  "preload_library": "libgc570d-v4l2.so",
+  "kernel_drivers": ["gc570d"],
+  "reset_policy": "default",
+  "capabilities": [
+    "video",
+    "audio",
+    "passthrough",
+    "edid",
+    "1080p60",
+    "dual_input",
+    "rgb_led",
+    "hardware_splitter"
+  ],
+  "pci_ids": [
+    {
+      "vendor": "0x1461",
+      "device": "0x0054",
+      "subsystem": "0x5700",
+      "name": "AVerMedia Live Gamer DUO (GC570D)",
+      "fallback_match": false
+    }
+  ]
+}

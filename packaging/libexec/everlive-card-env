@@ -1,0 +1,59 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# GENERATED FILE — DO NOT EDIT BY HAND.
+# Regenerate with: python3 tools/cards/gen.py
+#
+# Maps a card slug (or detected card from everlive-ctl detect --json) to
+# shell metadata variables for play.sh, everlive-service.sh, and installers.
+
+everlive_card_env() {
+	case "${1:-}" in
+		gc570d)
+			CARD_NAME="AVerMedia Live Gamer DUO (GC570D)"
+			CARD_BUS="pci"
+			CARD_SOCKET="gc570d.sock"
+			CARD_ENGINE_BIN="opengc570d-userd"
+			CARD_ENGINE_DIR="tools/opengc570d-userd"
+			CARD_BIND_SLUG="gc570d"
+			CARD_V4L2_PRIMARY="/dev/video10"
+			CARD_V4L2_SECONDARY="/dev/video11"
+			return 0
+			;;
+		gc573)
+			CARD_NAME="AVerMedia Live Gamer 4K (GC573)"
+			CARD_BUS="pci"
+			CARD_SOCKET="everlive.sock"
+			CARD_ENGINE_BIN="gc573_user_streamer"
+			CARD_ENGINE_DIR="tools/opengc573-userd"
+			CARD_BIND_SLUG="gc573"
+			CARD_V4L2_PRIMARY="/dev/video10"
+			CARD_V4L2_SECONDARY=""
+			return 0
+			;;
+		hwsuhd)
+			CARD_NAME="HWS UHD 4K60 Capture (VS2583)"
+			CARD_BUS="pci"
+			CARD_SOCKET="hwsuhd.sock"
+			CARD_ENGINE_BIN="hws_user_streamer"
+			CARD_ENGINE_DIR="tools/openhws-userd"
+			CARD_BIND_SLUG="hwsuhd"
+			CARD_V4L2_PRIMARY="/dev/video10"
+			CARD_V4L2_SECONDARY=""
+			return 0
+			;;
+		gc553g2)
+			CARD_NAME="AVerMedia Live Gamer ULTRA 2.1 (GC553G2)"
+			CARD_BUS="usb"
+			CARD_SOCKET="gc553g2.sock"
+			CARD_ENGINE_BIN=""
+			CARD_ENGINE_DIR=""
+			CARD_BIND_SLUG=""
+			CARD_V4L2_PRIMARY=""
+			CARD_V4L2_SECONDARY=""
+			return 0
+			;;
+		*)
+			return 1
+			;;
+	esac
+}

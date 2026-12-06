@@ -23,135 +23,93 @@ GC570D_DIR="${SCRIPT_DIR}/tools/opengc570d-userd"
 HWS_DIR="${SCRIPT_DIR}/tools/openhws-userd"
 VIEWER="${SCRIPT_DIR}/tools/everlive/everlive_viewer.py"
 
-# 0. Detect the installed capture card.  GC573 and GC570D share PCI device
-# 1461:0054; only the subsystem device ID distinguishes them.  Prefer the
-# core registry and fall back to sysfs when everlive-ctl is unavailable.
-detect_card_sysfs() {
-    local dev vendor device subsystem
-
-    CARD_MODEL=""
-    CARD_PCI=""
-    for dev in /sys/bus/pci/devices/*; do
-        [ -f "$dev/vendor" ] || continue
-        [ -f "$dev/device" ] || continue
-        vendor=$(cat "$dev/vendor" 2>/dev/null || true)
-        device=$(cat "$dev/device" 2>/dev/null || true)
-        if [ "$vendor" != "0x1461" ]; then
-            continue
-        fi
-        if [ "$device" != "0x0054" ] && [ "$device" != "0x0055" ]; then
-            continue
-        fi
-        CARD_PCI=$(basename "$dev")
-        subsystem=$(cat "$dev/subsystem_device" 2>/dev/null || true)
-        if [ "$device" = "0x0054" ] && [ "$subsystem" = "0x5700" ]; then
-            CARD_MODEL="gc570d"
-        else
-            CARD_MODEL="gc573"
-        fi
-        break
-    done
-}
-
-# HWS UHD capture card (ACASIS VS2583 class, subsystem 0x0007).  Its engine
-# is separate from the AVerMedia ones and is only auto-detected
-# when no AVerMedia card is installed.
-detect_hwsuhd_sysfs() {
-    local dev ids
-
-    for dev in /sys/bus/pci/devices/*; do
-        [ -f "$dev/subsystem_device" ] || continue
-        ids="$(cat "$dev/vendor" "$dev/device" "$dev/subsystem_device" 2>/dev/null | tr '\n' ' ')"
-        case "$ids" in
-            "0x8888 0x8581 0x0007 "|"0x8888 0x85a1 0x0007 "|"0x8888 0x8591 0x0007 "|"0x1f33 0x8581 0x0007 ")
-                CARD_MODEL="hwsuhd"
-                CARD_PCI=$(basename "$dev")
-                return 0
-                ;;
-        esac
-    done
+# 0. Detect installed capture cards through the shared core CLI (`everlive-ctl detect --json`).
+resolve_ctl_bin() {
+    if [ -x "${CORE_CTL}" ]; then
+        printf '%s\n' "${CORE_CTL}"
+        return 0
+    fi
+    if command -v everlive-ctl >/dev/null 2>&1; then
+        command -v everlive-ctl
+        return 0
+    fi
     return 1
 }
 
-# Explicit card choice, in order: EVERLIVE_CARD_PCI (the Console Hub sets it
-# when switching cards), EVERLIVE_CARD (gc573|gc570d|hwsuhd), the card chosen
-# in the Hub's card selector (card_pci in settings.json).  Without one, the
-# auto-detection below applies unchanged.
-card_model_for_bdf() {
-    local dev="/sys/bus/pci/devices/${1:-}" ids
-
-    [ -n "${1:-}" ] && [ -f "$dev/subsystem_device" ] || return 1
-    ids="$(cat "$dev/vendor" "$dev/device" "$dev/subsystem_device" 2>/dev/null | tr '\n' ' ')"
-    case "$ids" in
-        "0x1461 0x0054 0x5700 ") echo gc570d ;;
-        "0x1461 0x0054 "*|"0x1461 0x0055 "*) echo gc573 ;;
-        "0x8888 0x8581 0x0007 "|"0x8888 0x85a1 0x0007 "|"0x8888 0x8591 0x0007 "|"0x1f33 0x8581 0x0007 ") echo hwsuhd ;;
-        *) return 1 ;;
-    esac
+detect_cards_json() {
+    local ctl
+    ctl="$(resolve_ctl_bin)" || return 1
+    "${ctl}" detect --json 2>/dev/null
 }
 
-find_card_of_model() {
-    local dev bdf
-
-    for dev in /sys/bus/pci/devices/*; do
-        bdf="$(basename "$dev")"
-        if [ "$(card_model_for_bdf "$bdf" || true)" = "$1" ]; then
-            echo "$bdf"
-            return 0
-        fi
-    done
-    return 1
+query_detected_card() {
+    local mode="$1" target="${2:-}" json_out
+    json_out="$(detect_cards_json)" || return 1
+    python3 - "$mode" "$target" "$json_out" <<'PY'
+import json, sys
+mode, target, raw = sys.argv[1], sys.argv[2], sys.argv[3]
+cards = json.loads(raw).get("cards", [])
+if mode == "by_bdf":
+    for c in cards:
+        if c.get("pci") == target:
+            print(f"{c['model']}\t{c.get('pci') or ''}\t{c.get('mode') or ''}")
+            sys.exit(0)
+    sys.exit(1)
+elif mode == "by_model":
+    for c in cards:
+        if c.get("model") == target:
+            print(f"{c['model']}\t{c.get('pci') or ''}\t{c.get('mode') or ''}")
+            sys.exit(0)
+    sys.exit(1)
+elif mode == "auto":
+    for pref in ("gc573", "gc570d", "hwsuhd", "gc553g2"):
+        for c in cards:
+            if c.get("model") == pref:
+                print(f"{c['model']}\t{c.get('pci') or ''}\t{c.get('mode') or ''}")
+                sys.exit(0)
+    sys.exit(1)
+elif mode == "all_pci":
+    for c in cards:
+        if c.get("bus") == "pci" and c.get("pci"):
+            print(f"{c['model']}\t{c['pci']}")
+PY
 }
 
-use_card() {
-    local model
-
-    model="$(card_model_for_bdf "$1")" || return 1
-    CARD_MODEL="$model"
-    CARD_PCI="$1"
+use_card_row() {
+    local row="$1"
+    CARD_MODEL="${row%%	*}"
+    local rest="${row#*	}"
+    CARD_PCI="${rest%%	*}"
 }
 
 select_card_explicit() {
-    local pci saved settings="${HOME:-}/.config/everlive/settings.json"
+    local row saved settings="${HOME:-}/.config/everlive/settings.json"
 
     if [ -n "${EVERLIVE_CARD_PCI:-}" ]; then
-        use_card "${EVERLIVE_CARD_PCI}" && return 0
+        if row="$(query_detected_card by_bdf "${EVERLIVE_CARD_PCI}")"; then
+            use_card_row "$row"
+            return 0
+        fi
         echo "[!] EVERLIVE_CARD_PCI=${EVERLIVE_CARD_PCI} ist keine unterstützte Karte; automatische Erkennung." >&2
     fi
     case "${EVERLIVE_CARD:-}" in
-        gc573|gc570d|hwsuhd)
-            pci="$(find_card_of_model "${EVERLIVE_CARD}" || true)"
-            if [ -z "$pci" ]; then
+        gc573|gc570d|hwsuhd|gc553g2)
+            if ! row="$(query_detected_card by_model "${EVERLIVE_CARD}")"; then
                 echo "[!] EVERLIVE_CARD=${EVERLIVE_CARD}, aber keine solche Karte gefunden." >&2
                 exit 1
             fi
-            use_card "$pci"
+            use_card_row "$row"
             return 0
             ;;
     esac
     if [ -r "$settings" ]; then
         saved="$(sed -n 's/^[[:space:]]*"card_pci":[[:space:]]*"\([^"]*\)".*/\1/p' "$settings" | head -n 1)"
-        if [ -n "$saved" ] && use_card "$saved"; then
+        if [ -n "$saved" ] && row="$(query_detected_card by_bdf "$saved")"; then
+            use_card_row "$row"
             return 0
         fi
     fi
     return 1
-}
-
-detect_card_usb_sysfs() {
-    local dev vendor product
-
-    CARD_MODEL=""
-    for dev in /sys/bus/usb/devices/*; do
-        [ -f "$dev/idVendor" ] || continue
-        [ -f "$dev/idProduct" ] || continue
-        vendor=$(tr '[:upper:]' '[:lower:]' < "$dev/idVendor" 2>/dev/null || true)
-        product=$(tr '[:upper:]' '[:lower:]' < "$dev/idProduct" 2>/dev/null || true)
-        if [ "$vendor" = "07ca" ] && [ "$product" = "2553" ]; then
-            CARD_MODEL="gc553g2"
-            break
-        fi
-    done
 }
 
 hub_python() {
@@ -171,14 +129,13 @@ hub_python() {
 if [ "${1:-}" = "--all" ]; then
     shift
     ALL_FOUND=0
-    for dev in /sys/bus/pci/devices/*; do
-        bdf="$(basename "$dev")"
-        card_model_for_bdf "$bdf" >/dev/null || continue
+    while IFS=$'\t' read -r model bdf; do
+        [ -n "$bdf" ] || continue
         ALL_FOUND=1
-        echo "[*] Bereite $(card_model_for_bdf "$bdf") (${bdf}) vor..."
+        echo "[*] Bereite ${model} (${bdf}) vor..."
         EVERLIVE_CARD_PCI="$bdf" EVERLIVE_CARD="" "${BASH_SOURCE[0]}" --prepare-only || \
             echo "[!] Vorbereitung von ${bdf} fehlgeschlagen." >&2
-    done
+    done < <(query_detected_card all_pci || true)
     if [ "$ALL_FOUND" -eq 0 ]; then
         echo "[!] Keine unterstützte PCIe-Capture-Karte gefunden." >&2
         exit 1
@@ -189,29 +146,10 @@ fi
 
 CARD_MODEL=""
 CARD_PCI=""
-select_card_explicit || true
-if [ -z "${CARD_MODEL}" ] && [ ! -x "${CORE_CTL}" ] && command -v everlive-ctl >/dev/null 2>&1; then
-    CORE_CTL="$(command -v everlive-ctl)"
-fi
-if [ -z "${CARD_MODEL}" ] && [ -x "${CORE_CTL}" ]; then
-    DETECT_OUT="$("${CORE_CTL}" detect 2>/dev/null || true)"
-    CARD_MODEL="$(printf '%s\n' "${DETECT_OUT}" \
-        | sed -n 's/.*Model Slug:[[:space:]]*//p' | head -n 1)"
-    CARD_PCI="$(printf '%s\n' "${DETECT_OUT}" \
-        | sed -n 's/.*PCI BDF:[[:space:]]*//p' | head -n 1)"
-    case "${CARD_MODEL}" in
-        gc573|gc570d) ;;
-        *) CARD_MODEL="" ;;
-    esac
-fi
-if [ -z "${CARD_MODEL}" ]; then
-    detect_card_sysfs
-fi
-if [ -z "${CARD_MODEL}" ]; then
-    detect_hwsuhd_sysfs || true
-fi
-if [ -z "${CARD_MODEL}" ]; then
-    detect_card_usb_sysfs
+if ! select_card_explicit; then
+    if row="$(query_detected_card auto)"; then
+        use_card_row "$row"
+    fi
 fi
 CARD_MODEL="${CARD_MODEL:-gc573}"
 # The Hub opens the card prepared here.
