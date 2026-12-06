@@ -329,6 +329,7 @@ fuzz: fuzz-build
 			$(FUZZ_DIR)/regressions/$$t \
 			-max_total_time=$(FUZZ_TIME) \
 			$(FUZZ_JOBS_FLAG) \
+			-close_fd_mask=3 \
 			-artifact_prefix=$(FUZZ_DIR)/; \
 	done
 
