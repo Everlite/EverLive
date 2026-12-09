@@ -4103,10 +4103,6 @@ if HAS_QT:
             self.streamer = streamer
             self.vfio_mode = streamer.vfio_mode
             self.uvc_mode = getattr(streamer, "uvc_mode", False)
-            self._gc553_live_probe = None
-            self._gc553_live_result = {}
-            self._gc553_live_player = None
-            self._gc553_probe_after = 0.0
             self._gc553_settings = {}
             self._uvc_nvidia_probe = None
             self._uvc_nvidia_metrics = {}
@@ -10602,75 +10598,36 @@ if HAS_QT:
         def _gc553_usb_port(self) -> Optional[str]:
             return getattr(self.streamer, "hw_info", {}).get("usb_port")
 
-        def _poll_gc553_hdmi(self):
-            player = self.streamer.mpv_proc
-            if player is not self._gc553_live_player:
-                self._gc553_live_player = player
-                self._gc553_live_result = {}
-                self._gc553_probe_after = 0.0
-                self.lbl_gc553_input.setText(
-                    "Checking HDMI input…"
-                    if player
-                    else self._gc553_hdmi_label(self._gc553_settings)
-                )
-            if self._gc553_live_probe is not None:
-                worker, result, owner = self._gc553_live_probe
-                if worker.is_alive():
-                    return
-                self._gc553_live_probe = None
-                if owner is player and player is not None:
-                    settings = result.get("settings")
-                    if settings:
-                        self._gc553_settings.update(settings)
-                        self._apply_gc553_settings(settings)
-                    result.setdefault(
-                        "settings_loaded",
-                        (
-                            settings is not None
-                            or "settings_error" in result
-                            or self._gc553_live_result.get("settings_loaded", False)
-                        ),
-                    )
-                    self._gc553_live_result = result
-                    self.lbl_gc553_input.setText(self._gc553_hdmi_label(result))
-                    self.lbl_gc553_input.setToolTip(result.get("at_error", ""))
-                    self._gc553_probe_after = time.monotonic() + (
-                        15.0 if "at_error" in result else 2.0
-                    )
-            if player is None or time.monotonic() < self._gc553_probe_after:
-                return
-
-            result = {}
-            port = self._gc553_usb_port()
-            include_settings = not self._gc553_live_result.get("settings_loaded", False)
-
-            def read_hdmi():
-                try:
-                    result.update(
-                        _gc553g2_control.query_live_hdmi_status(
-                            port=port, include_settings=include_settings
-                        )
-                    )
-                except (RuntimeError, OSError) as exc:
-                    result["at_error"] = str(exc)
-
-            worker = threading.Thread(target=read_hdmi, daemon=True)
-            self._gc553_live_probe = (worker, result, player)
-            worker.start()
-
-        def _gc553_hdmi_label(self, status):
+        def _gc553_hdmi_label(self, status, *, last_check=False):
             timing = status.get("hdmi_timing")
             if timing:
                 scan = "i" if timing["interlaced"] else "p"
-                return (
+                label = (
                     f"HDMI input {timing['width']}×{timing['height']}{scan}"
                     f" @ {timing['refresh_hz']:g} Hz"
                 )
-            if status.get("hdmi_stable") is False:
-                return "No HDMI signal"
-            if status.get("at_error"):
+            elif status.get("hdmi_stable") is False:
+                label = "No HDMI signal"
+            elif status.get("at_error"):
                 return "HDMI input status unavailable"
-            return "HDMI input status unknown"
+            else:
+                return "HDMI input status unknown"
+            return f"{label} (last check)" if last_check else label
+
+        def _show_gc553_hdmi_status(self):
+            # Reading the HDMI input detaches uvcvideo (see gc553g2_control), so
+            # during playback show the last reading taken while stopped.
+            label = getattr(self, "lbl_gc553_input", None)
+            if label is None:
+                return
+            running = self.streamer.is_running
+            label.setText(self._gc553_hdmi_label(self._gc553_settings, last_check=running))
+            label.setToolTip(
+                "The HDMI input is read only while playback is stopped (Refresh Status): "
+                "the read takes the USB video away for a moment."
+                if running
+                else self._gc553_settings.get("at_error", "")
+            )
 
         def _set_uvc_presets(self, modes, selected):
             presets = {}
@@ -10696,17 +10653,9 @@ if HAS_QT:
                 self.uvc_mode and _gc553g2_control is not None and hasattr(self, "lbl_gc553_status")
             ):
                 return
-            if include_at and self.streamer.is_running:
-                self._gc553_probe_after = 0.0
-                self._gc553_live_result["settings_loaded"] = False
-                self._poll_gc553_hdmi()
-            # libusb AT reads temporarily detach uvcvideo.
-            include_at = include_at and not self.streamer.is_running
-            if include_at and self._gc553_live_probe and self._gc553_live_probe[0].is_alive():
-                self.lbl_gc553_status.setText(
-                    "Previous HDMI query still running. Try again shortly."
-                )
-                return
+            # libusb AT reads temporarily detach uvcvideo: never during playback.
+            at_skipped = include_at and self.streamer.is_running
+            include_at = include_at and not at_skipped
             try:
                 st = _gc553g2_control.query_device_status(
                     port=self._gc553_usb_port(), include_at=include_at
@@ -10741,9 +10690,9 @@ if HAS_QT:
                     st["descriptor_index"], str(st["descriptor_index"])
                 )
                 parts.append(f"USB mode {usb_mode}")
-            if not self.streamer.is_running:
-                self.lbl_gc553_input.setText(self._gc553_hdmi_label(st))
-                self.lbl_gc553_input.setToolTip(st.get("at_error", ""))
+            if at_skipped:
+                parts.append("Stop playback to read HDMI/AT status")
+            self._show_gc553_hdmi_status()
             if st.get("at_error"):
                 at_err = str(st["at_error"])
                 if "LIBUSB_ERROR_ACCESS" in at_err or "Permission" in at_err:
@@ -10782,15 +10731,6 @@ if HAS_QT:
                 return
             if self.streamer.is_running and fn is not _gc553g2_control.set_rgb_mode:
                 self.lbl_gc553_status.setText("Stop the stream before changing USB/AT settings.")
-                return
-            if (
-                fn is not _gc553g2_control.set_rgb_mode
-                and self._gc553_live_probe
-                and self._gc553_live_probe[0].is_alive()
-            ):
-                self.lbl_gc553_status.setText(
-                    "Waiting for the previous HDMI query. Try again shortly."
-                )
                 return
             try:
                 res = fn(*args, port=self._gc553_usb_port())
@@ -11005,7 +10945,7 @@ if HAS_QT:
             )
             self.lbl_hero_signal.setText(" @ ".join(filter(None, (res_clean, fps))))
             if self.uvc_mode:
-                signal = self._gc553_hdmi_label(self._gc553_live_result)
+                signal = self._gc553_hdmi_label(self._gc553_settings, last_check=True)
                 self.lbl_hero_meta.setText(f"{signal} · USB video · {info['audio']}")
                 if self.streamer.uvc_framegen:
                     fps_before_fg = info.get("filter_fps")
@@ -11151,7 +11091,7 @@ if HAS_QT:
                 self.lbl_uvc_framegen.setText(f"{fg_failure} {message}")
                 info = streamer.get_signal_info()
 
-            self._poll_gc553_hdmi()
+            self._show_gc553_hdmi_status()
             self._live = info
             self._set_audio_status(info["audio"])
             if info["locked"]:
@@ -11161,8 +11101,9 @@ if HAS_QT:
                 self.lbl_hero_signal.setText("Waiting for USB video")
             elif self.lbl_hero_signal.text() != "USB playback stopped":
                 self.lbl_hero_signal.setText("Ready for Gaming")
-            signal = self._gc553_live_result if streamer.is_running else self._gc553_settings
-            self.lbl_hero_meta.setText(self._gc553_hdmi_label(signal))
+            self.lbl_hero_meta.setText(
+                self._gc553_hdmi_label(self._gc553_settings, last_check=streamer.is_running)
+            )
             self._update_telemetry_cards()
             self._refresh_stage_overlay()
 

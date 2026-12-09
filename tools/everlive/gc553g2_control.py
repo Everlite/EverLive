@@ -334,35 +334,15 @@ def _usb_check(usb, code: int) -> int:
     return code
 
 
-class _UvcXuQuery(C.Structure):
-    _fields_ = [
-        ("unit", C.c_uint8),
-        ("selector", C.c_uint8),
-        ("query", C.c_uint8),
-        ("size", C.c_uint16),
-        ("data", C.POINTER(C.c_ubyte)),
-    ]
-
-
-# Linux _IOWR('u', 0x21, struct uvc_xu_control_query).
-_UVCIOC_CTRL_QUERY = (3 << 30) | (C.sizeof(_UvcXuQuery) << 16) | (ord("u") << 8) | 0x21
-
-
-def _query_uvc_driver(fd: int, selector: int, operation: int, content: bytes) -> bytes:
-    buf = (C.c_ubyte * len(content)).from_buffer_copy(content)
-    query = _UvcXuQuery(4, selector, operation, len(buf), buf)
-    try:
-        fcntl.ioctl(fd, _UVCIOC_CTRL_QUERY, query)
-    except OSError as exc:
-        raise RuntimeError(f"UVC extension unit query failed: {exc.strerror}") from exc
-    return bytes(buf)
-
-
+# The AT command channel is extension unit 4 of interface 0.  The unit takes
+# the output terminal as its source, so uvcvideo leaves it out of the video
+# chain and UVCIOC_CTRL_QUERY on /dev/videoN answers ENOENT.  It is reachable
+# only by control transfers while interface 0 is detached from uvcvideo (see
+# open_uvc_control), which removes the capture node: never poll it during
+# playback.
 def _read_uvc_control(usb, handle, selector: int, operation: int, length: int) -> bytes:
     if operation not in (0x81, 0x85, 0x86) or not 1 <= length <= 4096:
         raise ValueError("Only bounded UVC GET requests are allowed")
-    if usb is None:
-        return _query_uvc_driver(handle, selector, operation, bytes(length))
     buf = (C.c_ubyte * length)()
     count = _usb_check(
         usb,
@@ -376,9 +356,6 @@ def _read_uvc_control(usb, handle, selector: int, operation: int, length: int) -
 
 
 def _write_uvc_control(usb, handle, selector: int, content: bytes) -> None:
-    if usb is None:
-        _query_uvc_driver(handle, selector, 0x01, content)
-        return
     buf = (C.c_ubyte * len(content)).from_buffer_copy(content)
     count = _usb_check(
         usb,
@@ -526,29 +503,6 @@ def _read_at_settings(usb, handle) -> Dict[str, Any]:
         "hdcp_detection": bool(_read_at_reply(usb, handle, 0x76, allow_short=True)[0]),
         "hdr_to_sdr": bool(_read_at_reply(usb, handle, 0x72, allow_short=True)[0]),
     }
-
-
-def query_live_hdmi_status(
-    port: Optional[str] = None,
-    *,
-    include_settings: bool = False,
-    sys_usb: Path = SYS_USB_DEFAULT,
-    sys_video: Path = SYS_VIDEO_DEFAULT,
-) -> Dict[str, Any]:
-    """Read HDMI lock and timing through uvcvideo without detaching the driver."""
-    device = find_gc553g2_device(port=port, sys_usb=sys_usb)
-    node = find_gc553g2_video_node(device, sys_video=sys_video)
-    if not node:
-        raise RuntimeError("GC553G2 capture node unavailable")
-    with open(node, "r+b", buffering=0) as video:
-        fd = video.fileno()
-        status = _read_hdmi_status(None, fd)
-        if include_settings:
-            try:
-                status["settings"] = _read_at_settings(None, fd)
-            except (RuntimeError, OSError) as exc:
-                status["settings_error"] = str(exc)
-        return status
 
 
 def query_device_status(

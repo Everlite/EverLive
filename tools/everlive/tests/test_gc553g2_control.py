@@ -283,42 +283,7 @@ class TestGC553G2Control(unittest.TestCase):
             "30.0 FPS (before LSFG)  ·  GPU render 1.60 ms"
         )
 
-    def test_live_hdmi_status_uses_uvc_driver_without_detaching(self):
-        timing = bytearray(40)
-        struct.pack_into("<HH", timing, 6, 1440, 2560)
-        struct.pack_into("<H", timing, 14, 12000)
-        with (
-            mock.patch.object(gc553, "find_gc553g2_device"),
-            mock.patch.object(gc553, "find_gc553g2_video_node", return_value="/dev/video4"),
-            mock.patch.object(gc553, "open_uvc_control") as libusb,
-            mock.patch("builtins.open", mock.mock_open()) as node,
-            mock.patch.object(
-                gc553, "_read_at_reply", side_effect=[b"\x01\x00\x00\x00", timing]
-            ) as read,
-        ):
-            node.return_value.fileno.return_value = 42
-            status = gc553.query_live_hdmi_status()
-
-        libusb.assert_not_called()
-        read.assert_has_calls(
-            [
-                mock.call(None, 42, 0x38, allow_short=True),
-                mock.call(None, 42, 0x37, allow_short=True),
-            ]
-        )
-        self.assertTrue(status["hdmi_stable"])
-        self.assertEqual(status["hdmi_timing"]["refresh_hz"], 120.0)
-
-    def test_uvc_ioctl_packs_extension_unit_and_returns_control_bytes(self):
-        def ioctl(fd, request, query):
-            self.assertEqual((fd, request), (42, gc553._UVCIOC_CTRL_QUERY))
-            self.assertEqual((query.unit, query.selector, query.query, query.size), (4, 2, 0x85, 2))
-            query.data[0], query.data[1] = 52, 0
-
-        with mock.patch.object(gc553.fcntl, "ioctl", side_effect=ioctl):
-            self.assertEqual(gc553._read_uvc_control(None, 42, 2, 0x85, 2), b"4\x00")
-
-    def test_empty_settings_replies_preserve_live_hdmi_status(self):
+    def test_empty_settings_replies_preserve_hdmi_status(self):
         for empty_command in (0x4E, 0x56, 0x76, 0x72):
 
             def exchange(usb, handle, packet, empty_command=empty_command):
@@ -335,18 +300,74 @@ class TestGC553G2Control(unittest.TestCase):
             with (
                 self.subTest(command=hex(empty_command)),
                 mock.patch.object(gc553, "find_gc553g2_device"),
-                mock.patch.object(gc553, "find_gc553g2_video_node", return_value="/dev/video4"),
-                mock.patch("builtins.open", mock.mock_open()),
+                mock.patch.object(gc553, "read_usb_identity", return_value={"video_node": None}),
+                mock.patch.object(gc553, "open_uvc_control") as session,
                 mock.patch.object(gc553, "_exchange_at", side_effect=exchange),
                 mock.patch.object(gc553.time, "sleep"),
             ):
-                status = gc553.query_live_hdmi_status(include_settings=True)
+                session.return_value.__enter__.return_value = (None, 42)
+                status = gc553.query_device_status(include_at=True)
 
             self.assertFalse(status["hdmi_stable"])
             self.assertIsNone(status["hdmi_timing"])
-            self.assertNotIn("settings", status)
-            self.assertIn(f"AT query {empty_command:#04x}", status["settings_error"])
-            self.assertIn("Missing AT response payload", status["settings_error"])
+            self.assertNotIn("edid_mode", status)
+            self.assertIn(f"AT query {empty_command:#04x}", status["at_error"])
+            self.assertIn("Missing AT response payload", status["at_error"])
+
+    @unittest.skipUnless(everlive_viewer.HAS_QT, "PySide6 is not installed")
+    def test_hdmi_label_marks_reading_taken_before_playback(self):
+        label = everlive_viewer.MainWindow._gc553_hdmi_label
+        timing = {"width": 3840, "height": 2160, "interlaced": False, "refresh_hz": 60.0}
+        stable = {"hdmi_stable": True, "hdmi_timing": timing}
+        self.assertEqual(label(None, stable), "HDMI input 3840×2160p @ 60 Hz")
+        self.assertEqual(
+            label(None, stable, last_check=True), "HDMI input 3840×2160p @ 60 Hz (last check)"
+        )
+        self.assertEqual(
+            label(None, {"hdmi_stable": False}, last_check=True), "No HDMI signal (last check)"
+        )
+        self.assertEqual(label(None, {}, last_check=True), "HDMI input status unknown")
+        self.assertEqual(
+            label(None, {"at_error": "denied"}, last_check=True), "HDMI input status unavailable"
+        )
+
+    @unittest.skipUnless(everlive_viewer.HAS_QT, "PySide6 is not installed")
+    def test_playback_shows_last_hdmi_reading(self):
+        timing = {"width": 2560, "height": 1440, "interlaced": False, "refresh_hz": 120.0}
+        hub = SimpleNamespace(
+            streamer=SimpleNamespace(is_running=True),
+            _gc553_settings={"hdmi_stable": True, "hdmi_timing": timing},
+            lbl_gc553_input=mock.Mock(),
+        )
+        hub._gc553_hdmi_label = lambda status, **kw: everlive_viewer.MainWindow._gc553_hdmi_label(
+            hub, status, **kw
+        )
+
+        everlive_viewer.MainWindow._show_gc553_hdmi_status(hub)
+
+        hub.lbl_gc553_input.setText.assert_called_once_with(
+            "HDMI input 2560×1440p @ 120 Hz (last check)"
+        )
+        self.assertIn(
+            "only while playback is stopped", hub.lbl_gc553_input.setToolTip.call_args[0][0]
+        )
+
+    @unittest.skipUnless(everlive_viewer.HAS_QT, "PySide6 is not installed")
+    def test_refresh_during_playback_never_detaches_uvcvideo(self):
+        hub = mock.Mock(uvc_mode=True, _gc553_settings={"firmware": "1.0.10.2"})
+        hub.streamer.is_running = True
+        sysfs_only = {"video_node": "/dev/video0", "speed_mbps": 10000, "superspeed_10g": True}
+        with mock.patch.object(
+            everlive_viewer._gc553g2_control, "query_device_status", return_value=sysfs_only
+        ) as query:
+            everlive_viewer.MainWindow._refresh_gc553_status(hub)
+
+        query.assert_called_once_with(port=hub._gc553_usb_port(), include_at=False)
+        self.assertEqual(hub._gc553_settings["firmware"], "1.0.10.2")
+        self.assertIn(
+            "Stop playback to read HDMI/AT status", hub.lbl_gc553_status.setText.call_args[0][0]
+        )
+        hub._show_gc553_hdmi_status.assert_called_once_with()
 
     def test_empty_short_reply_is_retried_before_reading_setting(self):
         payload = b"\x01"
