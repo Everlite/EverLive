@@ -57,7 +57,7 @@ try:
     import service_manager
     import ui_theme
     from card_profile import detect_card_profile, identify_pci_card, CAP_EDID
-    from ui_widgets import IconButton, SegmentedControl, StatusChip, ToggleRow
+    from ui_widgets import ElidingLabel, IconButton, SegmentedControl, StatusChip, ToggleRow
     from everlive_client import (
         EverLiveIpcClient,
         probe as ipc_probe,
@@ -72,7 +72,7 @@ except ImportError:  # imported as a module from another working directory
     import service_manager
     import ui_theme
     from card_profile import detect_card_profile, identify_pci_card, CAP_EDID
-    from ui_widgets import IconButton, SegmentedControl, StatusChip, ToggleRow
+    from ui_widgets import ElidingLabel, IconButton, SegmentedControl, StatusChip, ToggleRow
     from everlive_client import (
         EverLiveIpcClient,
         probe as ipc_probe,
@@ -4657,7 +4657,7 @@ if HAS_QT:
                 "padding: 0px; font-size: 11px; font-weight: 700;"
             )
             s1_top.addWidget(self.lbl_sig_tag, 0, Qt.AlignVCenter)
-            self.lbl_hero_signal = QLabel("Ready for Gaming")
+            self.lbl_hero_signal = ElidingLabel("Ready for Gaming")
             self.lbl_hero_signal.setObjectName("heroSignal")
             s1_top.addWidget(self.lbl_hero_signal, 1)
             seg1.addLayout(s1_top)
@@ -10035,7 +10035,7 @@ if HAS_QT:
             device = self.streamer.vdev
 
             self.lbl_sig_tag.setText(
-                "● USB VIDEO" if live.get("locked") else "● WAITING" if active else "● STANDBY"
+                "● LIVE" if live.get("locked") else "● WAITING" if active else "● STANDBY"
             )
             self.lbl_kv_route.setText(f"V4L2 ({device})" if device else "USB capture")
             if not live.get("locked"):
@@ -11098,7 +11098,7 @@ if HAS_QT:
                 self._show_live(info)
                 return
             if streamer.is_running:
-                self.lbl_hero_signal.setText("Waiting for USB video")
+                self.lbl_hero_signal.setText("Waiting for video")
             elif self.lbl_hero_signal.text() != "USB playback stopped":
                 self.lbl_hero_signal.setText("Ready for Gaming")
             self.lbl_hero_meta.setText(
