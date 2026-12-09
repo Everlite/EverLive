@@ -19,6 +19,6 @@ GOTO="hwsuhd_end"
 
 LABEL="hwsuhd_bind"
 ATTR{driver_override}="vfio-pci"
-RUN+="/usr/local/libexec/hws-vfio-bind.sh --udev %k"
+RUN+="/usr/local/libexec/everlive-vfio-bind --card hwsuhd --udev %k"
 
 LABEL="hwsuhd_end"

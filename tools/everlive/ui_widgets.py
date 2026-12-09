@@ -351,6 +351,34 @@ if HAS_QT:
         def state_text(self) -> str:
             return self._text
 
+    class ElidingLabel(QLabel):
+        """Single-line label that ends text with "…" when it does not fit.
+
+        Only the painting is shortened: ``text()`` keeps the full text, so
+        callers can still compare it.
+        """
+
+        def displayed_text(self) -> str:
+            return self.fontMetrics().elidedText(
+                self.text(), Qt.ElideRight, self.contentsRect().width()
+            )
+
+        def paintEvent(self, event):  # noqa: N802
+            shown = self.displayed_text()
+            if shown == self.text():
+                super().paintEvent(event)
+                return
+            painter = QPainter(self)
+            self.style().drawItemText(
+                painter,
+                self.contentsRect(),
+                int(self.alignment()),
+                self.palette(),
+                self.isEnabled(),
+                shown,
+                self.foregroundRole(),
+            )
+
     class IconButton(QPushButton):
         """Square, borderless Font Awesome icon button."""
 

@@ -11,6 +11,11 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+/* This file defines libc LD_PRELOAD interposers (read/pread/open/...);
+ * glibc's fortify inline wrappers cannot coexist with re-exporting them. */
+#ifdef _FORTIFY_SOURCE
+#undef _FORTIFY_SOURCE
+#endif
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -33,6 +38,8 @@
 #include <sys/syscall.h>
 #include <sys/timerfd.h>
 #include <poll.h>
+
+#include "everlive_export.h"
 #include <linux/videodev2.h>
 
 #include "everlive_v4l2_state.h"
@@ -438,7 +445,7 @@ static int open_virtual_sysfs(const char *path)
 	return fd;
 }
 
-DIR *opendir(const char *name)
+EVERLIVE_API DIR *opendir(const char *name)
 {
 	init_real_funcs();
 	bool is_sysfs = is_sysfs_video_dir(name);
@@ -510,7 +517,7 @@ struct dirent *readdir(DIR *dirp)
 	return NULL;
 }
 
-int closedir(DIR *dirp)
+EVERLIVE_API int closedir(DIR *dirp)
 {
 	struct everlive_dir_track *tr;
 
@@ -545,7 +552,7 @@ static int fill_fake_video_stat(unsigned int port, struct stat *st)
 	return 0;
 }
 
-int stat(const char *path, struct stat *buf)
+EVERLIVE_API int stat(const char *path, struct stat *buf)
 {
 	init_real_funcs();
 	int port = match_virtual_video_path(path);
@@ -557,7 +564,7 @@ int stat(const char *path, struct stat *buf)
 	return real_stat(path, buf);
 }
 
-int lstat(const char *path, struct stat *buf)
+EVERLIVE_API int lstat(const char *path, struct stat *buf)
 {
 	init_real_funcs();
 	int port = match_virtual_video_path(path);
@@ -569,7 +576,7 @@ int lstat(const char *path, struct stat *buf)
 	return real_lstat(path, buf);
 }
 
-int fstat(int fd, struct stat *buf)
+EVERLIVE_API int fstat(int fd, struct stat *buf)
 {
 	struct everlive_v4l2_handle *h;
 	int ret;
@@ -590,7 +597,7 @@ int fstat(int fd, struct stat *buf)
 	}
 }
 
-int fstatat(int dirfd, const char *pathname, struct stat *buf, int flags)
+EVERLIVE_API int fstatat(int dirfd, const char *pathname, struct stat *buf, int flags)
 {
 	init_real_funcs();
 	int port = match_virtual_video_path(pathname);
@@ -602,7 +609,7 @@ int fstatat(int dirfd, const char *pathname, struct stat *buf, int flags)
 	return real_fstatat(dirfd, pathname, buf, flags);
 }
 
-int access(const char *pathname, int mode)
+EVERLIVE_API int access(const char *pathname, int mode)
 {
 	init_real_funcs();
 	if (match_virtual_video_path(pathname) >= 0)
@@ -622,7 +629,7 @@ static int open_virtual_video(unsigned int port, int flags)
 	return fd;
 }
 
-FILE *fopen(const char *pathname, const char *mode)
+EVERLIVE_API FILE *fopen(const char *pathname, const char *mode)
 {
 	FILE *file;
 	int fd;
@@ -651,7 +658,7 @@ FILE *fopen(const char *pathname, const char *mode)
 	return NULL;
 }
 
-FILE *fopen64(const char *pathname, const char *mode)
+EVERLIVE_API FILE *fopen64(const char *pathname, const char *mode)
 {
 	FILE *file;
 	int fd;
@@ -682,7 +689,7 @@ FILE *fopen64(const char *pathname, const char *mode)
 	return NULL;
 }
 
-int open(const char *pathname, int flags, ...)
+EVERLIVE_API int open(const char *pathname, int flags, ...)
 {
 	mode_t mode = 0;
 	int port;
@@ -705,7 +712,7 @@ int open(const char *pathname, int flags, ...)
 	return real_open(pathname, flags, mode);
 }
 
-int open64(const char *pathname, int flags, ...)
+EVERLIVE_API int open64(const char *pathname, int flags, ...)
 {
 	mode_t mode = 0;
 	int port;
@@ -728,7 +735,7 @@ int open64(const char *pathname, int flags, ...)
 	return real_open64(pathname, flags, mode);
 }
 
-int openat(int dirfd, const char *pathname, int flags, ...)
+EVERLIVE_API int openat(int dirfd, const char *pathname, int flags, ...)
 {
 	mode_t mode = 0;
 	int port;
@@ -751,7 +758,7 @@ int openat(int dirfd, const char *pathname, int flags, ...)
 	return real_openat(dirfd, pathname, flags, mode);
 }
 
-int openat64(int dirfd, const char *pathname, int flags, ...)
+EVERLIVE_API int openat64(int dirfd, const char *pathname, int flags, ...)
 {
 	mode_t mode = 0;
 	int port;
@@ -774,7 +781,7 @@ int openat64(int dirfd, const char *pathname, int flags, ...)
 	return real_openat64(dirfd, pathname, flags, mode);
 }
 
-int close(int fd)
+EVERLIVE_API int close(int fd)
 {
 	int ret;
 
@@ -805,7 +812,7 @@ static bool try_read_virtual_fd(int fd, void *buffer, size_t count,
 	return false;
 }
 
-ssize_t read(int fd, void *buffer, size_t count)
+EVERLIVE_API ssize_t read(int fd, void *buffer, size_t count)
 {
 	ssize_t ret;
 
@@ -817,7 +824,7 @@ ssize_t read(int fd, void *buffer, size_t count)
 	return (ssize_t)syscall(SYS_read, fd, buffer, count);
 }
 
-ssize_t __read_chk(int fd, void *buffer, size_t count, size_t buflen)
+EVERLIVE_API ssize_t __read_chk(int fd, void *buffer, size_t count, size_t buflen)
 {
 	ssize_t ret;
 
@@ -831,7 +838,7 @@ ssize_t __read_chk(int fd, void *buffer, size_t count, size_t buflen)
 	return (ssize_t)syscall(SYS_read, fd, buffer, count);
 }
 
-ssize_t pread(int fd, void *buffer, size_t count, off_t offset)
+EVERLIVE_API ssize_t pread(int fd, void *buffer, size_t count, off_t offset)
 {
 	ssize_t ret;
 
@@ -850,7 +857,7 @@ ssize_t pread(int fd, void *buffer, size_t count, off_t offset)
 #endif
 }
 
-ssize_t __pread_chk(int fd, void *buffer, size_t count, off_t offset,
+EVERLIVE_API ssize_t __pread_chk(int fd, void *buffer, size_t count, off_t offset,
 		    size_t buflen)
 {
 	ssize_t ret;
@@ -872,7 +879,7 @@ ssize_t __pread_chk(int fd, void *buffer, size_t count, off_t offset,
 #endif
 }
 
-ssize_t __pread64_chk(int fd, void *buffer, size_t count, off64_t offset,
+EVERLIVE_API ssize_t __pread64_chk(int fd, void *buffer, size_t count, off64_t offset,
 		      size_t buflen)
 {
 	ssize_t ret;
@@ -897,12 +904,12 @@ ssize_t __pread64_chk(int fd, void *buffer, size_t count, off64_t offset,
 #endif
 }
 
-ssize_t pread64(int fd, void *buffer, size_t count, off64_t offset)
+EVERLIVE_API ssize_t pread64(int fd, void *buffer, size_t count, off64_t offset)
 {
 	return pread(fd, buffer, count, (off_t)offset);
 }
 
-int ioctl(int fd, unsigned long request, ...)
+EVERLIVE_API int ioctl(int fd, unsigned long request, ...)
 {
 	struct everlive_v4l2_handle *h;
 	void *arg;
@@ -925,7 +932,7 @@ int ioctl(int fd, unsigned long request, ...)
 	return ret;
 }
 
-void *mmap(void *addr, size_t length, int prot, int flags, int fd, off_t offset)
+EVERLIVE_API void *mmap(void *addr, size_t length, int prot, int flags, int fd, off_t offset)
 {
 	void *p;
 	bool owned = false;
@@ -949,12 +956,12 @@ void *mmap(void *addr, size_t length, int prot, int flags, int fd, off_t offset)
 	return real_mmap(addr, length, prot, flags, fd, offset);
 }
 
-void *mmap64(void *addr, size_t length, int prot, int flags, int fd, off_t offset)
+EVERLIVE_API void *mmap64(void *addr, size_t length, int prot, int flags, int fd, off_t offset)
 {
 	return mmap(addr, length, prot, flags, fd, offset);
 }
 
-int munmap(void *addr, size_t length)
+EVERLIVE_API int munmap(void *addr, size_t length)
 {
 	init_real_funcs();
 	if (everlive_v4l2_open_count() > 0) {
@@ -975,7 +982,7 @@ int munmap(void *addr, size_t length)
  * libv4l2.so.0 wrapper interceptors (required for OBS Studio linux-v4l2)
  * ========================================================================= */
 
-int v4l2_open(const char *file, int oflag, ...)
+EVERLIVE_API int v4l2_open(const char *file, int oflag, ...)
 {
 	mode_t mode = 0;
 	int port;
@@ -996,7 +1003,7 @@ int v4l2_open(const char *file, int oflag, ...)
 	return real_open(file, oflag, mode);
 }
 
-int v4l2_fd_open(int fd, int v4l2_flags)
+EVERLIVE_API int v4l2_fd_open(int fd, int v4l2_flags)
 {
 	int ret;
 
@@ -1011,7 +1018,7 @@ int v4l2_fd_open(int fd, int v4l2_flags)
 	return fd;
 }
 
-int v4l2_close(int fd)
+EVERLIVE_API int v4l2_close(int fd)
 {
 	int ret;
 
@@ -1028,7 +1035,7 @@ int v4l2_close(int fd)
 	return real_close(fd);
 }
 
-int v4l2_dup(int fd)
+EVERLIVE_API int v4l2_dup(int fd)
 {
 	int newfd;
 	int saved_errno;
@@ -1059,7 +1066,7 @@ int v4l2_dup(int fd)
 	return newfd;
 }
 
-int v4l2_ioctl(int fd, unsigned long int request, ...)
+EVERLIVE_API int v4l2_ioctl(int fd, unsigned long int request, ...)
 {
 	struct everlive_v4l2_handle *h;
 	void *arg;
@@ -1084,7 +1091,7 @@ int v4l2_ioctl(int fd, unsigned long int request, ...)
 	return real_ioctl(fd, request, arg);
 }
 
-ssize_t v4l2_read(int fd, void *buffer, size_t n)
+EVERLIVE_API ssize_t v4l2_read(int fd, void *buffer, size_t n)
 {
 	ssize_t ret;
 
@@ -1103,7 +1110,7 @@ ssize_t v4l2_read(int fd, void *buffer, size_t n)
 	return ret;
 }
 
-void *v4l2_mmap(void *start, size_t length, int prot, int flags, int fd,
+EVERLIVE_API void *v4l2_mmap(void *start, size_t length, int prot, int flags, int fd,
 		int64_t offset)
 {
 	void *p;
@@ -1131,7 +1138,7 @@ void *v4l2_mmap(void *start, size_t length, int prot, int flags, int fd,
 	return real_mmap(start, length, prot, flags, fd, (off_t)offset);
 }
 
-int v4l2_munmap(void *_start, size_t length)
+EVERLIVE_API int v4l2_munmap(void *_start, size_t length)
 {
 	bool ours;
 
@@ -1153,92 +1160,92 @@ struct dirent64 *readdir64(DIR *dirp)
 	return (struct dirent64 *)readdir(dirp);
 }
 
-int stat64(const char *path, struct stat64 *buf)
+EVERLIVE_API int stat64(const char *path, struct stat64 *buf)
 {
 	return stat(path, (struct stat *)buf);
 }
 
-int lstat64(const char *path, struct stat64 *buf)
+EVERLIVE_API int lstat64(const char *path, struct stat64 *buf)
 {
 	return lstat(path, (struct stat *)buf);
 }
 
-int fstat64(int fd, struct stat64 *buf)
+EVERLIVE_API int fstat64(int fd, struct stat64 *buf)
 {
 	return fstat(fd, (struct stat *)buf);
 }
 
-int fstatat64(int dirfd, const char *pathname, struct stat64 *buf, int flags)
+EVERLIVE_API int fstatat64(int dirfd, const char *pathname, struct stat64 *buf, int flags)
 {
 	return fstatat(dirfd, pathname, (struct stat *)buf, flags);
 }
 
-int __xstat(int ver, const char *path, struct stat *buf)
+EVERLIVE_API int __xstat(int ver, const char *path, struct stat *buf)
 {
 	(void)ver;
 	return stat(path, buf);
 }
 
-int __xstat64(int ver, const char *path, struct stat64 *buf)
+EVERLIVE_API int __xstat64(int ver, const char *path, struct stat64 *buf)
 {
 	(void)ver;
 	return stat(path, (struct stat *)buf);
 }
 
-int __lxstat(int ver, const char *path, struct stat *buf)
+EVERLIVE_API int __lxstat(int ver, const char *path, struct stat *buf)
 {
 	(void)ver;
 	return lstat(path, buf);
 }
 
-int __lxstat64(int ver, const char *path, struct stat64 *buf)
+EVERLIVE_API int __lxstat64(int ver, const char *path, struct stat64 *buf)
 {
 	(void)ver;
 	return lstat(path, (struct stat *)buf);
 }
 
-int __fxstat(int ver, int fd, struct stat *buf)
+EVERLIVE_API int __fxstat(int ver, int fd, struct stat *buf)
 {
 	(void)ver;
 	return fstat(fd, buf);
 }
 
-int __fxstat64(int ver, int fd, struct stat64 *buf)
+EVERLIVE_API int __fxstat64(int ver, int fd, struct stat64 *buf)
 {
 	(void)ver;
 	return fstat(fd, (struct stat *)buf);
 }
 
-int __fxstatat(int ver, int dirfd, const char *pathname, struct stat *buf,
+EVERLIVE_API int __fxstatat(int ver, int dirfd, const char *pathname, struct stat *buf,
 	       int flags)
 {
 	(void)ver;
 	return fstatat(dirfd, pathname, buf, flags);
 }
 
-int __fxstatat64(int ver, int dirfd, const char *pathname,
+EVERLIVE_API int __fxstatat64(int ver, int dirfd, const char *pathname,
 		 struct stat64 *buf, int flags)
 {
 	(void)ver;
 	return fstatat(dirfd, pathname, (struct stat *)buf, flags);
 }
 
-int __open_2(const char *pathname, int flags)
+EVERLIVE_API int __open_2(const char *pathname, int flags)
 {
 	return open(pathname, flags);
 }
 
-int __open64_2(const char *pathname, int flags)
+EVERLIVE_API int __open64_2(const char *pathname, int flags)
 {
 	return open64(pathname, flags);
 }
 
-int __openat_2(int dirfd, const char *pathname, int flags)
+EVERLIVE_API int __openat_2(int dirfd, const char *pathname, int flags)
 {
 	return openat(dirfd, pathname, flags);
 }
 
-int __openat64_2(int dirfd, const char *pathname, int flags)
+EVERLIVE_API int __openat64_2(int dirfd, const char *pathname, int flags)
 {
 	return openat64(dirfd, pathname, flags);
 }

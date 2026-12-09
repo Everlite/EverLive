@@ -15,6 +15,8 @@
 #ifndef EVERLIVE_IPC_H
 #define EVERLIVE_IPC_H
 
+
+#include "everlive_export.h"
 #include <stdbool.h>
 #include <stddef.h>
 #include <sys/types.h>
@@ -36,13 +38,13 @@ extern "C" {
  * directory is missing, -ELOOP for a symlink, -ENOTDIR for a non-directory,
  * -EACCES for a foreign or permissive directory, or another negative errno.
  */
-int everlive_ipc_runtime_dir(char *buf, size_t size);
+EVERLIVE_API int everlive_ipc_runtime_dir(char *buf, size_t size);
 
 /*
  * Same as runtime_dir(), but create the fallback directory when missing.
  * Returns the validated path in @buf.
  */
-int everlive_ipc_prepare_runtime_dir(char *buf, size_t size);
+EVERLIVE_API int everlive_ipc_prepare_runtime_dir(char *buf, size_t size);
 
 /*
  * Engine-specific subdirectory:
@@ -53,7 +55,7 @@ int everlive_ipc_prepare_runtime_dir(char *buf, size_t size);
  * The pure resolver validates an existing directory but allows it to be
  * missing.  prepare_runtime_subdir() creates and validates it.
  */
-int everlive_ipc_runtime_subdir(const char *name, char *buf, size_t size);
+EVERLIVE_API int everlive_ipc_runtime_subdir(const char *name, char *buf, size_t size);
 int everlive_ipc_prepare_runtime_subdir(const char *name, char *buf,
 					size_t size);
 
@@ -66,7 +68,7 @@ int everlive_ipc_prepare_runtime_subdir(const char *name, char *buf,
  *
  * Returns 0, -EINVAL on bad arguments, or -ENAMETOOLONG when it does not fit.
  */
-int everlive_ipc_resolve_socket_path(char *buf, size_t size,
+EVERLIVE_API int everlive_ipc_resolve_socket_path(char *buf, size_t size,
 				     const char *override_path);
 
 /*
@@ -74,7 +76,7 @@ int everlive_ipc_resolve_socket_path(char *buf, size_t size,
  * runtime directories are validated as private; explicit override paths are
  * operator-controlled and only have a missing parent created 0700.
  */
-int everlive_ipc_prepare_socket_path(char *buf, size_t size,
+EVERLIVE_API int everlive_ipc_prepare_socket_path(char *buf, size_t size,
 				     const char *override_path);
 
 /*
@@ -83,32 +85,32 @@ int everlive_ipc_prepare_socket_path(char *buf, size_t size,
  * Returns 0, -EADDRINUSE when another process owns the lock, or another
  * negative errno.
  */
-int everlive_ipc_acquire_socket_lock(const char *socket_path, int *lock_fd);
+EVERLIVE_API int everlive_ipc_acquire_socket_lock(const char *socket_path, int *lock_fd);
 
 /*
  * Read SO_PEERCRED from a connected Unix socket.  Either output pointer may be
  * NULL.  Returns 0 or a negative errno.
  */
-int everlive_ipc_peer_identity(int fd, uid_t *uid, pid_t *pid);
+EVERLIVE_API int everlive_ipc_peer_identity(int fd, uid_t *uid, pid_t *pid);
 
 /*
  * True only when EVERLIVE_DEBUG_CONTROL=1.  This is intended for the daemon's
  * environment, not the client's.
  */
-bool everlive_ipc_debug_control_enabled(void);
+EVERLIVE_API bool everlive_ipc_debug_control_enabled(void);
 
 /*
  * True for errors that mean the runtime directory is unsafe or misconfigured
  * (-EACCES, -EPERM, -ELOOP, -ENOTDIR, -ENOENT).  Engine startup should treat
  * these as fatal rather than continuing without a control socket.
  */
-bool everlive_ipc_is_security_error(int err);
+EVERLIVE_API bool everlive_ipc_is_security_error(int err);
 
 /*
  * Format an actionable diagnostic for a failed runtime-dir operation.
  * Returns 0, or -EINVAL for bad arguments / formatting failure.
  */
-int everlive_ipc_describe_error(int err, const char *path, char *buf,
+EVERLIVE_API int everlive_ipc_describe_error(int err, const char *path, char *buf,
 				size_t size);
 
 #ifdef __cplusplus

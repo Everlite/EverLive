@@ -1,12 +1,21 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# EverLive - One-Click Launcher for Console Gaming Suite (v2.0.3)
+# EverLive - One-Click Launcher for Console Gaming Suite
 # 100% Blob-Free Userspace VFIO Engine for AVerMedia Live Gamer 4K (GC573)
 # and Live Gamer DUO (GC570D)
 # ==============================================================================
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+if [ "${1:-}" = "--version" ] || [ "${1:-}" = "-V" ]; then
+    EVERLIVE_VER="unknown"
+    if [ -r "${SCRIPT_DIR}/VERSION" ]; then
+        EVERLIVE_VER="$(tr -d '[:space:]' < "${SCRIPT_DIR}/VERSION")"
+    fi
+    printf 'EverLive %s\n' "${EVERLIVE_VER}"
+    exit 0
+fi
 CORE_DIR="${SCRIPT_DIR}/tools/libeverlive-core"
 CORE_CTL="${CORE_DIR}/everlive-ctl"
 GC573_DIR="${SCRIPT_DIR}/tools/opengc573-userd"
@@ -14,92 +23,48 @@ GC570D_DIR="${SCRIPT_DIR}/tools/opengc570d-userd"
 HWS_DIR="${SCRIPT_DIR}/tools/openhws-userd"
 VIEWER="${SCRIPT_DIR}/tools/everlive/everlive_viewer.py"
 
-# 0. Detect the installed capture card.  GC573 and GC570D share PCI device
-# 1461:0054; only the subsystem device ID distinguishes them.  Prefer the
-# core registry and fall back to sysfs when everlive-ctl is unavailable.
-detect_card_sysfs() {
-    local dev vendor device subsystem
-
-    CARD_MODEL=""
-    CARD_PCI=""
-    for dev in /sys/bus/pci/devices/*; do
-        [ -f "$dev/vendor" ] || continue
-        [ -f "$dev/device" ] || continue
-        vendor=$(cat "$dev/vendor" 2>/dev/null || true)
-        device=$(cat "$dev/device" 2>/dev/null || true)
-        if [ "$vendor" != "0x1461" ]; then
-            continue
-        fi
-        if [ "$device" != "0x0054" ] && [ "$device" != "0x0055" ]; then
-            continue
-        fi
-        CARD_PCI=$(basename "$dev")
-        subsystem=$(cat "$dev/subsystem_device" 2>/dev/null || true)
-        if [ "$device" = "0x0054" ] && [ "$subsystem" = "0x5700" ]; then
-            CARD_MODEL="gc570d"
-        else
-            CARD_MODEL="gc573"
-        fi
+# 0. Detect the installed capture card via generated everlive-card-env helper
+#    (prefers everlive-ctl detect --json, with manifest-derived sysfs fallback).
+CARD_ENV_SH=""
+for cand in \
+    "${SCRIPT_DIR}/packaging/libexec/everlive-card-env" \
+    "/usr/local/libexec/everlive-card-env" \
+    "/usr/libexec/everlive-card-env"; do
+    if [ -r "${cand}" ]; then
+        CARD_ENV_SH="${cand}"
         break
-    done
-}
+    fi
+done
+if [ -z "${CARD_ENV_SH}" ]; then
+    echo "[!] play.sh: everlive-card-env not found." >&2
+    exit 1
+fi
+# shellcheck source=/dev/null
+. "${CARD_ENV_SH}"
 
-# HWS UHD capture card (ACASIS VS2583 class, subsystem 0x0007).  Its engine
-# is separate from the AVerMedia ones and is only auto-detected
-# when no AVerMedia card is installed.
-detect_hwsuhd_sysfs() {
-    local dev ids
-
-    for dev in /sys/bus/pci/devices/*; do
-        [ -f "$dev/subsystem_device" ] || continue
-        ids="$(cat "$dev/vendor" "$dev/device" "$dev/subsystem_device" 2>/dev/null | tr '\n' ' ')"
-        case "$ids" in
-            "0x8888 0x8581 0x0007 "|"0x8888 0x85a1 0x0007 "|"0x8888 0x8591 0x0007 "|"0x1f33 0x8581 0x0007 ")
-                CARD_MODEL="hwsuhd"
-                CARD_PCI=$(basename "$dev")
-                return 0
-                ;;
-        esac
-    done
-    return 1
-}
-
-# Explicit card choice, in order: EVERLIVE_CARD_PCI (the Console Hub sets it
-# when switching cards), EVERLIVE_CARD (gc573|gc570d|hwsuhd), the card chosen
-# in the Hub's card selector (card_pci in settings.json).  Without one, the
-# auto-detection below applies unchanged.
-card_model_for_bdf() {
-    local dev="/sys/bus/pci/devices/${1:-}" ids
-
-    [ -n "${1:-}" ] && [ -f "$dev/subsystem_device" ] || return 1
-    ids="$(cat "$dev/vendor" "$dev/device" "$dev/subsystem_device" 2>/dev/null | tr '\n' ' ')"
-    case "$ids" in
-        "0x1461 0x0054 0x5700 ") echo gc570d ;;
-        "0x1461 0x0054 "*|"0x1461 0x0055 "*) echo gc573 ;;
-        "0x8888 0x8581 0x0007 "|"0x8888 0x85a1 0x0007 "|"0x8888 0x8591 0x0007 "|"0x1f33 0x8581 0x0007 ") echo hwsuhd ;;
-        *) return 1 ;;
-    esac
-}
-
-find_card_of_model() {
-    local dev bdf
-
-    for dev in /sys/bus/pci/devices/*; do
-        bdf="$(basename "$dev")"
-        if [ "$(card_model_for_bdf "$bdf" || true)" = "$1" ]; then
-            echo "$bdf"
-            return 0
-        fi
-    done
-    return 1
-}
-
+# Cards are addressed by PCI BDF, or as usb:<sysfs port> (e.g. usb:3-1) for
+# USB cards such as the GC553G2; the Console Hub uses the same form.
 use_card() {
     local model
 
-    model="$(card_model_for_bdf "$1")" || return 1
+    if [[ "$1" =~ ^usb:([0-9]+-[0-9]+(\.[0-9]+)*)$ ]]; then
+        model="$(everlive_card_model_for_usb "/sys/bus/usb/devices/${BASH_REMATCH[1]}")" || return 1
+    else
+        model="$(everlive_card_model_for_bdf "$1")" || return 1
+    fi
     CARD_MODEL="$model"
     CARD_PCI="$1"
+}
+
+find_usb_card_of_model() {
+    local dev
+
+    for dev in /sys/bus/usb/devices/*; do
+        [ "$(everlive_card_model_for_usb "$dev" || true)" = "$1" ] || continue
+        echo "usb:$(basename "$dev")"
+        return 0
+    done
+    return 1
 }
 
 select_card_explicit() {
@@ -110,8 +75,9 @@ select_card_explicit() {
         echo "[!] EVERLIVE_CARD_PCI=${EVERLIVE_CARD_PCI} ist keine unterstützte Karte; automatische Erkennung." >&2
     fi
     case "${EVERLIVE_CARD:-}" in
-        gc573|gc570d|hwsuhd)
-            pci="$(find_card_of_model "${EVERLIVE_CARD}" || true)"
+        gc573|gc570d|hwsuhd|gc553g2)
+            pci="$(everlive_find_card_of_model "${EVERLIVE_CARD}" ||
+                find_usb_card_of_model "${EVERLIVE_CARD}" || true)"
             if [ -z "$pci" ]; then
                 echo "[!] EVERLIVE_CARD=${EVERLIVE_CARD}, aber keine solche Karte gefunden." >&2
                 exit 1
@@ -127,22 +93,6 @@ select_card_explicit() {
         fi
     fi
     return 1
-}
-
-detect_card_usb_sysfs() {
-    local dev vendor product
-
-    CARD_MODEL=""
-    for dev in /sys/bus/usb/devices/*; do
-        [ -f "$dev/idVendor" ] || continue
-        [ -f "$dev/idProduct" ] || continue
-        vendor=$(tr '[:upper:]' '[:lower:]' < "$dev/idVendor" 2>/dev/null || true)
-        product=$(tr '[:upper:]' '[:lower:]' < "$dev/idProduct" 2>/dev/null || true)
-        if [ "$vendor" = "07ca" ] && [ "$product" = "2553" ]; then
-            CARD_MODEL="gc553g2"
-            break
-        fi
-    done
 }
 
 hub_python() {
@@ -164,9 +114,9 @@ if [ "${1:-}" = "--all" ]; then
     ALL_FOUND=0
     for dev in /sys/bus/pci/devices/*; do
         bdf="$(basename "$dev")"
-        card_model_for_bdf "$bdf" >/dev/null || continue
+        everlive_card_model_for_bdf "$bdf" >/dev/null || continue
         ALL_FOUND=1
-        echo "[*] Bereite $(card_model_for_bdf "$bdf") (${bdf}) vor..."
+        echo "[*] Bereite $(everlive_card_model_for_bdf "$bdf") (${bdf}) vor..."
         EVERLIVE_CARD_PCI="$bdf" EVERLIVE_CARD="" "${BASH_SOURCE[0]}" --prepare-only || \
             echo "[!] Vorbereitung von ${bdf} fehlgeschlagen." >&2
     done
@@ -184,25 +134,13 @@ select_card_explicit || true
 if [ -z "${CARD_MODEL}" ] && [ ! -x "${CORE_CTL}" ] && command -v everlive-ctl >/dev/null 2>&1; then
     CORE_CTL="$(command -v everlive-ctl)"
 fi
-if [ -z "${CARD_MODEL}" ] && [ -x "${CORE_CTL}" ]; then
-    DETECT_OUT="$("${CORE_CTL}" detect 2>/dev/null || true)"
-    CARD_MODEL="$(printf '%s\n' "${DETECT_OUT}" \
-        | sed -n 's/.*Model Slug:[[:space:]]*//p' | head -n 1)"
-    CARD_PCI="$(printf '%s\n' "${DETECT_OUT}" \
-        | sed -n 's/.*PCI BDF:[[:space:]]*//p' | head -n 1)"
-    case "${CARD_MODEL}" in
-        gc573|gc570d) ;;
-        *) CARD_MODEL="" ;;
-    esac
-fi
 if [ -z "${CARD_MODEL}" ]; then
-    detect_card_sysfs
+    everlive_detect_primary_card "${CORE_CTL}" || true
 fi
-if [ -z "${CARD_MODEL}" ]; then
-    detect_hwsuhd_sysfs || true
-fi
-if [ -z "${CARD_MODEL}" ]; then
-    detect_card_usb_sysfs
+# everlive-card-env leaves CARD_PCI empty for USB cards; pass the port on so
+# the Hub opens the card detected here.
+if [ -n "${CARD_MODEL}" ] && [ -z "${CARD_PCI}" ]; then
+    CARD_PCI="$(find_usb_card_of_model "${CARD_MODEL}" || true)"
 fi
 CARD_MODEL="${CARD_MODEL:-gc573}"
 # The Hub opens the card prepared here.
@@ -242,19 +180,31 @@ if [ ! -x "${STREAMER_BIN}" ]; then
         STREAMER_BIN="$(command -v gc573_user_streamer)"
     fi
 fi
-if [ ! -x "${BIND_SCRIPT}" ]; then
+BIND_SCRIPT=""
+for cand in "${SCRIPT_DIR}/packaging/libexec/everlive-vfio-bind" \
+            /usr/local/libexec/everlive-vfio-bind \
+            /usr/libexec/everlive-vfio-bind; do
+    [ -x "$cand" ] && BIND_SCRIPT="$cand" && break
+done
+BIND_NEEDS_CARD=1
+if [ -z "${BIND_SCRIPT}" ]; then
+    BIND_NEEDS_CARD=0
     if [ "$CARD_MODEL" = "gc570d" ]; then
-        for cand in /usr/local/libexec/gc570d-vfio-bind.sh \
+        for cand in "${USERD_DIR}/gc570d-vfio-bind.sh" \
+                    /usr/local/libexec/gc570d-vfio-bind.sh \
                     /usr/libexec/gc570d-vfio-bind.sh \
                     "$(command -v gc570d-vfio-bind.sh 2>/dev/null || true)"; do
             [ -n "$cand" ] && [ -x "$cand" ] && BIND_SCRIPT="$cand" && break
         done
     elif [ "$CARD_MODEL" = "hwsuhd" ]; then
-        for cand in /usr/local/libexec/hws-vfio-bind.sh /usr/libexec/hws-vfio-bind.sh; do
+        for cand in "${USERD_DIR}/hws-vfio-bind.sh" \
+                    /usr/local/libexec/hws-vfio-bind.sh \
+                    /usr/libexec/hws-vfio-bind.sh; do
             [ -x "$cand" ] && BIND_SCRIPT="$cand" && break
         done
     else
-        for cand in /usr/local/libexec/vfio_pci_bind.sh \
+        for cand in "${USERD_DIR}/vfio_pci_bind.sh" \
+                    /usr/local/libexec/vfio_pci_bind.sh \
                     /usr/libexec/vfio_pci_bind.sh \
                     "$(command -v vfio_pci_bind.sh 2>/dev/null || true)"; do
             [ -n "$cand" ] && [ -x "$cand" ] && BIND_SCRIPT="$cand" && break
@@ -312,6 +262,7 @@ if [ -n "$CARD_PCI" ] && [ "$IS_VFIO" -eq 0 ]; then
             echo "[!] GC573 ist noch nicht an vfio-pci gebunden. Binde an Userspace-Treiber..."
         fi
         BIND_ARGS=(--bind)
+        [ "$BIND_NEEDS_CARD" -eq 1 ] && BIND_ARGS=(--card "$CARD_MODEL" --bind)
         [ -n "$CARD_PCI" ] && BIND_ARGS+=(--bdf "$CARD_PCI")
         if [ "$EUID" -ne 0 ]; then
             if command -v pkexec >/dev/null 2>&1 && [ ! -t 0 ]; then
@@ -523,23 +474,18 @@ if [ "$WANT_V4L2" -eq 1 ]; then
 fi
 
 # 4. Direct CLI passthrough: if --cli or streamer-specific flags are passed (without --tray), launch streamer directly.
-# The GC570D daemon defaults to headless, so add --sdl unless the caller
-# explicitly asked for headless/studio mode.
+# All engines default to the SDL2 window unless --headless/--studio is passed;
+# GC570D also receives --v4l2-2 when a second loopback node is configured.
 streamer_exec() {
     local -a extra=()
     if [ "$CARD_MODEL" = "gc570d" ]; then
-        local headless=0 has_sdl=0 has_v4l2_2=0
+        local has_v4l2_2=0
         local a
         for a in "$@"; do
             case "$a" in
-                --headless|--studio|-s) headless=1 ;;
-                --sdl) has_sdl=1 ;;
                 --v4l2-2|--v4l2-2=*|--loopback-2|--loopback-2=*) has_v4l2_2=1 ;;
             esac
         done
-        if [ "$headless" -eq 0 ] && [ "$has_sdl" -eq 0 ]; then
-            extra+=(--sdl)
-        fi
         if [ "$WANT_V4L2" -eq 1 ] && [ "$has_v4l2_2" -eq 0 ] && [ -n "${V4L2_DEV_2:-}" ] && [ -e "$V4L2_DEV_2" ]; then
             extra+=(--v4l2-2 "$V4L2_DEV_2")
         fi
@@ -565,10 +511,10 @@ done
 if [ "$HAS_TRAY" -eq 0 ]; then
     for arg in "$@"; do
         case "$arg" in
-            --aspect|--aspect=*|--scale|--scale=*|--integer-scale|--edid|--edid=*|--v4l2|--loopback|--headless|--v4l2-2|--loopback-2|--v4l2=*|--loopback=*|--v4l2-2=*|--loopback-2=*|--osd|--no-osd|--osd-pos|--osd-pos=*)
+            --aspect|--aspect=*|--scale|--scale=*|--integer-scale|--edid|--edid=*|--v4l2|--loopback|--headless|--sdl|--v4l2-2|--loopback-2|--v4l2=*|--loopback=*|--v4l2-2=*|--loopback-2=*|--osd|--no-osd|--osd-pos|--osd-pos=*)
                 streamer_exec "$@"
                 ;;
-            --sdl|--port|--port=*|--pip|--studio|-s|--copy-edid|--no-auto-hdmi1)
+            --port|--port=*|--pip|--studio|-s|--copy-edid|--no-auto-hdmi1)
                 if [ "$CARD_MODEL" = "gc570d" ]; then
                     streamer_exec "$@"
                 fi

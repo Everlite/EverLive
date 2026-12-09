@@ -6,7 +6,7 @@
 #ifndef GC573_USER_IT6805_H
 #define GC573_USER_IT6805_H
 
-#include "gc573-user-compat.h"
+#include "everlive_compat.h"
 #include <stdbool.h>
 
 /* AVI InfoFrame colour space (IT6805 bank 2, byte 1 bits 6:5). */

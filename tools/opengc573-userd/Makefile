@@ -8,19 +8,22 @@
 CC ?= gcc
 PKG_CONFIG ?= pkg-config
 DEPFLAGS := -MMD -MP
+EVERLIVE_VERSION := $(shell tr -d '[:space:]' < ../../VERSION 2>/dev/null || echo 2.1.0)
 
 # Flags every translation unit needs.  $(CFLAGS) comes first so callers can
 # override the optimisation level, and STRICT=1 adds -Werror for lint builds
 # without breaking normal builds on newer compilers.
 CFLAGS ?= -O2 -g
+FORTIFY_CFLAGS := $(if $(filter -O0 -fsanitize=%,$(CFLAGS)),,-U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3)
 # P2-3 / #103: callback and V4L2-style parameters are unused by design.
 WARN_CFLAGS := -Wall -Wextra -Wno-unused-parameter
 ifeq ($(STRICT),1)
 WARN_CFLAGS += -Werror
 endif
-BASE_CFLAGS := $(CFLAGS) $(WARN_CFLAGS) -std=gnu11 -D_GNU_SOURCE
+BASE_CFLAGS := $(CFLAGS) $(FORTIFY_CFLAGS) $(WARN_CFLAGS) -std=gnu11 -D_GNU_SOURCE -DEVERLIVE_VERSION='"$(EVERLIVE_VERSION)"' \
+	-DEVERLIVE_COMPAT_LOG_PREFIX='"GC573-USER"'
 BASE_CFLAGS += -Isrc -I../libeverlive-core -I../libeverlive-core/osd
-override LDFLAGS += -pthread
+override LDFLAGS += -pthread -Wl,-z,relro,-z,now
 
 SDL_CFLAGS := $(shell $(PKG_CONFIG) --cflags sdl2 2>/dev/null)
 SDL_LIBS   := $(shell $(PKG_CONFIG) --libs sdl2 2>/dev/null)
@@ -37,10 +40,10 @@ CORE_LIB := ../libeverlive-core/libeverlive_core.a
 CORE_V4L2_DIR := ../libeverlive-core/v4l2
 OSD_DIR := ../libeverlive-core/osd
 OSD_OBJ := $(OSD_DIR)/everlive_osd-gc573.o
+AUDIO_TAP_OBJ := ../libeverlive-core/everlive_audio_tap-gc573.o
 
 # Hardware / register layer: no SDL, no FFmpeg, no PipeWire.
 HW_OBJS := \
-	src/gc573_vfio.o \
 	src/gc573_user_i2c.o \
 	src/gc573_user_hw.o \
 	src/gc573_user_edid.o \
@@ -50,14 +53,11 @@ HW_OBJS := \
 
 # Capture / presentation pipeline.
 STREAM_OBJS := \
-	src/gc573_user_log.o \
 	src/gc573_user_fpga.o \
 	src/gc573_user_video.o \
 	src/gc573_user_audio.o \
 	src/gc573_user_bitstream.o \
-	src/gc573_user_nosignal.o \
 	src/gc573_user_ipc.o \
-	src/gc573_user_audio_tap.o \
 	src/gc573_user_hdr.o \
 	src/gc573_camera.o \
 	src/gc573_user_framegen.o
@@ -76,7 +76,7 @@ all: $(TARGETS)
 gc573_user_probe: src/gc573_user_probe.o $(HW_OBJS) $(CORE_LIB)
 	$(CC) $(BASE_CFLAGS) -o $@ $^ $(LDFLAGS)
 
-gc573_user_streamer: src/gc573_user_streamer.o $(HW_OBJS) $(STREAM_OBJS) $(OSD_OBJ) $(CORE_LIB)
+gc573_user_streamer: src/gc573_user_streamer.o $(HW_OBJS) $(STREAM_OBJS) $(OSD_OBJ) $(AUDIO_TAP_OBJ) $(CORE_LIB)
 	$(CC) $(BASE_CFLAGS) -o $@ $^ $(LDFLAGS) $(SDL_LIBS) $(SDL_TTF_LIBS) $(X11_LIBS) $(AV_LIBS) $(PW_LIBS) -lm -ldl
 
 everlive_userd: src/everlive_userd.o $(HW_OBJS) $(CORE_LIB)
@@ -92,17 +92,17 @@ libgc573-v4l2.so: src/gc573-v4l2.c \
 		$(CORE_V4L2_DIR)/everlive_v4l2_preload.c \
 		../libeverlive-core/everlive_framestore.h \
 		$(CORE_LIB)
-	$(CC) $(BASE_CFLAGS) -shared -fPIC -Wl,-Bsymbolic \
+	$(CC) $(BASE_CFLAGS) -fvisibility=hidden -shared -fPIC -Wl,-Bsymbolic -Wl,--exclude-libs,ALL \
 		-Isrc -I../libeverlive-core -I$(CORE_V4L2_DIR) \
 		-o $@ src/gc573-v4l2.c \
 		$(CORE_V4L2_DIR)/everlive_v4l2_state.c \
 		$(CORE_V4L2_DIR)/everlive_v4l2_preload.c \
-		$(CORE_LIB) -ldl -lrt -pthread
+		$(CORE_LIB) $(LDFLAGS) -ldl -lrt
 	@chmod 0644 $@
 
 libeverlive-vk-pacer.so: src/everlive_vk_pacer.c
-	$(CC) $(BASE_CFLAGS) -shared -fPIC \
-		-o $@ $< -pthread
+	$(CC) $(BASE_CFLAGS) -fvisibility=hidden -shared -fPIC \
+		-o $@ $< $(LDFLAGS)
 	@chmod 0644 $@
 
 $(CORE_LIB):
@@ -125,6 +125,9 @@ $(OSD_OBJ): $(OSD_DIR)/everlive_osd.c $(OSD_DIR)/everlive_osd.h \
 	    $(OSD_DIR)/everlive_osd_theme.h
 	$(CC) $(BASE_CFLAGS) $(SDL_CFLAGS) $(SDL_TTF_CFLAGS) $(DEPFLAGS) -c -o $@ $<
 
+$(AUDIO_TAP_OBJ): ../libeverlive-core/everlive_audio_tap.c ../libeverlive-core/everlive_audio_tap.h
+	$(CC) $(BASE_CFLAGS) $(PW_CFLAGS) $(DEPFLAGS) -c -o $@ $<
+
 # The framegen cadence test now lives in tests/; forward the legacy target.
 test selftest:
 	$(MAKE) -C ../../tests test
@@ -133,10 +136,10 @@ framegen-selftest:
 	$(MAKE) -C ../../tests test_framegen
 	cd ../../tests && ./test_framegen
 
--include $(HW_OBJS:.o=.d) $(STREAM_OBJS:.o=.d) $(ENTRY_OBJS:.o=.d) $(OSD_OBJ:.o=.d)
+-include $(HW_OBJS:.o=.d) $(STREAM_OBJS:.o=.d) $(ENTRY_OBJS:.o=.d) $(OSD_OBJ:.o=.d) $(AUDIO_TAP_OBJ:.o=.d)
 
 clean:
-	rm -f src/*.o src/*.d $(OSD_OBJ) $(OSD_OBJ:.o=.d) $(TARGETS)
+	rm -f src/*.o src/*.d $(OSD_OBJ) $(OSD_OBJ:.o=.d) $(AUDIO_TAP_OBJ) $(AUDIO_TAP_OBJ:.o=.d) $(TARGETS)
 
 PREFIX ?= /usr/local
 DESTDIR ?=

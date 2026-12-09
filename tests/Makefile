@@ -106,11 +106,11 @@ FUZZ_TARGETS  := everlive_json everlive_ctl_proto edid v4l2_ioctl osd_utf8
 FUZZ_BINS     := $(addprefix $(FUZZ_DIR)/fuzz_,$(FUZZ_TARGETS))
 FUZZ_JOBS_FLAG := $(if $(filter 1,$(FUZZ_JOBS)),,-jobs=$(FUZZ_JOBS))
 
-TARGETS := test_card_registry test_frame_convert test_framestore test_ctl_proto \
+TARGETS := test_card_registry test_compat test_frame_convert test_framestore test_ctl_proto \
            test_json_rpc test_v4l2_shim test_v4l2_preload test_handoff \
            test_ipc test_ipc_server test_edid test_config test_framegen \
-           test_audio_probe \
-           test_gc573_vfio test_hws_vfio \
+           test_audio_probe test_log test_nosignal test_version \
+           test_vfio \
            test_gc573_edid test_osd_utf8 test_sigpipe test_doctor
 
 # Every target here is host-testable (no capture hardware required), so the
@@ -133,8 +133,15 @@ $(CORE_LIB): FORCE
 test_card_registry: test_card_registry.c $(CORE_LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) $(DEPFLAGS) -o $@ $< $(CORE_LIB)
 
+test_compat: test_compat.c $(CORE_DIR)/everlive_compat.h $(CORE_DIR)/third_party/font8x8.h
+	$(CC) $(CFLAGS) $(INCLUDES) -DEVERLIVE_COMPAT_LOG_PREFIX='"TEST-COMPAT"' \
+		$(DEPFLAGS) -o $@ test_compat.c -pthread
+
 test_frame_convert: test_frame_convert.c $(CORE_LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) $(DEPFLAGS) -o $@ $< $(CORE_LIB)
+
+test_nosignal: test_nosignal.c $(CORE_DIR)/everlive_nosignal.h $(CORE_LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) $(DEPFLAGS) -o $@ test_nosignal.c $(CORE_LIB) -pthread -lm
 
 test_framestore: test_framestore.c $(CORE_LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) $(DEPFLAGS) -o $@ $< $(CORE_LIB) -pthread
@@ -193,6 +200,12 @@ v4l2-preload: test_v4l2_preload $(V4L2_TEST_DSOS)
 test_handoff: test_handoff.c $(CORE_LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) $(DEPFLAGS) -o $@ $< $(CORE_LIB) -pthread
 
+test_log: test_log.c $(CORE_DIR)/everlive_log.h $(CORE_LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) $(DEPFLAGS) -o $@ test_log.c $(CORE_LIB)
+
+test_version: test_version.c $(CORE_DIR)/everlive_version.h $(CORE_LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) $(DEPFLAGS) -o $@ test_version.c $(CORE_LIB)
+
 test_ipc: test_ipc.c $(CORE_LIB)
 	$(CC) $(CFLAGS) $(INCLUDES) $(DEPFLAGS) -o $@ $< $(CORE_LIB)
 
@@ -200,7 +213,8 @@ test_ipc: test_ipc.c $(CORE_LIB)
 # host-testable on its own: its control thread never touches VFIO or SDL.
 test_ipc_server: test_ipc_server.c $(GC573_DIR)/src/gc573_user_ipc.c \
 		$(GC573_DIR)/src/gc573_user_ipc.h $(CORE_LIB)
-	$(CC) $(CFLAGS) $(INCLUDES) $(DEPFLAGS) -o $@ \
+	$(CC) $(CFLAGS) $(INCLUDES) -DEVERLIVE_COMPAT_LOG_PREFIX='"GC573-USER"' \
+		$(DEPFLAGS) -o $@ \
 		test_ipc_server.c $(GC573_DIR)/src/gc573_user_ipc.c \
 		$(CORE_LIB) -pthread
 
@@ -232,22 +246,16 @@ test_framegen: test_framegen.c $(GC573_DIR)/src/gc573_user_framegen.c $(PACER_LI
 	$(CC) $(CFLAGS) $(INCLUDES) -o $@ test_framegen.c $(GC573_DIR)/src/gc573_user_framegen.c -pthread -lm -ldl
 
 # --- VFIO lifecycle ------------------------------------------------------
-# One source, two binaries: each engine has its own compat header, so they
-# cannot be compiled into the same translation unit.
-test_gc573_vfio: test_vfio_teardown.c $(GC573_DIR)/src/gc573_vfio.c $(CORE_LIB)
-	$(CC) $(CFLAGS) $(INCLUDES) $(DEPFLAGS) -DENGINE_GC573 \
-		-o $@ test_vfio_teardown.c $(GC573_DIR)/src/gc573_vfio.c \
-		$(CORE_LIB)
-
-test_hws_vfio: test_vfio_teardown.c $(HWS_SRC)/hws_vfio.c
-	$(CC) $(CFLAGS) $(INCLUDES) $(DEPFLAGS) -DENGINE_HWS \
-		-o $@ test_vfio_teardown.c $(HWS_SRC)/hws_vfio.c
+test_vfio: test_vfio_teardown.c $(CORE_LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) $(DEPFLAGS) \
+		-o $@ test_vfio_teardown.c $(CORE_LIB) -pthread
 
 # EDID validation is pure parsing; the hardware entry points are stubbed by
 # the test so no VFIO/I2C device is required.
 test_gc573_edid: test_gc573_edid.c $(GC573_DIR)/src/gc573_user_edid.c \
 		$(GC573_DIR)/src/gc573_user_edid.h
-	$(CC) $(CFLAGS) $(INCLUDES) $(DEPFLAGS) -o $@ \
+	$(CC) $(CFLAGS) $(INCLUDES) -DEVERLIVE_COMPAT_LOG_PREFIX='"GC573-USER"' \
+		$(DEPFLAGS) -o $@ \
 		test_gc573_edid.c $(GC573_DIR)/src/gc573_user_edid.c
 
 # The UTF-8 decoder lives in an SDL-free header so it can run under ASan
@@ -291,6 +299,7 @@ $(FUZZ_DIR)/fuzz_edid: $(FUZZ_DIR)/fuzz_edid.c \
 		$(GC570D_SRC)/gc570d-receiver.c \
 		$(GC570D_SRC)/gc570d-splitter.c $(FUZZ_CORE_STAMP)
 	$(FUZZ_CC) $(FUZZ_CFLAGS) $(INCLUDES) $(DEFS_GC570D) \
+		-DEVERLIVE_COMPAT_LOG_PREFIX='"GC573-USER"' \
 		-Wno-sign-compare -o $@ \
 		$(FUZZ_DIR)/fuzz_edid.c \
 		$(GC573_DIR)/src/gc573_user_edid.c \
@@ -320,6 +329,7 @@ fuzz: fuzz-build
 			$(FUZZ_DIR)/regressions/$$t \
 			-max_total_time=$(FUZZ_TIME) \
 			$(FUZZ_JOBS_FLAG) \
+			-close_fd_mask=3 \
 			-artifact_prefix=$(FUZZ_DIR)/; \
 	done
 
@@ -341,6 +351,7 @@ fuzz-regressions: fuzz-build
 test: all
 	@echo "=== libeverlive-core ==="
 	@./test_card_registry
+	@./test_compat
 	@./test_frame_convert
 	@./test_framestore
 	@./test_ctl_proto
@@ -351,6 +362,9 @@ test: all
 	@./test_ipc
 	@./test_ipc_server
 	@./test_doctor
+	@./test_log
+	@./test_nosignal
+	@./test_version
 	@echo "=== everlive_display ==="
 	@./test_audio_probe
 	@echo "=== GC570D (Live Gamer DUO) ==="
@@ -360,8 +374,7 @@ test: all
 	@./test_framegen
 	@./test_gc573_edid
 	@echo "=== VFIO lifecycle ==="
-	@./test_gc573_vfio
-	@./test_hws_vfio
+	@./test_vfio
 	@echo "=== shared parsers ==="
 	@./test_osd_utf8
 	@echo "=== signal handling ==="

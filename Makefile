@@ -75,10 +75,10 @@ GC570D_BINS := opengc570d-userd gc570d-ctl
 ICON_SIZES  := 16 32 48 64 128 256 512
 
 # Python modules imported by everlive_viewer.py.
-VIEWER_PY := everlive_client.py card_profile.py service_manager.py \
-             app_integrations.py everlive_recorder.py gc553g2_control.py \
-             ui_theme.py ui_widgets.py fa_icons.py everlive_multi.py \
-             everlive_cam.py
+VIEWER_PY := everlive_client.py card_profile.py card_profile_data.py \
+             service_manager.py app_integrations.py everlive_recorder.py \
+             gc553g2_control.py ui_theme.py ui_widgets.py fa_icons.py \
+             everlive_multi.py everlive_cam.py
 VIEWER_ASSETS := fonts/fa-solid-900.ttf fonts/fa-brands-400.ttf \
                  fonts/LICENSE.txt fonts/chevron-down.png \
                  fonts/NotoSans-Regular.ttf fonts/NotoSans-SemiBold.ttf \
@@ -95,7 +95,7 @@ L := $(DESTDIR)$(EVERLIVE_LIBDIR)
 .PHONY: all core gc573 gc570d hwsuhd cam test check asan tsan coverage fuzz \
 	fuzz-build clean install install-app install-system uninstall uninstall-app \
 	uninstall-system osd-theme lint lint-c lint-analyzer lint-tidy lint-shell \
-	lint-python
+	lint-python release-check abi-check
 
 all: core gc573 gc570d cam
 
@@ -196,6 +196,12 @@ lint-python:
 	$(RUFF) format --check tools
 	$(BANDIT) -c pyproject.toml -r tools -b .bandit-baseline.json -q
 
+release-check:
+	$(PYTHON) tools/check_version_sync.py --check-binaries
+
+abi-check: all hwsuhd
+	$(PYTHON) tools/check_abi.py
+
 
 asan:
 	+$(MAKE) -C $(TESTS_DIR) asan
@@ -229,6 +235,7 @@ install: all install-app install-system
 # webcam bridge.  Kept separate so install.sh can refresh the app without
 # rewriting system configuration.
 install-app: all
+	install -Dm0644 VERSION $(L)/VERSION
 	install -Dm0755 play.sh $(L)/play.sh
 	install -Dm0755 $(VIEWER_DIR)/everlive_viewer.py $(L)/$(VIEWER_DIR)/everlive_viewer.py
 	install -m0644 $(addprefix $(VIEWER_DIR)/,$(VIEWER_PY)) $(L)/$(VIEWER_DIR)/
@@ -260,7 +267,7 @@ install-system: all
 	chmod 0755 $(L)/$(GC570D_DIR)/gc570d-sleep.sh
 	# Shared VFIO bind/permission helpers and udev rules.
 	install -d $(DESTDIR)$(LIBEXECDIR) $(DESTDIR)$(SYSLIBDIR)/udev/rules.d
-	install -m0755 $(PKG_DIR)/libexec/everlive-vfio-bind $(PKG_DIR)/libexec/everlive-setcap $(DESTDIR)$(LIBEXECDIR)/
+	install -m0755 $(PKG_DIR)/libexec/everlive-vfio-bind $(PKG_DIR)/libexec/everlive-setcap $(PKG_DIR)/libexec/everlive-card-env $(DESTDIR)$(LIBEXECDIR)/
 	install -m0755 $(GC573_DIR)/vfio_pci_bind.sh $(GC570D_DIR)/gc570d-vfio-bind.sh $(DESTDIR)$(LIBEXECDIR)/
 	sed 's|/usr/local|$(PREFIX)|g' $(PKG_DIR)/70-everlive.rules > $(DESTDIR)$(SYSLIBDIR)/udev/rules.d/70-everlive.rules
 	chmod 0644 $(DESTDIR)$(SYSLIBDIR)/udev/rules.d/70-everlive.rules
@@ -291,6 +298,17 @@ install-system: all
 			$(DESTDIR)$(SYSCONFDIR)/security/limits.d/99-gc570d-memlock.conf; \
 		rm -f $(DESTDIR)$(SYSLIBDIR)/systemd/user/everlive.service.d/10-memlock.conf \
 			$(DESTDIR)$(SYSLIBDIR)/systemd/user/opengc570d-userd.service.d/10-memlock.conf; \
+		if [ -z "$(DESTDIR)" ] && [ "$$(id -u)" -eq 0 ]; then \
+			$(LIBEXECDIR)/everlive-setcap \
+				$(BINDIR)/gc573_user_streamer \
+				$(BINDIR)/gc573_user_probe \
+				$(BINDIR)/gc573_user_diag \
+				$(BINDIR)/opengc570d-userd \
+				$(L)/$(GC573_DIR)/gc573_user_streamer \
+				$(L)/$(GC573_DIR)/gc573_user_probe \
+				$(L)/$(GC573_DIR)/gc573_user_diag \
+				$(L)/$(GC570D_DIR)/opengc570d-userd || true; \
+		fi; \
 	fi
 	# Sleep/resume hooks and per-user service
 	install -d $(DESTDIR)$(SYSLIBDIR)/systemd/system-sleep $(DESTDIR)$(SYSLIBDIR)/systemd/user

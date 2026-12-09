@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
- * hws_audio_tap.c — PipeWire capture tap for the EverLive streamer
+ * everlive_audio_tap.c — Shared PipeWire capture tap for EverLive engines
  *
  * Architecture
  * ------------
@@ -16,19 +16,25 @@
  * adapter module is loaded at runtime so a source build still works.
  */
 
-#include "hws_compat.h"
-#include "hws_audio_tap.h"
+#include "everlive_audio_tap.h"
 
+#include <errno.h>
+#include <fcntl.h>
 #include <pipewire/pipewire.h>
 #include <spa/param/audio/format-utils.h>
 #include <spa/utils/result.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include <sys/wait.h>
+#include <unistd.h>
 
 #define TAP_RING_BYTES		65536U	/* power of two, ~340 ms at 48 kHz stereo */
 #define TAP_SAMPLE_BYTES	2U
 #define TAP_MAX_CHANNELS	8U
 
-struct hws_audio_tap {
+struct everlive_audio_tap {
 	int running;
 	char node_name[64];
 	int rate;
@@ -51,7 +57,7 @@ struct hws_audio_tap {
 	unsigned long dropped_bytes;
 };
 
-static struct hws_audio_tap g_tap;
+static struct everlive_audio_tap g_tap;
 
 /* Written by the audio worker, read by the PipeWire RT thread. */
 static uint8_t g_ring[TAP_RING_BYTES];
@@ -121,7 +127,7 @@ static size_t tap_ring_read(void *dst, size_t bytes)
 
 static void tap_process(void *userdata)
 {
-	struct hws_audio_tap *tap = userdata;
+	struct everlive_audio_tap *tap = userdata;
 	struct pw_buffer *pwbuf;
 	struct spa_buffer *buf;
 	struct spa_data *data;
@@ -168,14 +174,14 @@ static void tap_stream_state_changed(void *userdata,
 				     enum pw_stream_state state,
 				     const char *error)
 {
-	struct hws_audio_tap *tap = userdata;
+	struct everlive_audio_tap *tap = userdata;
 
 	(void)old;
 	if (state == PW_STREAM_STATE_ERROR)
-		pr_warn("Audio tap: stream error: %s",
+		fprintf(stderr, "[AUDIO-TAP][WARN] stream error: %s\n",
 			error ? error : "unknown");
 	else if (state == PW_STREAM_STATE_STREAMING)
-		pr_info("Audio tap: connected to '%s' at %d Hz S16 %u ch",
+		fprintf(stderr, "[AUDIO-TAP] connected to '%s' at %d Hz S16 %u ch\n",
 			tap->node_name, tap->rate,
 			tap->channels ? tap->channels : 2U);
 }
@@ -188,7 +194,7 @@ static const struct pw_stream_events tap_stream_events = {
 
 static void tap_core_done(void *userdata, uint32_t id, int seq)
 {
-	struct hws_audio_tap *tap = userdata;
+	struct everlive_audio_tap *tap = userdata;
 
 	if (id == PW_ID_CORE && seq == tap->pending_seq)
 		pw_thread_loop_signal(tap->loop, false);
@@ -203,7 +209,7 @@ static void tap_registry_global(void *userdata, uint32_t id,
 				uint32_t permissions, const char *type,
 				uint32_t version, const struct spa_dict *props)
 {
-	struct hws_audio_tap *tap = userdata;
+	struct everlive_audio_tap *tap = userdata;
 	const char *name;
 
 	(void)id;
@@ -244,7 +250,7 @@ static void tap_pw_init_once(void)
 }
 
 /* Caller must hold the thread-loop lock. */
-static void tap_teardown_locked(struct hws_audio_tap *tap)
+static void tap_teardown_locked(struct everlive_audio_tap *tap)
 {
 	if (tap->stream) {
 		pw_stream_disconnect(tap->stream);
@@ -273,7 +279,7 @@ static void tap_teardown_locked(struct hws_audio_tap *tap)
  * within the user's session daemon.  If pactl is not available, fall back to
  * pw-cli.
  */
-static void tap_ensure_sink(struct hws_audio_tap *tap)
+static void tap_ensure_sink(struct everlive_audio_tap *tap)
 {
 	char sink_arg[128];
 	char args[512];
@@ -309,7 +315,8 @@ static void tap_ensure_sink(struct hws_audio_tap *tap)
 
 		if (waitpid(pid, &status, 0) > 0 &&
 		    WIFEXITED(status) && WEXITSTATUS(status) == 0) {
-			pr_info("Audio tap: created persistent sink '%s' via pactl",
+			fprintf(stderr,
+				"[AUDIO-TAP] created persistent sink '%s' via pactl\n",
 				tap->node_name);
 			return;
 		}
@@ -346,20 +353,22 @@ static void tap_ensure_sink(struct hws_audio_tap *tap)
 
 		if (waitpid(pid, &status, 0) > 0 &&
 		    WIFEXITED(status) && WEXITSTATUS(status) == 0) {
-			pr_info("Audio tap: created sink '%s' via pw-cli",
+			fprintf(stderr,
+				"[AUDIO-TAP] created sink '%s' via pw-cli\n",
 				tap->node_name);
 			return;
 		}
 	}
 
-	pr_warn("Audio tap: sink '%s' not found; install the PipeWire "
-		"drop-in (sudo ./install.sh) for a persistent node",
+	fprintf(stderr,
+		"[AUDIO-TAP][WARN] sink '%s' not found; install the PipeWire "
+		"drop-in (sudo ./install.sh) for a persistent node\n",
 		tap->node_name);
 }
 
-int hws_audio_tap_start(const char *node_name)
+int everlive_audio_tap_start(const char *node_name)
 {
-	struct hws_audio_tap *tap = &g_tap;
+	struct everlive_audio_tap *tap = &g_tap;
 	int ret = 0;
 
 	if (tap->loop)
@@ -368,7 +377,7 @@ int hws_audio_tap_start(const char *node_name)
 	memset(tap, 0, sizeof(*tap));
 	tap->channels = 2;
 	snprintf(tap->node_name, sizeof(tap->node_name), "%s",
-		 node_name && *node_name ? node_name : HWS_AUDIO_TAP_DEFAULT);
+		 node_name && *node_name ? node_name : EVERLIVE_AUDIO_TAP_DEFAULT);
 
 	__atomic_store_n(&g_ring_head, 0, __ATOMIC_RELAXED);
 	__atomic_store_n(&g_ring_tail, 0, __ATOMIC_RELAXED);
@@ -414,14 +423,15 @@ int hws_audio_tap_start(const char *node_name)
 	 */
 	tap->pending_seq = pw_core_sync(tap->core, PW_ID_CORE, 0);
 	if (pw_thread_loop_timed_wait(tap->loop, 2) != 0)
-		pr_warn("Audio tap: PipeWire did not answer the registry sync");
+		fprintf(stderr,
+			"[AUDIO-TAP][WARN] PipeWire did not answer the registry sync\n");
 
 	tap_ensure_sink(tap);
 
 	__atomic_store_n(&tap->running, 1, __ATOMIC_RELEASE);
 	pw_thread_loop_unlock(tap->loop);
 
-	pr_info("Audio tap: '%s' ready (%s)", tap->node_name,
+	fprintf(stderr, "[AUDIO-TAP] '%s' ready (%s)\n", tap->node_name,
 		__atomic_load_n(&tap->target_seen, __ATOMIC_RELAXED) ?
 		"sink from PipeWire config" : "runtime sink");
 	return 0;
@@ -462,9 +472,9 @@ static void tap_set_positions(struct spa_audio_info_raw *info,
 	}
 }
 
-void hws_audio_tap_set_format(unsigned int rate_hz, unsigned int channels)
+void everlive_audio_tap_set_format(unsigned int rate_hz, unsigned int channels)
 {
-	struct hws_audio_tap *tap = &g_tap;
+	struct everlive_audio_tap *tap = &g_tap;
 	struct spa_audio_info_raw info;
 	uint8_t buffer[1024];
 	struct spa_pod_builder builder;
@@ -549,14 +559,15 @@ void hws_audio_tap_set_format(unsigned int rate_hz, unsigned int channels)
 	pw_thread_loop_unlock(tap->loop);
 
 	if (res < 0)
-		pr_warn("Audio tap: connect failed (%s)", spa_strerror(res));
+		fprintf(stderr, "[AUDIO-TAP][WARN] connect failed (%s)\n",
+			spa_strerror(res));
 	else
-		pr_info("Audio tap: publishing %u Hz S16 %u ch to '%s'",
+		fprintf(stderr, "[AUDIO-TAP] publishing %u Hz S16 %u ch to '%s'\n",
 			rate_hz, channels, tap->node_name);
 }
 
-void hws_audio_tap_write(const void *data, size_t bytes,
-			   unsigned int sample_bits)
+void everlive_audio_tap_write(const void *data, size_t bytes,
+			      unsigned int sample_bits)
 {
 	const uint8_t *src = data;
 	unsigned int channels;
@@ -602,9 +613,9 @@ void hws_audio_tap_write(const void *data, size_t bytes,
 	}
 }
 
-void hws_audio_tap_stop(void)
+void everlive_audio_tap_stop(void)
 {
-	struct hws_audio_tap *tap = &g_tap;
+	struct everlive_audio_tap *tap = &g_tap;
 
 	if (!tap->loop)
 		return;
@@ -623,7 +634,7 @@ void hws_audio_tap_stop(void)
 	tap->channels = 0;
 }
 
-bool hws_audio_tap_active(void)
+bool everlive_audio_tap_active(void)
 {
 	return __atomic_load_n(&g_tap.running, __ATOMIC_RELAXED) != 0;
 }

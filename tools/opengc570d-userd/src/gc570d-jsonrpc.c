@@ -15,32 +15,23 @@
 #include "gc570d_everlive.h"
 #include "everlive_json.h"
 #include "everlive_ipc.h"
+#include "everlive_ipc_server.h"
 
-#include <errno.h>
-#include <fcntl.h>
-#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
-#include <sys/file.h>
-#include <sys/socket.h>
-#include <sys/stat.h>
-#include <sys/time.h>
-#include <sys/un.h>
 #include <time.h>
 #include <unistd.h>
 
-#define RPC_REPLY_MAX	8192
 #define RPC_RESULT_MAX	6144
-#define RPC_METHOD_MAX	48
 
-static int g_listen_fd = -1;
-static int g_lock_fd = -1;
-static bool g_bound;
-static char g_path[EVERLIVE_IPC_PATH_MAX];
-static char g_lock_path[EVERLIVE_IPC_PATH_MAX + 8];
-static char g_version[24] = "unknown";
+static struct everlive_ipc_server g_srv = {
+	.listen_fd = -1,
+	.epoll_fd = -1,
+	.stop_fd = -1,
+	.lock_fd = -1,
+};
 static struct gc570d_dev *g_dev;
 static void (*g_stats_fn)(struct gc570d_jsonrpc_stats *out);
 
@@ -63,51 +54,14 @@ static uint64_t rpc_now_ns(void)
 	return (uint64_t)ts.tv_sec * 1000000000ULL + (uint64_t)ts.tv_nsec;
 }
 
-static void rpc_write_all(int fd, const char *data, size_t len)
-{
-	while (len > 0) {
-		ssize_t n = send(fd, data, len, MSG_NOSIGNAL);
-
-		if (n < 0) {
-			if (errno == EINTR)
-				continue;
-			return;
-		}
-		data += n;
-		len -= (size_t)n;
-	}
-}
-
 static void rpc_reply(int fd, const char *id, const char *result_json)
 {
-	char esc_id[EVERLIVE_JSON_ID_MAX * 2];
-	char buf[RPC_REPLY_MAX];
-	int n;
-
-	everlive_json_format_id(esc_id, sizeof(esc_id), id);
-	n = snprintf(buf, sizeof(buf),
-		     "{\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":%s}\n",
-		     esc_id, result_json);
-	if (n > 0 && (size_t)n < sizeof(buf))
-		rpc_write_all(fd, buf, (size_t)n);
+	(void)everlive_ipc_server_send_result(fd, id, result_json);
 }
 
 static void rpc_error(int fd, const char *id, int code, const char *message)
 {
-	char esc_id[EVERLIVE_JSON_ID_MAX * 2];
-	char esc_msg[256];
-	char buf[512];
-	int n;
-
-	everlive_json_format_id(esc_id, sizeof(esc_id), id);
-	everlive_json_escape_into(esc_msg, sizeof(esc_msg),
-				  message ? message : "error");
-	n = snprintf(buf, sizeof(buf),
-		     "{\"jsonrpc\":\"2.0\",\"id\":%s,"
-		     "\"error\":{\"code\":%d,\"message\":\"%s\"}}\n",
-		     esc_id, code, esc_msg);
-	if (n > 0 && (size_t)n < sizeof(buf))
-		rpc_write_all(fd, buf, (size_t)n);
+	(void)everlive_ipc_server_send_error(fd, id, code, message);
 }
 
 /* ------------------------------------------------------------------ */
@@ -242,7 +196,7 @@ static void rpc_status(int fd, const char *id)
 		     "\"deduplicator_active\":false},"
 		     "\"led\":{\"r\":%u,\"g\":%u,\"b\":%u},"
 		     "\"clients\":1,\"age_ms\":0}",
-		     g_version, (long)getpid(),
+		     g_srv.version, (long)getpid(),
 		     gc570d_everlive_headless() ? "true" : "false",
 		     streaming ? "true" : "false",
 		     (streaming && !no_signal) ? "true" : "false",
@@ -291,7 +245,7 @@ static void rpc_hello(int fd, const char *id)
 	char path_esc[128];
 	int n;
 
-	everlive_json_escape_into(path_esc, sizeof(path_esc), g_path);
+	everlive_json_escape_into(path_esc, sizeof(path_esc), g_srv.path);
 	n = snprintf(result, sizeof(result),
 		     "{\"proto\":1,\"app\":\"everlive\",\"version\":\"%s\","
 		     "\"pid\":%ld,\"socket\":\"%s\","
@@ -302,7 +256,7 @@ static void rpc_hello(int fd, const char *id)
 		     "\"aspect.set\","
 		     "\"scale.set\",\"input.set\",\"pip.set\","
 		     "\"mode.set\",\"hotplug\",\"edid.set\",\"record.state\"]}",
-		     g_version, (long)getpid(), path_esc);
+		     g_srv.version, (long)getpid(), path_esc);
 	if (n > 0 && (size_t)n < sizeof(result))
 		rpc_reply(fd, id, result);
 	else
@@ -665,9 +619,11 @@ static bool rpc_is_unsupported(const char *method)
 	return false;
 }
 
-static void rpc_dispatch(int fd, const char *id, const char *method,
-			 const char *line)
+static bool rpc_dispatch(int fd, const char *id, const char *method,
+			 const char *line, void *userdata)
 {
+	(void)userdata;
+
 	if (strcmp(method, "hello") == 0)
 		rpc_hello(fd, id);
 	else if (strcmp(method, "ping") == 0)
@@ -710,325 +666,48 @@ static void rpc_dispatch(int fd, const char *id, const char *method,
 		rpc_error(fd, id, -32601,
 			  "method not supported on the GC570D engine");
 	else
-		rpc_error(fd, id, -32601, "method not found");
-}
-
-static void rpc_handle_request(int fd, const char *line)
-{
-	char id[EVERLIVE_JSON_ID_MAX];
-	char method[RPC_METHOD_MAX];
-	bool has_id;
-	const char *rid;
-
-	has_id = everlive_json_find_value(line, "id", id, sizeof(id)) &&
-		 strcmp(id, "null") != 0;
-	rid = has_id ? id : NULL;
-
-	if (!everlive_json_get_string(line, "method", method, sizeof(method))) {
-		if (has_id)
-			rpc_error(fd, rid, -32700,
-				  "parse error: missing method");
-		return;
-	}
-
-	rpc_dispatch(fd, rid, method, line);
-}
-
-/* ------------------------------------------------------------------ */
-/* Transport                                                           */
-/* ------------------------------------------------------------------ */
-
-#define RPC_CLIENT_IN_MAX 8192
-
-struct rpc_client {
-	int fd;
-	size_t inlen;
-	bool active;
-	char in[RPC_CLIENT_IN_MAX];
-};
-
-static struct rpc_client g_clients[GC570D_JSONRPC_MAX_CLIENTS];
-
-static struct rpc_client *rpc_client_alloc(void)
-{
-	for (size_t i = 0; i < ARRAY_SIZE(g_clients); i++) {
-		if (!g_clients[i].active)
-			return &g_clients[i];
-	}
-	return NULL;
-}
-
-static void rpc_client_close(struct rpc_client *c)
-{
-	if (!c->active)
-		return;
-	close(c->fd);
-	c->fd = -1;
-	c->active = false;
-	c->inlen = 0;
-}
-
-static void rpc_client_close_all(void)
-{
-	for (size_t i = 0; i < ARRAY_SIZE(g_clients); i++)
-		rpc_client_close(&g_clients[i]);
-}
-
-static bool rpc_peer_ok(int fd)
-{
-	uid_t peer_uid = (uid_t)-1;
-	pid_t peer_pid = -1;
-
-	if (everlive_ipc_peer_identity(fd, &peer_uid, &peer_pid) < 0)
 		return false;
-	if (peer_uid == geteuid())
-		return true;
-
-	gc570d_log_msg("WARN", NULL,
-		       "IPC client rejected: uid=%u pid=%d (expected uid %u)",
-		       (unsigned int)peer_uid, (int)peer_pid,
-		       (unsigned int)geteuid());
-	return false;
-}
-
-static void rpc_drain_lines(struct rpc_client *c)
-{
-	size_t consumed = 0;
-
-	while (consumed < c->inlen) {
-		char *line = c->in + consumed;
-		size_t avail = c->inlen - consumed;
-		char *nl = memchr(line, '\n', avail);
-		size_t line_len;
-		size_t total;
-
-		if (!nl)
-			break;
-		line_len = (size_t)(nl - line);
-		total = line_len + 1;
-		*nl = '\0';
-		if (line_len && line[line_len - 1] == '\r')
-			line[--line_len] = '\0';
-		if (line_len)
-			rpc_handle_request(c->fd, line);
-		consumed += total;
-		if (!c->active)
-			return;
-	}
-
-	if (consumed) {
-		memmove(c->in, c->in + consumed, c->inlen - consumed);
-		c->inlen -= consumed;
-	}
-	c->in[c->inlen] = '\0';
-}
-
-static void rpc_client_read(struct rpc_client *c)
-{
-	for (;;) {
-		size_t space = sizeof(c->in) - c->inlen - 1;
-		ssize_t n;
-
-		if (space == 0) {
-			rpc_error(c->fd, NULL, -32000, "frame too large");
-			rpc_client_close(c);
-			return;
-		}
-
-		n = recv(c->fd, c->in + c->inlen, space, MSG_DONTWAIT);
-		if (n == 0) {
-			rpc_client_close(c);
-			return;
-		}
-		if (n < 0) {
-			if (errno == EINTR)
-				continue;
-			if (errno == EAGAIN || errno == EWOULDBLOCK)
-				return;
-			rpc_client_close(c);
-			return;
-		}
-
-		c->inlen += (size_t)n;
-		c->in[c->inlen] = '\0';
-		rpc_drain_lines(c);
-		if (!c->active)
-			return;
-	}
+	return true;
 }
 
 int gc570d_jsonrpc_fill_pollfds(struct pollfd *fds, int max)
 {
-	int n = 0;
-
-	if (!fds || max <= 0)
-		return 0;
-
-	if (g_listen_fd >= 0 && n < max) {
-		fds[n].fd = g_listen_fd;
-		fds[n].events = POLLIN;
-		n++;
-	}
-
-	for (size_t i = 0; i < ARRAY_SIZE(g_clients) && n < max; i++) {
-		if (!g_clients[i].active)
-			continue;
-		fds[n].fd = g_clients[i].fd;
-		fds[n].events = POLLIN;
-		n++;
-	}
-
-	return n;
+	return everlive_ipc_server_fill_pollfds(&g_srv, fds, max);
 }
 
 void gc570d_jsonrpc_service(void)
 {
-	struct pollfd pfd[1 + GC570D_JSONRPC_MAX_CLIENTS];
-	int map[1 + GC570D_JSONRPC_MAX_CLIENTS];
-	int n = 0;
-
-	if (g_listen_fd >= 0) {
-		pfd[n].fd = g_listen_fd;
-		pfd[n].events = POLLIN;
-		map[n] = -1;
-		n++;
-	}
-
-	for (size_t i = 0; i < ARRAY_SIZE(g_clients); i++) {
-		if (!g_clients[i].active)
-			continue;
-		pfd[n].fd = g_clients[i].fd;
-		pfd[n].events = POLLIN;
-		map[n] = (int)i;
-		n++;
-	}
-
-	if (n == 0)
-		return;
-	if (poll(pfd, (nfds_t)n, 0) <= 0)
-		return;
-
-	for (int i = 0; i < n; i++) {
-		if (!(pfd[i].revents & (POLLIN | POLLHUP | POLLERR)))
-			continue;
-
-		if (map[i] < 0) {
-			for (;;) {
-				struct rpc_client *c;
-				int cfd = accept4(g_listen_fd, NULL, NULL,
-						  SOCK_NONBLOCK | SOCK_CLOEXEC);
-
-				if (cfd < 0) {
-					if (errno == EINTR)
-						continue;
-					break;
-				}
-				c = rpc_client_alloc();
-				if (!c || !rpc_peer_ok(cfd)) {
-					close(cfd);
-					continue;
-				}
-				c->fd = cfd;
-				c->inlen = 0;
-				c->in[0] = '\0';
-				c->active = true;
-			}
-		} else {
-			rpc_client_read(&g_clients[map[i]]);
-		}
-	}
+	everlive_ipc_server_service(&g_srv);
 }
 
-int gc570d_jsonrpc_init(const char *version)
+int gc570d_jsonrpc_init(const char *version, const char *socket_override)
 {
-	struct sockaddr_un addr;
-	int ret;
+	struct everlive_ipc_server_config cfg = {
+		.version = version,
+		.socket_override = socket_override,
+		.log_prefix = "GC570D",
+		.dispatch = rpc_dispatch,
+		.userdata = NULL,
+	};
 
-	if (g_listen_fd >= 0)
+	if (everlive_ipc_server_listen_fd(&g_srv) >= 0)
 		return 0;
-
-	snprintf(g_version, sizeof(g_version), "%s",
-		 version && *version ? version : "unknown");
-
-	ret = everlive_ipc_prepare_socket_path(g_path, sizeof(g_path), NULL);
-	if (ret < 0)
-		return ret;
-
-	snprintf(g_lock_path, sizeof(g_lock_path), "%.*s.lock",
-		 EVERLIVE_IPC_PATH_MAX - 1, g_path);
-
-	ret = everlive_ipc_acquire_socket_lock(g_path, &g_lock_fd);
-	if (ret < 0)
-		goto fail;
-
-	/* A leftover socket without a live lock owner is stale. */
-	if (access(g_path, F_OK) == 0)
-		(void)unlink(g_path);
-
-	memset(&addr, 0, sizeof(addr));
-	addr.sun_family = AF_UNIX;
-	memcpy(addr.sun_path, g_path, strlen(g_path) + 1);
-
-	g_listen_fd = socket(AF_UNIX,
-			     SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
-	if (g_listen_fd < 0) {
-		ret = -errno;
-		goto fail;
-	}
-	{
-		mode_t old_umask = umask(077);
-		int bind_ret = bind(g_listen_fd, (struct sockaddr *)&addr,
-				    sizeof(addr));
-		int bind_err = errno;
-
-		(void)umask(old_umask);
-		if (bind_ret < 0) {
-			ret = -bind_err;
-			goto fail;
-		}
-	}
-	g_bound = true;
-	(void)chmod(g_path, 0600);
-	if (listen(g_listen_fd, GC570D_JSONRPC_MAX_CLIENTS) < 0) {
-		ret = -errno;
-		goto fail;
-	}
-
-	return 0;
-
-fail:
-	gc570d_jsonrpc_shutdown();
-	return ret;
+	return everlive_ipc_server_init(&g_srv, &cfg);
 }
 
 void gc570d_jsonrpc_shutdown(void)
 {
-	rpc_client_close_all();
-
-	if (g_listen_fd >= 0) {
-		close(g_listen_fd);
-		g_listen_fd = -1;
-	}
-	if (g_path[0] && g_bound)
-		(void)unlink(g_path);
-	g_path[0] = '\0';
-	g_bound = false;
-	if (g_lock_fd >= 0) {
-		(void)flock(g_lock_fd, LOCK_UN);
-		close(g_lock_fd);
-		g_lock_fd = -1;
-	}
-	g_lock_path[0] = '\0';
+	everlive_ipc_server_stop(&g_srv);
 }
 
 int gc570d_jsonrpc_listen_fd(void)
 {
-	return g_listen_fd;
+	return everlive_ipc_server_listen_fd(&g_srv);
 }
 
 const char *gc570d_jsonrpc_socket_path(void)
 {
-	return g_path;
+	return everlive_ipc_server_socket_path(&g_srv);
 }
 
 void gc570d_jsonrpc_set_stats_fn(void (*fn)(struct gc570d_jsonrpc_stats *out))

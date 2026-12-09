@@ -52,6 +52,7 @@ tools/opengc573-userd/libgc573-v4l2.so
 tests/test_edid
 tests/test_config
 tests/test_card_registry
+tests/test_compat
 tests/test_frame_convert
 tests/test_framestore
 tests/test_ctl_proto
@@ -66,12 +67,14 @@ tests/test_ipc_server
 tests/test_framegen
 tests/test_fg_native
 tests/test_audio_probe
-tests/test_gc573_vfio
-tests/test_hws_vfio
+tests/test_vfio
 tests/test_gc573_edid
 tests/test_osd_utf8
 tests/test_sigpipe
 tests/test_doctor
+tests/test_log
+tests/test_nosignal
+tests/test_version
 
 # libFuzzer harness binaries and transient artifacts.  Keep the sources and
 # the committed corpora/regressions tracked.

@@ -10,25 +10,24 @@
 #include "gc570d.h"
 #include "everlive_framestore.h"
 #include "everlive_ipc.h"
+#include "everlive_log.h"
+#include "everlive_version.h"
+#include "everlive_audio_tap.h"
 #include "gc570d_everlive.h"
 #include "everlive_card.h"
 #include "gc570d-jsonrpc.h"
 
 #ifndef EVERLIVE_VERSION
-#define EVERLIVE_VERSION "2.0.3"
+#define EVERLIVE_VERSION "2.1.0"
 #endif
 
-#include <dirent.h>
 #include <poll.h>
 #include <signal.h>
 #include <sys/epoll.h>
-#include <sys/eventfd.h>
 #include <sys/file.h>
-#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <sys/un.h>
-#include <linux/vfio.h>
 #include <linux/pci_regs.h>
 
 #ifdef HAVE_LIBPIPEWIRE
@@ -60,13 +59,10 @@ static pthread_mutex_t g_log_lock = PTHREAD_MUTEX_INITIALIZER;
 
 void gc570d_log_msg(const char *level, const struct device *dev, const char *fmt, ...)
 {
-	struct timespec ts;
 	va_list args;
 
-	clock_gettime(CLOCK_MONOTONIC, &ts);
 	pthread_mutex_lock(&g_log_lock);
-	fprintf(stderr, "[%5lld.%06ld] [gc570d %s] ",
-		(long long)ts.tv_sec, ts.tv_nsec / 1000L, level);
+	fprintf(stderr, "[gc570d %s] ", level);
 	if (dev && dev->name)
 		fprintf(stderr, "%s: ", dev->name);
 	va_start(args, fmt);
@@ -392,15 +388,8 @@ static size_t page_align_up(size_t size)
 static void gc570d_dma_unmap_locked(struct pci_dev *pdev,
 				    struct gc570d_dma_mapping *m)
 {
-	if (pdev->vfio_container_fd >= 0) {
-		struct vfio_iommu_type1_dma_unmap unmap = {
-			.argsz = sizeof(unmap),
-			.flags = 0,
-			.iova  = m->iova,
-			.size  = m->aligned_size,
-		};
-		ioctl(pdev->vfio_container_fd, VFIO_IOMMU_UNMAP_DMA, &unmap);
-	}
+	if (pdev->vfio.container_fd >= 0)
+		everlive_vfio_unmap_dma(&pdev->vfio, m->iova, m->aligned_size);
 	munmap(m->vaddr, m->aligned_size);
 	memset(m, 0, sizeof(*m));
 }
@@ -495,21 +484,14 @@ void *dma_alloc_coherent(struct device *dev, size_t size,
 	iova = g_next_iova;
 	g_next_iova += aligned + 0x10000ULL; /* 64KB guard page between IOVAs */
 
-	if (pdev->vfio_container_fd >= 0) {
-		struct vfio_iommu_type1_dma_map dma_map = {
-			.argsz = sizeof(dma_map),
-			.flags = VFIO_DMA_MAP_FLAG_READ | VFIO_DMA_MAP_FLAG_WRITE,
-			.vaddr = (uintptr_t)vaddr,
-			.iova  = iova,
-			.size  = aligned,
-		};
-		if (ioctl(pdev->vfio_container_fd, VFIO_IOMMU_MAP_DMA, &dma_map) < 0) {
-			int err = errno;
+	if (pdev->vfio.container_fd >= 0) {
+		int err = everlive_vfio_map_dma(&pdev->vfio, vaddr, aligned, iova);
+		if (err < 0) {
 			pthread_mutex_unlock(&g_dma_map_lock);
 			fprintf(stderr,
 				"[gc570d ERR ] VFIO_IOMMU_MAP_DMA failed (size=%zu iova=0x%llx): %s\n"
 				"              Fix: sudo setcap cap_ipc_lock=+ep %s/opengc570d-userd\n",
-				aligned, (unsigned long long)iova, strerror(err),
+				aligned, (unsigned long long)iova, strerror(-err),
 				"tools/opengc570d-userd");
 			munmap(vaddr, aligned);
 			return NULL;
@@ -589,33 +571,33 @@ int pcim_enable_device(struct pci_dev *pdev)
 {
 	uint16_t cmd = 0;
 	uint16_t status = 0;
-	if (pdev->vfio_device_fd >= 0) {
+	if (pdev->vfio.device_fd >= 0) {
 		/* Walk PCI capability list to transition from D3hot -> D0 after system sleep */
-		if (pread(pdev->vfio_device_fd, &status, sizeof(status),
-			  pdev->config_offset + PCI_STATUS) == sizeof(status) &&
+		if (pread(pdev->vfio.device_fd, &status, sizeof(status),
+			  pdev->vfio.config_offset + PCI_STATUS) == sizeof(status) &&
 		    (status & PCI_STATUS_CAP_LIST)) {
 			uint8_t pos = 0;
-			if (pread(pdev->vfio_device_fd, &pos, 1,
-				  pdev->config_offset + PCI_CAPABILITY_LIST) == 1) {
+			if (pread(pdev->vfio.device_fd, &pos, 1,
+				  pdev->vfio.config_offset + PCI_CAPABILITY_LIST) == 1) {
 				pos &= ~0x03U;
 				for (int ttl = 0; ttl < 48 && pos >= 0x40; ttl++) {
 					uint8_t cap_id = 0, next = 0;
-					if (pread(pdev->vfio_device_fd, &cap_id, 1,
-						  pdev->config_offset + pos) != 1 ||
-					    pread(pdev->vfio_device_fd, &next, 1,
-						  pdev->config_offset + pos + 1) != 1)
+					if (pread(pdev->vfio.device_fd, &cap_id, 1,
+						  pdev->vfio.config_offset + pos) != 1 ||
+					    pread(pdev->vfio.device_fd, &next, 1,
+						  pdev->vfio.config_offset + pos + 1) != 1)
 						break;
 					if (cap_id == PCI_CAP_ID_PM) {
 						uint16_t pmcsr = 0;
-						if (pread(pdev->vfio_device_fd, &pmcsr, sizeof(pmcsr),
-							  pdev->config_offset + pos + PCI_PM_CTRL) == sizeof(pmcsr) &&
+						if (pread(pdev->vfio.device_fd, &pmcsr, sizeof(pmcsr),
+							  pdev->vfio.config_offset + pos + PCI_PM_CTRL) == sizeof(pmcsr) &&
 						    (pmcsr & PCI_PM_CTRL_STATE_MASK) != 0) {
 							dev_info(&pdev->dev,
 								 "Waking PCI device from D%u to D0\n",
 								 pmcsr & PCI_PM_CTRL_STATE_MASK);
 							pmcsr = (pmcsr & ~PCI_PM_CTRL_STATE_MASK) | PCI_PM_CTRL_PME_STATUS;
-							if (pwrite(pdev->vfio_device_fd, &pmcsr, sizeof(pmcsr),
-								   pdev->config_offset + pos + PCI_PM_CTRL) != sizeof(pmcsr)) {
+							if (pwrite(pdev->vfio.device_fd, &pmcsr, sizeof(pmcsr),
+								   pdev->vfio.config_offset + pos + PCI_PM_CTRL) != sizeof(pmcsr)) {
 								/* Best-effort PCI PMCSR wake write. */
 							}
 							usleep(20000);
@@ -627,12 +609,12 @@ int pcim_enable_device(struct pci_dev *pdev)
 			}
 		}
 
-		if (pread(pdev->vfio_device_fd, &cmd, sizeof(cmd),
-			  pdev->config_offset + PCI_COMMAND) == sizeof(cmd)) {
+		if (pread(pdev->vfio.device_fd, &cmd, sizeof(cmd),
+			  pdev->vfio.config_offset + PCI_COMMAND) == sizeof(cmd)) {
 			cmd |= PCI_COMMAND_MEMORY | PCI_COMMAND_MASTER;
 			cmd &= ~PCI_COMMAND_INTX_DISABLE;
-			if (pwrite(pdev->vfio_device_fd, &cmd, sizeof(cmd),
-				   pdev->config_offset + PCI_COMMAND) != sizeof(cmd)) {
+			if (pwrite(pdev->vfio.device_fd, &cmd, sizeof(cmd),
+				   pdev->vfio.config_offset + PCI_COMMAND) != sizeof(cmd)) {
 				/* Best-effort PCI command register enable. */
 			}
 		}
@@ -649,7 +631,7 @@ void pci_disable_link_state(struct pci_dev *pdev, int state)
 resource_size_t pci_resource_len(struct pci_dev *pdev, int bar)
 {
 	if (bar == 0)
-		return pdev->bar0_size;
+		return pdev->vfio.bar0_size;
 	return 0;
 }
 
@@ -663,22 +645,22 @@ unsigned long pci_resource_flags(struct pci_dev *pdev, int bar)
 void __iomem *pcim_iomap_region(struct pci_dev *pdev, int bar, const char *name)
 {
 	(void)name;
-	if (bar == 0 && pdev->bar0_vaddr)
-		return pdev->bar0_vaddr;
+	if (bar == 0 && pdev->vfio.bar0)
+		return pdev->vfio.bar0;
 	return ERR_PTR(-ENOMEM);
 }
 
 void pci_set_master(struct pci_dev *pdev)
 {
 	uint16_t cmd = 0;
-	if (pdev && pdev->vfio_device_fd >= 0) {
-		if (pread(pdev->vfio_device_fd, &cmd, sizeof(cmd),
-			  pdev->config_offset + PCI_COMMAND) == sizeof(cmd)) {
+	if (pdev && pdev->vfio.device_fd >= 0) {
+		if (pread(pdev->vfio.device_fd, &cmd, sizeof(cmd),
+			  pdev->vfio.config_offset + PCI_COMMAND) == sizeof(cmd)) {
 			cmd |= PCI_COMMAND_MEMORY | PCI_COMMAND_MASTER;
-			if (!pdev->msi_enabled)
+			if (!pdev->vfio.msi_enabled)
 				cmd &= ~PCI_COMMAND_INTX_DISABLE;
-			if (pwrite(pdev->vfio_device_fd, &cmd, sizeof(cmd),
-				   pdev->config_offset + PCI_COMMAND) != sizeof(cmd)) {
+			if (pwrite(pdev->vfio.device_fd, &cmd, sizeof(cmd),
+				   pdev->vfio.config_offset + PCI_COMMAND) != sizeof(cmd)) {
 				/* Best-effort PCI bus-master enable. */
 			}
 		}
@@ -701,17 +683,7 @@ static pthread_mutex_t g_irq_sync_lock = PTHREAD_MUTEX_INITIALIZER;
 
 static void vfio_unmask_intx(struct pci_dev *pdev)
 {
-	if (pdev->vfio_device_fd >= 0 &&
-	    pdev->irq_index == VFIO_PCI_INTX_IRQ_INDEX) {
-		struct vfio_irq_set irq_set = {
-			.argsz = sizeof(irq_set),
-			.flags = VFIO_IRQ_SET_DATA_NONE | VFIO_IRQ_SET_ACTION_UNMASK,
-			.index = VFIO_PCI_INTX_IRQ_INDEX,
-			.start = 0,
-			.count = 1,
-		};
-		ioctl(pdev->vfio_device_fd, VFIO_DEVICE_SET_IRQS, &irq_set);
-	}
+	everlive_vfio_unmask_intx(&pdev->vfio);
 }
 
 static void *vfio_irq_thread_fn(void *arg)
@@ -722,9 +694,9 @@ static void *vfio_irq_thread_fn(void *arg)
 	while (!atomic_load(&g_irq_thread_stop)) {
 		bool triggered = false;
 
-		if (pdev->irq_event_valid && pdev->msi_enabled) {
+		if (pdev->irq_event_valid && pdev->vfio.msi_enabled) {
 			struct pollfd pfd = {
-				.fd = pdev->irq_eventfd,
+				.fd = pdev->vfio.irq_efd,
 				.events = POLLIN,
 			};
 			int pr = poll(&pfd, 1, 100);
@@ -734,7 +706,7 @@ static void *vfio_irq_thread_fn(void *arg)
 			if (pr > 0 && (pfd.revents & POLLIN)) {
 				uint64_t cnt;
 
-				while (read(pdev->irq_eventfd, &cnt,
+				while (read(pdev->vfio.irq_efd, &cnt,
 					    sizeof(cnt)) == sizeof(cnt))
 					;
 				triggered = true;
@@ -774,56 +746,17 @@ int pci_alloc_irq_vectors(struct pci_dev *pdev, unsigned int min_vecs,
 	(void)max_vecs;
 	(void)flags;
 
-	pdev->irq_eventfd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
-	if (pdev->irq_eventfd < 0)
-		return -errno;
 	pdev->irq_event_valid = false;
-
-	/*
-	 * Try MSI first.  On the GC570D the VFIO INTx path (mask/unmask via
-	 * VFIO_DEVICE_SET_IRQS) can stall the bridge I2C engine: the HDMI IN 2
-	 * probe then times out at its first receiver register write and the
-	 * whole device fails to initialize.  MSI delivers the same bridge,
-	 * DMA and audio interrupts reliably, so only fall back to INTx when
-	 * the device does not advertise MSI.
-	 */
-	uint32_t indices[2] = {
-		VFIO_PCI_MSI_IRQ_INDEX,
-		VFIO_PCI_INTX_IRQ_INDEX,
-	};
-	for (int i = 0; i < 2; i++) {
-		struct vfio_irq_info irq_info = {
-			.argsz = sizeof(irq_info),
-			.index = indices[i],
-		};
-		if (ioctl(pdev->vfio_device_fd, VFIO_DEVICE_GET_IRQ_INFO, &irq_info) == 0 &&
-		    irq_info.count >= 1) {
-			uint8_t buf[sizeof(struct vfio_irq_set) + sizeof(int)];
-			struct vfio_irq_set *irq_set = (struct vfio_irq_set *)buf;
-			memset(buf, 0, sizeof(buf));
-			irq_set->argsz = sizeof(buf);
-			irq_set->flags = VFIO_IRQ_SET_DATA_EVENTFD | VFIO_IRQ_SET_ACTION_TRIGGER;
-			irq_set->index = indices[i];
-			irq_set->start = 0;
-			irq_set->count = 1;
-			*(int *)&irq_set->data[0] = pdev->irq_eventfd;
-			if (ioctl(pdev->vfio_device_fd, VFIO_DEVICE_SET_IRQS, irq_set) == 0) {
-				pdev->irq_index = indices[i];
-				pdev->msi_enabled = (indices[i] == VFIO_PCI_MSI_IRQ_INDEX);
-				pdev->irq_event_valid = true;
-				dev_info(&pdev->dev,
-					 "VFIO interrupt configured using %s\n",
-					 pdev->msi_enabled ? "MSI" : "INTx");
-				if (!pdev->msi_enabled)
-					vfio_unmask_intx(pdev);
-				return 1;
-			}
-		}
+	if (everlive_vfio_setup_msi(&pdev->vfio) == 0) {
+		pdev->irq_event_valid = true;
+		dev_info(&pdev->dev,
+			 "VFIO interrupt configured using %s\n",
+			 pdev->vfio.msi_enabled ? "MSI" : "INTx");
+		return 1;
 	}
 
 	dev_warn(&pdev->dev,
 		 "VFIO_DEVICE_SET_IRQS unavailable; using 2ms low-latency MMIO IRQ polling\n");
-	pdev->msi_enabled = false;
 	pdev->irq_event_valid = false;
 	return 1;
 }
@@ -837,25 +770,12 @@ int pci_irq_vector(struct pci_dev *pdev, unsigned int nr)
 
 bool pci_dev_msi_enabled(struct pci_dev *pdev)
 {
-	return pdev && pdev->msi_enabled;
+	return pdev && pdev->vfio.msi_enabled;
 }
 
 void pci_free_irq_vectors(struct pci_dev *pdev)
 {
-	if (pdev->vfio_device_fd >= 0 && pdev->irq_eventfd >= 0) {
-		struct vfio_irq_set irq_set = {
-			.argsz = sizeof(irq_set),
-			.flags = VFIO_IRQ_SET_DATA_NONE | VFIO_IRQ_SET_ACTION_TRIGGER,
-			.index = pdev->irq_index,
-			.start = 0,
-			.count = 0,
-		};
-		ioctl(pdev->vfio_device_fd, VFIO_DEVICE_SET_IRQS, &irq_set);
-	}
-	if (pdev->irq_eventfd >= 0) {
-		close(pdev->irq_eventfd);
-		pdev->irq_eventfd = -1;
-	}
+	everlive_vfio_release_irq(&pdev->vfio);
 	pdev->irq_event_valid = false;
 }
 
@@ -878,9 +798,9 @@ void free_irq(unsigned int irq, void *dev_id)
 	(void)irq;
 	(void)dev_id;
 	atomic_store(&g_irq_thread_stop, true);
-	if (g_pdev.irq_eventfd >= 0) {
+	if (g_pdev.vfio.irq_efd >= 0) {
 		uint64_t val = 1;
-		if (write(g_pdev.irq_eventfd, &val, sizeof(val)) < 0) {
+		if (write(g_pdev.vfio.irq_efd, &val, sizeof(val)) < 0) {
 			/* ignore */
 		}
 	}
@@ -2441,8 +2361,8 @@ static void gc570d_handle_ctl_client(int client_fd, uid_t peer_uid,
 	if (strcmp(cmd, "status") == 0) {
 		fprintf(fp, "=== OpenGC570D Userspace Driver (VFIO-PCI + PipeWire) ===\n");
 		fprintf(fp, "pci_device:        %s (%s)\n",
-			g_pdev.bdf, g_pdev.msi_enabled ? "MSI" : "INTx");
-		fprintf(fp, "bar0_size:         0x%zx\n", g_pdev.bar0_size);
+			g_pdev.bdf, g_pdev.vfio.msi_enabled ? "MSI" : "INTx");
+		fprintf(fp, "bar0_size:         0x%zx\n", g_pdev.vfio.bar0_size);
 		if (g_gc) {
 			fprintf(fp, "hdmi1_auto_ready:  %s (phase=%u)\n",
 				READ_ONCE(g_gc->hdmi1_auto_ready) ? "yes" : "no",
@@ -2666,298 +2586,61 @@ static void gc570d_ctl_server_shutdown(void)
  * 6. VFIO-PCI Setup & Main Daemon Loop
  * ========================================================================= */
 
-/*
- * Card discovery lives in libeverlive-core.  1461:0054 is shared with the
- * GC573/GC555, so only a descriptor positively identified as "gc570d"
- * (subsystem 1461:5700) is accepted.  A missing subsystem file fails safe.
- */
-static int find_gc570d_pci_bdf(char *bdf_out, size_t bdf_size)
+static void gc570d_vfio_log(void *user, enum everlive_vfio_log_level level,
+			    const char *msg)
 {
-	struct everlive_device cards[8];
-	int count;
+	struct pci_dev *pdev = user;
+	const char *lvl = "INFO";
 
-	count = everlive_detect_installed_cards(cards, ARRAY_SIZE(cards), NULL);
-	for (int i = 0; i < count; i++) {
-		if (strcmp(cards[i].desc->model_slug, "gc570d") != 0)
-			continue;
-		strscpy(bdf_out, cards[i].pci_bdf, bdf_size);
-		return 0;
-	}
+	if (level == EVERLIVE_VFIO_LOG_WARN)
+		lvl = "WARN";
+	else if (level == EVERLIVE_VFIO_LOG_ERR)
+		lvl = "ERR ";
 
-	return -ENODEV;
+	gc570d_log_msg(lvl, pdev ? &pdev->dev : NULL, "%s\n", msg);
 }
-
-#define GC570D_VFIO_BAR0_MAX_SIZE	(256ULL * 1024 * 1024)
 
 static void gc570d_vfio_close(struct pci_dev *pdev);
 
-static int gc570d_read_sysfs_bar0_size(const char *bdf, size_t *out_size)
-{
-	char path[512];
-	unsigned long long start, end, flags;
-	struct stat st;
-	FILE *f;
-
-	if (!out_size)
-		return -EINVAL;
-	*out_size = 0;
-	if (!bdf || !bdf[0])
-		return -EINVAL;
-
-	snprintf(path, sizeof(path), "/sys/bus/pci/devices/%s/resource", bdf);
-	f = fopen(path, "r");
-	if (f) {
-		int matched = fscanf(f, "%llx %llx %llx", &start, &end, &flags);
-
-		fclose(f);
-		if (matched == 3 && flags != 0 && start <= end &&
-		    end - start + 1 <= SIZE_MAX) {
-			*out_size = (size_t)(end - start + 1);
-			return 0;
-		}
-	}
-
-	/* resource0 is only present while the BAR is enabled. */
-	snprintf(path, sizeof(path),
-		 "/sys/bus/pci/devices/%s/resource0", bdf);
-	if (stat(path, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0) {
-		*out_size = (size_t)st.st_size;
-		return 0;
-	}
-
-	return -ENODATA;
-}
-
-static int gc570d_validate_bar0_size(size_t region_size, size_t sysfs_size,
-				     size_t page_size, size_t max_size,
-				     size_t *out_size)
-{
-	if (!out_size || !page_size)
-		return -EINVAL;
-	if (!region_size || !sysfs_size)
-		return -EINVAL;
-	if (region_size % page_size || sysfs_size % page_size)
-		return -EINVAL;
-	if (sysfs_size > max_size)
-		return -E2BIG;
-	if (region_size > sysfs_size)
-		return -EINVAL;
-
-	*out_size = min(region_size, sysfs_size);
-	return 0;
-}
-
 static int gc570d_vfio_open(struct pci_dev *pdev, const char *requested_bdf)
 {
-	char iommu_link[512], resolved[512], group_dev_path[128];
-	int group_id = -1;
-	int ret = 0;
+	const struct everlive_vfio_ops ops = {
+		.model_slug = "gc570d",
+		.card_label = "AVerMedia GC570D",
+		.not_found_msg =
+			"Could not find AVerMedia GC570D (PCI 1461:0054) in /sys/bus/pci/devices",
+		.bind_hint =
+			"Ensure the card is bound to vfio-pci and permissions are applied via 99-gc570d-vfio.rules",
+		.flags = EVERLIVE_VFIO_F_NO_BUS_MASTER |
+			 EVERLIVE_VFIO_F_PREFER_TYPE1V2,
+		.log = gc570d_vfio_log,
+		.user = pdev,
+	};
+	int ret;
 
 	memset(pdev, 0, sizeof(*pdev));
-	pdev->vfio_container_fd = -1;
-	pdev->vfio_group_fd = -1;
-	pdev->vfio_device_fd = -1;
-	pdev->irq_eventfd = -1;
 	pdev->irq_event_valid = false;
 	pdev->dev.pdev = pdev;
-
 	if (requested_bdf && requested_bdf[0]) {
 		strscpy(pdev->bdf, requested_bdf, sizeof(pdev->bdf));
-	} else {
-		int r = find_gc570d_pci_bdf(pdev->bdf, sizeof(pdev->bdf));
-		if (r < 0) {
-			fprintf(stderr,
-				"[gc570d ERR ] Could not find AVerMedia GC570D (PCI 1461:0054) in /sys/bus/pci/devices\n");
-			return r;
-		}
+		pdev->dev.name = pdev->bdf;
 	}
+
+	ret = everlive_vfio_init(&pdev->vfio, requested_bdf, &ops);
+	if (ret < 0)
+		return ret;
+
+	strscpy(pdev->bdf, pdev->vfio.pci_addr, sizeof(pdev->bdf));
 	pdev->dev.name = pdev->bdf;
-
-	snprintf(iommu_link, sizeof(iommu_link),
-		 "/sys/bus/pci/devices/%s/iommu_group", pdev->bdf);
-	ssize_t len = readlink(iommu_link, resolved, sizeof(resolved) - 1);
-	if (len < 0) {
-		fprintf(stderr,
-			"[gc570d ERR ] PCI device %s has no iommu_group link (%s). Ensure IOMMU is enabled in BIOS/kernel.\n",
-			pdev->bdf, strerror(errno));
-		return -ENODEV;
-	}
-	resolved[len] = '\0';
-	const char *slash = strrchr(resolved, '/');
-	group_id = slash ? atoi(slash + 1) : -1;
-	if (group_id < 0)
-		return -EINVAL;
-
-	pdev->vfio_container_fd = open("/dev/vfio/vfio", O_RDWR | O_CLOEXEC);
-	if (pdev->vfio_container_fd < 0) {
-		int err = errno;
-
-		fprintf(stderr,
-			"[gc570d ERR ] Cannot open /dev/vfio/vfio: %s (run ./install.sh to load vfio-pci and set permissions)\n",
-			strerror(err));
-		ret = -err;
-		goto fail;
-	}
-
-	int api_version = ioctl(pdev->vfio_container_fd, VFIO_GET_API_VERSION);
-	if (api_version != VFIO_API_VERSION) {
-		int err = errno;
-
-		if (api_version < 0) {
-			fprintf(stderr,
-				"[gc570d ERR ] VFIO_GET_API_VERSION failed: %s\n",
-				strerror(err));
-			ret = -err;
-		} else {
-			fprintf(stderr,
-				"[gc570d ERR ] Unsupported VFIO_API_VERSION\n");
-			ret = -EINVAL;
-		}
-		goto fail;
-	}
-
-	snprintf(group_dev_path, sizeof(group_dev_path), "/dev/vfio/%d", group_id);
-	pdev->vfio_group_fd = open(group_dev_path, O_RDWR | O_CLOEXEC);
-	if (pdev->vfio_group_fd < 0) {
-		int err = errno;
-
-		fprintf(stderr,
-			"[gc570d ERR ] Cannot open %s for PCI %s: %s\n"
-			"              Ensure %s is bound to vfio-pci and permissions are applied via 99-gc570d-vfio.rules.\n",
-			group_dev_path, pdev->bdf, strerror(err), pdev->bdf);
-		ret = -err;
-		goto fail;
-	}
-
-	struct vfio_group_status group_status = { .argsz = sizeof(group_status) };
-	if (ioctl(pdev->vfio_group_fd, VFIO_GROUP_GET_STATUS, &group_status) < 0) {
-		int err = errno;
-
-		fprintf(stderr,
-			"[gc570d ERR ] VFIO_GROUP_GET_STATUS failed for group %d: %s\n",
-			group_id, strerror(err));
-		ret = -err;
-		goto fail;
-	}
-	if (!(group_status.flags & VFIO_GROUP_FLAGS_VIABLE)) {
-		fprintf(stderr,
-			"[gc570d ERR ] VFIO group %d is not viable (all devices in the group must be bound to vfio-pci)\n",
-			group_id);
-		ret = -EBUSY;
-		goto fail;
-	}
-
-	if (ioctl(pdev->vfio_group_fd, VFIO_GROUP_SET_CONTAINER, &pdev->vfio_container_fd) < 0) {
-		int err = errno;
-
-		fprintf(stderr, "[gc570d ERR ] VFIO_GROUP_SET_CONTAINER failed: %s\n",
-			strerror(err));
-		ret = -err;
-		goto fail;
-	}
-
-	if (ioctl(pdev->vfio_container_fd, VFIO_SET_IOMMU, VFIO_TYPE1v2_IOMMU) < 0 &&
-	    ioctl(pdev->vfio_container_fd, VFIO_SET_IOMMU, VFIO_TYPE1_IOMMU) < 0) {
-		int err = errno;
-
-		fprintf(stderr, "[gc570d ERR ] VFIO_SET_IOMMU (Type1v2/Type1) failed: %s\n",
-			strerror(err));
-		ret = -err;
-		goto fail;
-	}
-
-	pdev->vfio_device_fd = ioctl(pdev->vfio_group_fd, VFIO_GROUP_GET_DEVICE_FD, pdev->bdf);
-	if (pdev->vfio_device_fd < 0) {
-		int err = errno;
-
-		fprintf(stderr, "[gc570d ERR ] VFIO_GROUP_GET_DEVICE_FD(%s) failed: %s\n",
-			pdev->bdf, strerror(err));
-		ret = -err;
-		goto fail;
-	}
-
-	struct vfio_region_info cfg_reg = {
-		.argsz = sizeof(cfg_reg),
-		.index = VFIO_PCI_CONFIG_REGION_INDEX,
-	};
-	if (ioctl(pdev->vfio_device_fd, VFIO_DEVICE_GET_REGION_INFO, &cfg_reg) == 0)
-		pdev->config_offset = cfg_reg.offset;
-
-	struct vfio_region_info bar0_reg = {
-		.argsz = sizeof(bar0_reg),
-		.index = VFIO_PCI_BAR0_REGION_INDEX,
-	};
-	if (ioctl(pdev->vfio_device_fd, VFIO_DEVICE_GET_REGION_INFO, &bar0_reg) < 0) {
-		int err = errno;
-
-		fprintf(stderr, "[gc570d ERR ] VFIO_DEVICE_GET_REGION_INFO(BAR0) failed: %s\n",
-			strerror(err));
-		ret = -err;
-		goto fail;
-	}
-
-	/*
-	 * Do not trust the VFIO-reported size on its own.  Cross-check it with
-	 * sysfs and validate alignment/bounds before creating the mapping; the
-	 * validated length is also what gc570d_vfio_close() must unmap.
-	 */
-	{
-		size_t sysfs_size = 0;
-		size_t validated_size = 0;
-		long page_size = sysconf(_SC_PAGESIZE);
-		int vret;
-
-		if (page_size <= 0) {
-			fprintf(stderr, "[gc570d ERR ] Cannot determine system page size\n");
-			ret = -EINVAL;
-			goto fail;
-		}
-		vret = gc570d_read_sysfs_bar0_size(pdev->bdf, &sysfs_size);
-		if (vret < 0) {
-			fprintf(stderr,
-				"[gc570d ERR ] Cannot read BAR0 size for %s from sysfs: %s\n",
-				pdev->bdf, strerror(-vret));
-			ret = vret;
-			goto fail;
-		}
-		vret = gc570d_validate_bar0_size(bar0_reg.size, sysfs_size,
-						 (size_t)page_size,
-						 GC570D_VFIO_BAR0_MAX_SIZE,
-						 &validated_size);
-		if (vret < 0) {
-			fprintf(stderr,
-				"[gc570d ERR ] Refusing BAR0: VFIO size=0x%llx, sysfs size=0x%zx (%s)\n",
-				(unsigned long long)bar0_reg.size, sysfs_size,
-				strerror(-vret));
-			ret = vret;
-			goto fail;
-		}
-		pdev->bar0_size = validated_size;
-	}
 	pdev->resource[0].start = 0;
-	pdev->resource[0].end = pdev->bar0_size ? (pdev->bar0_size - 1) : 0;
+	pdev->resource[0].end =
+		pdev->vfio.bar0_size ? (pdev->vfio.bar0_size - 1) : 0;
 	pdev->resource[0].flags = IORESOURCE_MEM;
-
-	pdev->bar0_vaddr = mmap(NULL, pdev->bar0_size, PROT_READ | PROT_WRITE,
-				MAP_SHARED, pdev->vfio_device_fd, bar0_reg.offset);
-	if (pdev->bar0_vaddr == MAP_FAILED) {
-		int err = errno;
-
-		pdev->bar0_vaddr = NULL;
-		fprintf(stderr, "[gc570d ERR ] mmap(BAR0, size=0x%zx) failed: %s\n",
-			pdev->bar0_size, strerror(err));
-		ret = -err;
-		goto fail;
-	}
 
 	dev_info(&pdev->dev,
 		 "VFIO-PCI initialized: group=%d BAR0 mapped at %p (0x%zx bytes) with IOMMU Type1 DMA\n",
-		 group_id, pdev->bar0_vaddr, pdev->bar0_size);
+		 pdev->vfio.iommu_group, pdev->vfio.bar0, pdev->vfio.bar0_size);
 	return 0;
-
-fail:
-	gc570d_vfio_close(pdev);
-	return ret;
 }
 
 static void gc570d_vfio_close(struct pci_dev *pdev)
@@ -2982,22 +2665,7 @@ static void gc570d_vfio_close(struct pci_dev *pdev)
 			 "%d DMA mapping(s) still live at VFIO teardown\n",
 			 leaked);
 
-	if (pdev->bar0_vaddr && pdev->bar0_size) {
-		munmap(pdev->bar0_vaddr, pdev->bar0_size);
-		pdev->bar0_vaddr = NULL;
-	}
-	if (pdev->vfio_device_fd >= 0) {
-		close(pdev->vfio_device_fd);
-		pdev->vfio_device_fd = -1;
-	}
-	if (pdev->vfio_group_fd >= 0) {
-		close(pdev->vfio_group_fd);
-		pdev->vfio_group_fd = -1;
-	}
-	if (pdev->vfio_container_fd >= 0) {
-		close(pdev->vfio_container_fd);
-		pdev->vfio_container_fd = -1;
-	}
+	everlive_vfio_cleanup(&pdev->vfio);
 }
 
 /*
@@ -3166,7 +2834,7 @@ static void print_usage(const char *prog)
 	printf("  --no-auto-hdmi1    Disable automatic HDMI IN 1 receiver setup\n");
 	printf("\n");
 	printf("Presentation:\n");
-	printf("  --sdl              Open the EverLive SDL2 window\n");
+	printf("  --sdl              Open the EverLive SDL2 window (default)\n");
 	printf("  --headless         No SDL window; capture, V4L2 and audio only\n");
 	printf("  -s, --studio       Alias for --headless (clean OBS/Studio mode)\n");
 	printf("  -f, --fullscreen   Start fullscreen (F/F11 toggles)\n");
@@ -3182,6 +2850,17 @@ static void print_usage(const char *prog)
 	printf("  --scale MODE       fit|integer (default: fit)\n");
 	printf("  -v, --volume VOL   Initial SDL2 audio volume (0.0-1.5 or 0-150)\n");
 	printf("  --title TEXT       Window title (default: EverLive DUO)\n");
+	printf("  --fg-backend MODE  Frame generation backend (ignored on GC570D)\n");
+	printf("\n");
+	printf("Audio & Control:\n");
+	printf("  --audio-tap [NAME] Mirror active input audio into a PipeWire sink\n");
+	printf("                     (default: %s)\n",
+	       EVERLIVE_AUDIO_TAP_DEFAULT);
+	printf("  --ipc-socket PATH  Control socket for the Control Hub\n");
+	printf("                     (default: $XDG_RUNTIME_DIR/everlive.sock)\n");
+	printf("  --no-ipc           Do not open the control sockets\n");
+	printf("  -V, --version      Print version information and exit\n");
+	printf("  -h, --help         Show this help message and exit\n");
 	printf("\n");
 	printf("Virtual cameras:\n");
 	printf("  --v4l2 DEV         Publish selected input to DEV (e.g. /dev/video10)\n");
@@ -3195,8 +2874,13 @@ int main(int argc, char **argv)
 {
 	const char *requested_bdf = NULL;
 	struct gc570d_everlive_options live = {
+#ifdef HAVE_SDL2
+		.enable_sdl = true,
+		.headless = false,
+#else
 		.enable_sdl = false,
 		.headless = true,
+#endif
 		.pip = false,
 		.osd = true,
 		.fullscreen = false,
@@ -3211,9 +2895,15 @@ int main(int argc, char **argv)
 		.v4l2 = { NULL, NULL },
 		.title = "EverLive DUO",
 	};
-	bool want_sdl = false;
-	bool want_headless = false;
-	bool want_studio = false;
+#ifdef HAVE_SDL2
+	bool headless = false;
+#else
+	bool headless = true;
+#endif
+	bool studio = false;
+	const char *ipc_socket_override = NULL;
+	bool ipc_disabled = false;
+	const char *audio_tap_node = NULL;
 	int ret;
 
 	for (int i = 1; i < argc; i++) {
@@ -3228,12 +2918,20 @@ int main(int argc, char **argv)
 		} else if (strcmp(arg, "--no-auto-hdmi1") == 0) {
 			auto_hdmi1 = false;
 		} else if (strcmp(arg, "--sdl") == 0) {
-			want_sdl = true;
+#ifdef HAVE_SDL2
+			headless = false;
+#else
+			fprintf(stderr,
+				"[gc570d WARN] --sdl ignored: built without SDL2 support\n");
+			headless = true;
+#endif
+			studio = false;
 		} else if (strcmp(arg, "--headless") == 0) {
-			want_headless = true;
+			headless = true;
 		} else if (strcmp(arg, "-s") == 0 ||
 			   strcmp(arg, "--studio") == 0) {
-			want_studio = true;
+			headless = true;
+			studio = true;
 			live.osd = false;
 		} else if (strcmp(arg, "--streamer-mode") == 0 ||
 			   strcmp(arg, "--clean") == 0 ||
@@ -3309,6 +3007,34 @@ int main(int argc, char **argv)
 				live.v4l2[0] = "/dev/video10";
 		} else if (strncmp(arg, "--loopback=", 11) == 0) {
 			live.v4l2[0] = arg + 11;
+		} else if (strcmp(arg, "--ipc-socket") == 0) {
+			if (i + 1 >= argc) {
+				fprintf(stderr,
+					"[gc570d ERR ] --ipc-socket requires a path\n");
+				return 1;
+			}
+			ipc_socket_override = argv[++i];
+		} else if (strncmp(arg, "--ipc-socket=", 13) == 0) {
+			ipc_socket_override = arg + 13;
+		} else if (strcmp(arg, "--no-ipc") == 0) {
+			ipc_disabled = true;
+		} else if (strcmp(arg, "--audio-tap") == 0) {
+			if (i + 1 < argc && argv[i + 1][0] != '-' &&
+			    strncmp(argv[i + 1], "0000:", 5) != 0)
+				audio_tap_node = argv[++i];
+			else
+				audio_tap_node = EVERLIVE_AUDIO_TAP_DEFAULT;
+		} else if (strncmp(arg, "--audio-tap=", 12) == 0) {
+			audio_tap_node = arg + 12;
+		} else if (strcmp(arg, "--fg-backend") == 0 && i + 1 < argc) {
+			++i; /* accepted for parity; GC570D has no framegen */
+		} else if (strncmp(arg, "--fg-backend=", 13) == 0) {
+			/* accepted for parity; GC570D has no framegen */
+		} else if (strcmp(arg, "--version") == 0 ||
+			   strcmp(arg, "-V") == 0) {
+			everlive_print_version("opengc570d-userd", "gc570d",
+					       EVERLIVE_VERSION);
+			return 0;
 		} else if (strcmp(arg, "--help") == 0 ||
 			   strcmp(arg, "-h") == 0) {
 			print_usage(argv[0]);
@@ -3321,21 +3047,20 @@ int main(int argc, char **argv)
 		}
 	}
 
-	/* Explicit --sdl wins; --headless/--studio keep the window closed. */
-	live.enable_sdl = want_sdl && !want_headless && !want_studio;
-	live.headless = !live.enable_sdl;
-	live.studio = want_studio;
+	/* Timestamped, line-buffered output from here on (--help stays plain). */
+	everlive_log_init();
+
+	/* Last of --sdl / --headless / --studio wins. */
+#ifdef HAVE_SDL2
+	live.enable_sdl = !headless;
+	live.headless = headless;
+#else
+	live.enable_sdl = false;
+	live.headless = true;
+#endif
+	live.studio = studio;
 	if (live.headless)
 		live.vsync = false;
-
-	/* Raise RLIMIT_MEMLOCK so VFIO_IOMMU_MAP_DMA can pin DMA buffers */
-	struct rlimit rlim = { RLIM_INFINITY, RLIM_INFINITY };
-	if (setrlimit(RLIMIT_MEMLOCK, &rlim) < 0) {
-		if (getrlimit(RLIMIT_MEMLOCK, &rlim) == 0 && rlim.rlim_cur < rlim.rlim_max) {
-			rlim.rlim_cur = rlim.rlim_max;
-			(void)setrlimit(RLIMIT_MEMLOCK, &rlim);
-		}
-	}
 
 	signal(SIGINT, on_signal);
 	signal(SIGTERM, on_signal);
@@ -3349,9 +3074,11 @@ int main(int argc, char **argv)
 	 * the card.  A foreign or permissive fallback directory must abort
 	 * startup instead of becoming a control-socket path.
 	 */
-	ret = gc570d_prepare_runtime_dirs();
-	if (ret < 0)
-		return 1;
+	if (!ipc_disabled) {
+		ret = gc570d_prepare_runtime_dirs();
+		if (ret < 0)
+			return 1;
+	}
 
 	ret = gc570d_vfio_open(&g_pdev, requested_bdf);
 	if (ret < 0)
@@ -3405,23 +3132,25 @@ int main(int argc, char **argv)
 	if (ret < 0)
 		fprintf(stderr, "[gc570d WARN] Failed to start userspace audio streams: %d\n", ret);
 
-	ret = gc570d_ctl_server_init();
-	if (ret < 0) {
-		if (everlive_ipc_is_security_error(ret)) {
-			char msg[512];
+	if (!ipc_disabled) {
+		ret = gc570d_ctl_server_init();
+		if (ret < 0) {
+			if (everlive_ipc_is_security_error(ret)) {
+				char msg[512];
 
-			everlive_ipc_describe_error(ret, g_ctl_dir_path, msg,
-						    sizeof(msg));
-			fprintf(stderr, "[gc570d ERR ] %s\n", msg);
-			goto shutdown;
+				everlive_ipc_describe_error(ret, g_ctl_dir_path,
+							    msg, sizeof(msg));
+				fprintf(stderr, "[gc570d ERR ] %s\n", msg);
+				goto shutdown;
+			}
+			fprintf(stderr,
+				"[gc570d WARN] Legacy control socket unavailable: %s\n",
+				strerror(-ret));
+		} else {
+			fprintf(stderr,
+				"[gc570d INFO] Userspace daemon running (control socket: %s)\n",
+				g_ctl_sock_path);
 		}
-		fprintf(stderr,
-			"[gc570d WARN] Legacy control socket unavailable: %s\n",
-			strerror(-ret));
-	} else {
-		fprintf(stderr,
-			"[gc570d INFO] Userspace daemon running (control socket: %s)\n",
-			g_ctl_sock_path);
 	}
 
 	ret = gc570d_everlive_start(g_framestore, g_gc, &live);
@@ -3430,24 +3159,40 @@ int main(int argc, char **argv)
 			"[gc570d WARN] Failed to start EverLive frontend: %d\n",
 			ret);
 
-	gc570d_jsonrpc_set_stats_fn(gc570d_user_pipeline_stats);
-	gc570d_jsonrpc_set_dev(g_gc);
-	ret = gc570d_jsonrpc_init(EVERLIVE_VERSION);
-	if (ret < 0) {
-		if (everlive_ipc_is_security_error(ret)) {
-			char msg[512];
+	if (audio_tap_node) {
+#ifdef HAVE_LIBPIPEWIRE
+		if (everlive_audio_tap_start(audio_tap_node) == 0)
+			everlive_audio_tap_set_format(48000, 2);
+		else
+			fprintf(stderr,
+				"[gc570d WARN] Audio tap '%s' unavailable\n",
+				audio_tap_node);
+#else
+		fprintf(stderr,
+			"[gc570d WARN] --audio-tap ignored: built without PipeWire support\n");
+#endif
+	}
 
-			everlive_ipc_describe_error(ret, NULL, msg,
-						    sizeof(msg));
-			fprintf(stderr, "[gc570d ERR ] %s\n", msg);
-			goto shutdown;
+	if (!ipc_disabled) {
+		gc570d_jsonrpc_set_stats_fn(gc570d_user_pipeline_stats);
+		gc570d_jsonrpc_set_dev(g_gc);
+		ret = gc570d_jsonrpc_init(EVERLIVE_VERSION, ipc_socket_override);
+		if (ret < 0) {
+			if (everlive_ipc_is_security_error(ret)) {
+				char msg[512];
+
+				everlive_ipc_describe_error(ret, NULL, msg,
+							    sizeof(msg));
+				fprintf(stderr, "[gc570d ERR ] %s\n", msg);
+				goto shutdown;
+			}
+			fprintf(stderr,
+				"[gc570d WARN] JSON-RPC control socket unavailable; continuing without remote control\n");
+		} else {
+			fprintf(stderr,
+				"[gc570d INFO] JSON-RPC control socket: %s\n",
+				gc570d_jsonrpc_socket_path());
 		}
-		fprintf(stderr,
-			"[gc570d WARN] JSON-RPC control socket unavailable; continuing without remote control\n");
-	} else {
-		fprintf(stderr,
-			"[gc570d INFO] JSON-RPC control socket: %s\n",
-			gc570d_jsonrpc_socket_path());
 	}
 
 	struct timespec ts_mono_prev = { 0 }, ts_boot_prev = { 0 };
@@ -3594,6 +3339,7 @@ shutdown:
 	gc570d_jsonrpc_shutdown();
 	gc570d_ctl_server_shutdown();
 #ifdef HAVE_LIBPIPEWIRE
+	everlive_audio_tap_stop();
 	gc570d_pipewire_shutdown();
 #endif
 	if (probed)

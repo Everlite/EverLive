@@ -6,7 +6,7 @@
 #ifndef GC573_USER_EDID_H
 #define GC573_USER_EDID_H
 
-#include "gc573-user-compat.h"
+#include "everlive_compat.h"
 
 #define GC573_EDID_SIZE		256
 /* The GC573 hardware only exposes a base block plus one CTA-861 extension. */

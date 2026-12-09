@@ -226,6 +226,16 @@ class WidgetTests(unittest.TestCase):
         after = button.icon().pixmap(16, 16, QIcon.Normal, QIcon.Off).toImage()
         self.assertNotEqual(before, after)
 
+    def test_eliding_label_shortens_painting_but_keeps_text(self):
+        text = "3840 × 2160 @ 59.94 FPS"
+        label = ui_widgets.ElidingLabel(text)
+        label.resize(400, 24)
+        self.assertEqual(label.displayed_text(), text)
+        label.resize(60, 24)
+        self.assertTrue(label.displayed_text().endswith("…"))
+        self.assertEqual(label.text(), text)
+        self.assertFalse(label.grab().isNull())  # paints the shortened text
+
 
 if __name__ == "__main__":
     unittest.main()

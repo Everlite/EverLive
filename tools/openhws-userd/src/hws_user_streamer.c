@@ -26,6 +26,13 @@
 #include <time.h>
 #include <unistd.h>
 
+#ifndef EVERLIVE_VERSION
+#define EVERLIVE_VERSION "2.1.0"
+#endif
+#ifndef HWS_ENGINE_VERSION
+#define HWS_ENGINE_VERSION "1.0.0"
+#endif
+
 #ifdef HAVE_SDL2
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_syswm.h>
@@ -36,15 +43,16 @@
 #include "everlive_x11_embed.h"
 #endif
 
-#include "hws_audio_tap.h"
+#include "everlive_audio_tap.h"
 #include "hws_camera.h"
 #include "hws_capture.h"
 #include "hws_ipc.h"
 #include "everlive_ipc.h"
-#include "hws_log.h"
-#include "hws_nosignal.h"
+#include "everlive_log.h"
+#include "everlive_version.h"
+#include "everlive_nosignal.h"
 #include "hws_user_regs.h"
-#include "hws_v4l2out.h"
+#include "everlive_v4l2out.h"
 
 #ifndef HWS_ENGINE_VERSION
 #define HWS_ENGINE_VERSION "1.0.0"
@@ -65,7 +73,7 @@ static const char *const kOsdPosNames[] = { "top", "bottom" };
 
 static volatile sig_atomic_t g_quit;
 static struct hws_capture *g_cap;
-static struct hws_no_signal g_nosignal = { .lock = PTHREAD_MUTEX_INITIALIZER };
+static struct everlive_no_signal g_nosignal = { .lock = PTHREAD_MUTEX_INITIALIZER };
 
 static bool g_headless;
 static bool g_fullscreen;
@@ -92,7 +100,7 @@ static pthread_mutex_t g_v4l2_lock = PTHREAD_MUTEX_INITIALIZER;
 static char g_v4l2_path[64];
 static bool g_v4l2_enabled;
 static bool g_v4l2_dirty;
-static struct hws_v4l2out g_v4l2 = { .fd = -1 };
+static struct everlive_v4l2out g_v4l2 = { .fd = -1 };
 
 static bool g_camera = true;
 
@@ -245,8 +253,8 @@ static void audio_packet(const int16_t *pcm, size_t bytes, void *user)
 			buf[i] = v > 32767.f ? 32767 : v < -32768.f ? -32768 : (int16_t)v;
 		}
 	}
-	if (hws_audio_tap_active())
-		hws_audio_tap_write(buf, n * 2, 16);
+	if (everlive_audio_tap_active())
+		everlive_audio_tap_write(buf, n * 2, 16);
 #ifdef HAVE_SDL2
 	if (g_audio_dev) {
 		Uint32 max = HWS_AUDIO_RATE * 4 * AUDIO_MAX_QUEUE_MS / 1000;
@@ -275,9 +283,9 @@ static void output_apply_v4l2_config(void)
 	snprintf(path, sizeof(path), "%s", g_v4l2_path);
 	pthread_mutex_unlock(&g_v4l2_lock);
 
-	hws_v4l2out_close(&g_v4l2);
+	everlive_v4l2out_close(&g_v4l2);
 	if (enabled && path[0])
-		hws_v4l2out_open(&g_v4l2, path);
+		everlive_v4l2out_open(&g_v4l2, path);
 }
 
 static void output_publish(const uint8_t *frame, size_t bytes, unsigned int w,
@@ -286,7 +294,7 @@ static void output_publish(const uint8_t *frame, size_t bytes, unsigned int w,
 	if (hws_camera_active())
 		hws_camera_publish(frame, bytes, w, h, no_signal);
 	if (g_v4l2.fd >= 0)
-		hws_v4l2out_write(&g_v4l2, frame, w, h);
+		everlive_v4l2out_write(&g_v4l2, frame, bytes, w, h);
 }
 
 static void *output_thread(void *arg)
@@ -314,13 +322,16 @@ static void *output_thread(void *arg)
 			if (st.signal)
 				continue;
 			last_standby = now_us();
-			if (hws_no_signal_ensure(&g_nosignal, HWS_NO_SIGNAL_DEFAULT_WIDTH,
-						 HWS_NO_SIGNAL_DEFAULT_HEIGHT) < 0)
+			if (everlive_no_signal_ensure(&g_nosignal,
+						      EVERLIVE_NO_SIGNAL_DEFAULT_WIDTH,
+						      EVERLIVE_NO_SIGNAL_DEFAULT_HEIGHT) < 0)
 				continue;
-			pix = hws_no_signal_frame(&g_nosignal, &bytes);
+			pix = everlive_no_signal_frame(&g_nosignal, &bytes);
 			if (pix)
-				output_publish(pix, bytes, hws_no_signal_width(&g_nosignal),
-					       hws_no_signal_height(&g_nosignal), true);
+				output_publish(pix, bytes,
+					       everlive_no_signal_width(&g_nosignal),
+					       everlive_no_signal_height(&g_nosignal),
+					       true);
 		}
 	}
 	hws_capture_release(g_cap, CONSUMER_OUTPUT);
@@ -515,8 +526,8 @@ static void publish_stats(int win_w, int win_h)
 	snprintf(st.v4l2_path, sizeof(st.v4l2_path), "%s", g_v4l2_enabled ? g_v4l2_path : "");
 	pthread_mutex_unlock(&g_v4l2_lock);
 	st.v4l2_configured = g_v4l2.configured;
-	st.v4l2_width = g_v4l2.out_w;
-	st.v4l2_height = g_v4l2.out_h;
+	st.v4l2_width = g_v4l2.width;
+	st.v4l2_height = g_v4l2.height;
 	st.v4l2_frames = g_v4l2.frames;
 	st.v4l2_dropped = g_v4l2.dropped;
 	st.osd_enabled = g_osd;
@@ -1794,12 +1805,13 @@ static void run_window(void)
 
 			hws_capture_get_status(g_cap, &cs);
 			if (!cs.signal && !tex_nosignal &&
-			    hws_no_signal_ensure(&g_nosignal, HWS_NO_SIGNAL_DEFAULT_WIDTH,
-						 HWS_NO_SIGNAL_DEFAULT_HEIGHT) == 0) {
+			    everlive_no_signal_ensure(&g_nosignal,
+						      EVERLIVE_NO_SIGNAL_DEFAULT_WIDTH,
+						      EVERLIVE_NO_SIGNAL_DEFAULT_HEIGHT) == 0) {
 				size_t bytes;
-				const void *pix = hws_no_signal_frame(&g_nosignal, &bytes);
-				unsigned int w = hws_no_signal_width(&g_nosignal);
-				unsigned int h = hws_no_signal_height(&g_nosignal);
+				const void *pix = everlive_no_signal_frame(&g_nosignal, &bytes);
+				unsigned int w = everlive_no_signal_width(&g_nosignal);
+				unsigned int h = everlive_no_signal_height(&g_nosignal);
 
 				if (tex)
 					SDL_DestroyTexture(tex);
@@ -1893,6 +1905,7 @@ static void usage(const char *argv0)
 	       "  --v4l2 DEVICE          write frames to a v4l2loopback node\n"
 	       "  --loopback [DEVICE]    same, default /dev/video10\n"
 	       "  --headless             no window: frame store, V4L2 and audio tap only\n"
+	       "  --sdl                  open the EverLive SDL2 window (default)\n"
 	       "  --audio-tap [NAME]     mirror audio into a PipeWire sink\n"
 	       "  --no-audio             no local audio playback\n"
 	       "  --no-camera            do not publish /dev/shm%s\n"
@@ -1900,6 +1913,9 @@ static void usage(const char *argv0)
 	       "  --no-ipc               no control socket\n"
 	       "  --parent-winid ID      embed into an X11 window (Console Hub)\n"
 	       "  --slots N              DMA frame slots (default %d)\n"
+	       "  --fg-backend MODE      frame generation backend (ignored on HWS UHD)\n"
+	       "  -V, --version          print version information and exit\n"
+	       "  -h, --help             show this help message and exit\n"
 	       "Hotkeys: f fullscreen, a aspect, l scale, up/down volume, m mute,\n"
 	       "         o OSD, p OSD top/bottom, s streamer mode, F1 help, q quit\n",
 	       argv0, HWS_CAMERA_SHM_NAME, HWS_CAPTURE_DEFAULT_SLOTS);
@@ -1978,6 +1994,7 @@ int main(int argc, char **argv)
 		{ "fg-low-latency", no_argument, NULL, OPT_IGNORE },
 		{ "no-fg-low-latency", no_argument, NULL, OPT_IGNORE },
 		{ "no-hdr", no_argument, NULL, OPT_IGNORE },
+		{ "version", no_argument, NULL, 'V' },
 		{ "help", no_argument, NULL, 'h' },
 		{ NULL, 0, NULL, 0 },
 	};
@@ -1987,8 +2004,7 @@ int main(int argc, char **argv)
 	pthread_t out_thread;
 	int c, ret;
 
-	hws_log_init();
-	while ((c = getopt_long(argc, argv, "fv:h", opts, NULL)) != -1) {
+	while ((c = getopt_long(argc, argv, "fv:Vh", opts, NULL)) != -1) {
 		switch (c) {
 		case 'f': g_fullscreen = true; break;
 		case OPT_VSYNC: g_vsync = true; break;
@@ -2022,7 +2038,7 @@ int main(int argc, char **argv)
 			if (!optarg && optind < argc && argv[optind][0] != '-' &&
 			    strncmp(argv[optind], "0000:", 5))
 				optarg = argv[optind++];
-			audio_tap = optarg ? optarg : HWS_AUDIO_TAP_DEFAULT;
+			audio_tap = optarg ? optarg : EVERLIVE_AUDIO_TAP_DEFAULT;
 			break;
 		case OPT_NO_AUDIO: g_play_audio = false; break;
 		case OPT_NO_CAMERA: g_camera = false; break;
@@ -2039,12 +2055,18 @@ int main(int argc, char **argv)
 		case OPT_IGNORE_ARG:
 		case OPT_IGNORE:
 			break;	/* not on this card */
+		case 'V':
+			everlive_print_version("hws_user_streamer", "hwsuhd",
+					       EVERLIVE_VERSION);
+			return 0;
 		case 'h': usage(argv[0]); return 0;
 		default: usage(argv[0]); return 2;
 		}
 	}
 	if (optind < argc)
 		ccfg.bdf = argv[optind];
+
+	everlive_log_init();
 
 	signal(SIGINT, on_signal);
 	signal(SIGTERM, on_signal);
@@ -2066,8 +2088,8 @@ int main(int argc, char **argv)
 			hws_camera_start(cs.bdf);
 	}
 	if (audio_tap) {
-		if (hws_audio_tap_start(audio_tap) == 0)
-			hws_audio_tap_set_format(HWS_AUDIO_RATE, HWS_AUDIO_CHANNELS);
+		if (everlive_audio_tap_start(audio_tap) == 0)
+			everlive_audio_tap_set_format(HWS_AUDIO_RATE, HWS_AUDIO_CHANNELS);
 		else
 			fprintf(stderr, "[HWS-USER][WARN] audio tap %s unavailable\n", audio_tap);
 	}
@@ -2119,8 +2141,8 @@ int main(int argc, char **argv)
 	pthread_join(out_thread, NULL);
 	hws_capture_stop(g_cap);
 	hws_camera_stop();
-	hws_v4l2out_close(&g_v4l2);
-	hws_audio_tap_stop();
+	everlive_v4l2out_close(&g_v4l2);
+	everlive_audio_tap_stop();
 	if (use_ipc)
 		hws_ipc_stop();
 #ifdef HAVE_SDL2
@@ -2128,6 +2150,6 @@ int main(int argc, char **argv)
 		SDL_CloseAudioDevice(g_audio_dev);
 	SDL_Quit();
 #endif
-	hws_no_signal_destroy(&g_nosignal);
+	everlive_no_signal_destroy(&g_nosignal);
 	return 0;
 }

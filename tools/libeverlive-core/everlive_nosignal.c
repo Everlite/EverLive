@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
- * hws_nosignal.c — Procedural YUYV standby screen for EverLive
+ * everlive_nosignal.c — Procedural YUYV standby screen for EverLive
  *
  * Draws a dark-gaming "NO HDMI SIGNAL" card into an RGB scratch canvas and
  * converts it once to BT.601 limited-range YUYV, which is what the SDL2
@@ -9,8 +9,8 @@
  * 30 fps costs one memcpy to the GPU and one write() to the loopback node.
  */
 
-#include "hws_nosignal.h"
-#include "hws_font8x8.h"
+#include "everlive_nosignal.h"
+#include "third_party/font8x8.h"
 
 #include <errno.h>
 #include <math.h>
@@ -449,8 +449,8 @@ static int ns_generate(uint8_t *yuyv, unsigned int w, unsigned int h)
 /* Public API                                                         */
 /* ------------------------------------------------------------------ */
 
-int hws_no_signal_ensure(struct hws_no_signal *ns, unsigned int width,
-			   unsigned int height)
+int everlive_no_signal_ensure(struct everlive_no_signal *ns, unsigned int width,
+			      unsigned int height)
 {
 	uint8_t *pixels;
 	int ret;
@@ -490,7 +490,8 @@ int hws_no_signal_ensure(struct hws_no_signal *ns, unsigned int width,
 	return 0;
 }
 
-const void *hws_no_signal_frame(struct hws_no_signal *ns, size_t *bytes)
+const void *everlive_no_signal_frame(struct everlive_no_signal *ns,
+				     size_t *bytes)
 {
 	const void *frame;
 
@@ -505,17 +506,17 @@ const void *hws_no_signal_frame(struct hws_no_signal *ns, size_t *bytes)
 	return frame;
 }
 
-unsigned int hws_no_signal_width(const struct hws_no_signal *ns)
+unsigned int everlive_no_signal_width(const struct everlive_no_signal *ns)
 {
 	return ns ? ns->width : 0U;
 }
 
-unsigned int hws_no_signal_height(const struct hws_no_signal *ns)
+unsigned int everlive_no_signal_height(const struct everlive_no_signal *ns)
 {
 	return ns ? ns->height : 0U;
 }
 
-void hws_no_signal_destroy(struct hws_no_signal *ns)
+void everlive_no_signal_destroy(struct everlive_no_signal *ns)
 {
 	if (!ns)
 		return;

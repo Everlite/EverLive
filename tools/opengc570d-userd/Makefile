@@ -8,8 +8,10 @@
 CC ?= gcc
 PKG_CONFIG ?= pkg-config
 CFLAGS ?= -O2 -g
+FORTIFY_CFLAGS := $(if $(filter -O0 -fsanitize=%,$(CFLAGS)),,-U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3)
 LDFLAGS ?= -pthread
 DEPFLAGS := -MMD -MP
+EVERLIVE_VERSION := $(shell tr -d '[:space:]' < ../../VERSION 2>/dev/null || echo 2.1.0)
 
 # P2-3 / #103: callback and V4L2-style parameters are unused by design.
 WARN_CFLAGS := -Wall -Wextra -Wno-unused-parameter
@@ -21,10 +23,11 @@ CORE_DIR := ../libeverlive-core
 CORE_LIB := $(CORE_DIR)/libeverlive_core.a
 CORE_V4L2_DIR := $(CORE_DIR)/v4l2
 
-USER_CFLAGS := $(CFLAGS) $(WARN_CFLAGS) -std=gnu11 \
+USER_CFLAGS := $(CFLAGS) $(FORTIFY_CFLAGS) $(WARN_CFLAGS) -std=gnu11 \
 	-D_GNU_SOURCE -DGC570D_USERSPACE -DGC570D_DEVELOPER_DEBUGFS \
+	-DEVERLIVE_VERSION='"$(EVERLIVE_VERSION)"' \
 	-Isrc -I. -I$(CORE_DIR) -I$(CORE_DIR)/osd
-override LDFLAGS += -pthread
+override LDFLAGS += -pthread -Wl,-z,relro,-z,now
 USER_LDFLAGS := $(LDFLAGS) -lm -lrt
 
 # P2-3 / #103: these two files are kernel-derived and compare signed Linux
@@ -48,6 +51,9 @@ endif
 ifneq ($(strip $(PW_LIBS)),)
 USER_CFLAGS += -DHAVE_LIBPIPEWIRE $(PW_CFLAGS)
 USER_LDFLAGS += $(PW_LIBS)
+AUDIO_TAP_DEPS := $(CORE_DIR)/everlive_audio_tap-gc570d.o
+else
+AUDIO_TAP_DEPS :=
 endif
 
 USERD_SRCS := \
@@ -68,6 +74,7 @@ USERD_SRCS := \
 USERD_OBJS := $(USERD_SRCS:.c=.o)
 OSD_DIR := $(CORE_DIR)/osd
 OSD_OBJ := $(OSD_DIR)/everlive_osd-gc570d.o
+AUDIO_TAP_OBJ := $(CORE_DIR)/everlive_audio_tap-gc570d.o
 
 USER_HEADERS := \
 	src/gc570d.h \
@@ -75,7 +82,6 @@ USER_HEADERS := \
 	src/gc570d-user-compat.h \
 	src/gc570d_everlive.h \
 	src/gc570d-jsonrpc.h \
-	src/gc570d_font8x8.h \
 	data/gc570d_hdr_lut_3000.inc \
 	data/gc570d_no_signal_640x360.inc
 
@@ -83,8 +89,8 @@ TARGETS := opengc570d-userd gc570d-ctl libgc570d-v4l2.so
 
 all: $(TARGETS)
 
-opengc570d-userd: $(USERD_OBJS) $(OSD_OBJ) $(CORE_LIB)
-	$(CC) $(USER_CFLAGS) -o $@ $(USERD_OBJS) $(OSD_OBJ) $(USER_LDFLAGS) $(LDFLAGS) $(CORE_LIB)
+opengc570d-userd: $(USERD_OBJS) $(OSD_OBJ) $(AUDIO_TAP_DEPS) $(CORE_LIB)
+	$(CC) $(USER_CFLAGS) -o $@ $(USERD_OBJS) $(OSD_OBJ) $(AUDIO_TAP_DEPS) $(USER_LDFLAGS) $(LDFLAGS) $(CORE_LIB)
 	@chmod 0755 $@
 
 $(CORE_LIB):
@@ -97,9 +103,12 @@ $(OSD_OBJ): $(OSD_DIR)/everlive_osd.c $(OSD_DIR)/everlive_osd.h \
 	    $(OSD_DIR)/everlive_osd_theme.h
 	$(CC) $(USER_CFLAGS) $(DEPFLAGS) -c -o $@ $<
 
+$(AUDIO_TAP_OBJ): $(CORE_DIR)/everlive_audio_tap.c $(CORE_DIR)/everlive_audio_tap.h
+	$(CC) $(USER_CFLAGS) $(DEPFLAGS) -c -o $@ $<
+
 gc570d-ctl: src/gc570d-ctl.c $(CORE_LIB)
-	$(CC) $(CFLAGS) $(WARN_CFLAGS) -std=gnu11 -D_GNU_SOURCE \
-		-I$(CORE_DIR) -o $@ src/gc570d-ctl.c $(CORE_LIB)
+	$(CC) $(CFLAGS) $(FORTIFY_CFLAGS) $(WARN_CFLAGS) -std=gnu11 -D_GNU_SOURCE \
+		-I$(CORE_DIR) -o $@ src/gc570d-ctl.c $(CORE_LIB) $(LDFLAGS)
 	@chmod 0755 $@
 
 libgc570d-v4l2.so: src/gc570d-v4l2.c \
@@ -109,19 +118,19 @@ libgc570d-v4l2.so: src/gc570d-v4l2.c \
 		$(CORE_V4L2_DIR)/everlive_v4l2_preload.c \
 		$(CORE_DIR)/everlive_framestore.h \
 		$(CORE_LIB)
-	$(CC) $(CFLAGS) $(WARN_CFLAGS) -std=gnu11 -D_GNU_SOURCE \
-		-shared -fPIC -Wl,-Bsymbolic \
+	$(CC) $(CFLAGS) $(FORTIFY_CFLAGS) $(WARN_CFLAGS) -std=gnu11 -D_GNU_SOURCE \
+		-fvisibility=hidden -shared -fPIC -Wl,-Bsymbolic -Wl,--exclude-libs,ALL \
 		-Isrc -I$(CORE_DIR) -I$(CORE_V4L2_DIR) \
 		-o $@ src/gc570d-v4l2.c \
 		$(CORE_V4L2_DIR)/everlive_v4l2_state.c \
 		$(CORE_V4L2_DIR)/everlive_v4l2_preload.c \
-		$(CORE_LIB) -ldl -lrt -pthread
+		$(CORE_LIB) $(LDFLAGS) -ldl -lrt
 	@chmod 0644 $@
 
 test selftest:
 	$(MAKE) -C ../../tests test
 
--include $(USERD_OBJS:.o=.d) $(OSD_OBJ:.o=.d)
+-include $(USERD_OBJS:.o=.d) $(OSD_OBJ:.o=.d) $(AUDIO_TAP_DEPS:.o=.d)
 
 PREFIX ?= /usr/local
 DESTDIR ?=
@@ -177,6 +186,7 @@ uninstall-system:
 uninstall: uninstall-bin uninstall-system
 
 clean:
-	rm -f $(USERD_OBJS) $(USERD_OBJS:.o=.d) $(TARGETS)
+	rm -f $(USERD_OBJS) $(USERD_OBJS:.o=.d) $(OSD_OBJ) $(OSD_OBJ:.o=.d) \
+		$(AUDIO_TAP_OBJ) $(AUDIO_TAP_OBJ:.o=.d) $(TARGETS)
 
 .PHONY: all clean test selftest install uninstall

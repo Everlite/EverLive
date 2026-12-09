@@ -11,6 +11,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.1.0] - 2026-12-09
+
+### Added
+- **Declarative card manifests & codegen (`#121`, `#177`):** added single-source manifests under `data/cards/{gc573,gc570d,hwsuhd,gc553g2}.json` and `tools/cards/gen.py` generating `everlive_card_registry.h`, `card_profile_data.py`, `everlive-card-env`, and `docs/CARDS.md`, plus `everlive-ctl detect --json` reporting all four cards.
+- **Shared core modules in `libeverlive-core` (`0.3.0`):** extracted `everlive_log` (`#171`), `everlive_nosignal` (`#174`), `everlive_audio_tap` (`#172`), `everlive_v4l2out` (`#175`), `everlive_vfio` (`#176`), `everlive_ipc_server` (`#112`, `#182`), per-card `struct everlive_handoff` (`#179`), and unified `font8x8`/compat headers (`#178`).
+- **Build hardening & ABI verification (`#118`, `#181`):** enforced `-fvisibility=hidden`, `RELRO+BIND_NOW`, `-D_FORTIFY_SOURCE=3`, and `make abi-check` (`tools/check_abi.py`).
+- **Single-source release tooling (`#127`, `#170`):** added `VERSION`, `make release-check` (`tools/check_version_sync.py`), and `tools/release.sh`.
+- **GC553G2 Console Hub improvements (`#160`):** improved GC553G2 USB/UVC support and controls in the Console Hub and `play.sh`.
+
+### Changed
+- **Backend CLI & behavior parity (`#180`):** aligned `--version`, logging, CLI flags, and recovery behavior across GC573, GC570D, and HWS UHD.
+- **Unified VFIO bind helper (`#116`, `#183`):** consolidated binding through `packaging/libexec/everlive-vfio-bind` with `--json`, `--dry-run`, `flock` locking, documented exit codes, and deprecation warnings on legacy per-card shims.
+
+### Fixed
+- **GC573 audio crackling (`#173`):** fixed repeated audio DMA buffer processing and added gentle audio clock drift compensation.
+- **`everlive-setcap` & `everlive-ctl doctor` (`576a7e0`):** `everlive-setcap` now auto-scans standard install paths when called without arguments, `everlive-ctl doctor` includes the target binary path in its `user.memlock` fix hint, and `make install` applies `cap_ipc_lock` directly.
+- **Fuzzing & CI maintenance (`8ef10c4`, `#185`):** suppressed target stdout/stderr spam during libFuzzer runs (`-close_fd_mask=3`) and updated `actions/upload-artifact` to `7.0.2`.
+
+---
+
 ## [2.0.3] - 2026-12-01
 
 ### Added

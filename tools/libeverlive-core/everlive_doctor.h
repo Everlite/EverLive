@@ -6,6 +6,8 @@
 #ifndef EVERLIVE_DOCTOR_H
 #define EVERLIVE_DOCTOR_H
 
+
+#include "everlive_export.h"
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -52,18 +54,18 @@ struct everlive_doctor_report {
 	int warns;
 };
 
-void everlive_doctor_env_defaults(struct everlive_doctor_env *env);
+EVERLIVE_API void everlive_doctor_env_defaults(struct everlive_doctor_env *env);
 
-int everlive_doctor_collect(const struct everlive_doctor_env *env,
+EVERLIVE_API int everlive_doctor_collect(const struct everlive_doctor_env *env,
 			    struct everlive_doctor_report *report);
 
-void everlive_doctor_print_text(const struct everlive_doctor_report *report,
+EVERLIVE_API void everlive_doctor_print_text(const struct everlive_doctor_report *report,
 				bool verbose, FILE *out);
 
-void everlive_doctor_print_json(const struct everlive_doctor_report *report,
+EVERLIVE_API void everlive_doctor_print_json(const struct everlive_doctor_report *report,
 				FILE *out);
 
-int everlive_doctor_run(const struct everlive_doctor_env *env,
+EVERLIVE_API int everlive_doctor_run(const struct everlive_doctor_env *env,
 			bool json_mode, bool verbose, FILE *out);
 
 #ifdef __cplusplus

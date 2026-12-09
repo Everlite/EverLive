@@ -3,19 +3,66 @@
 #
 # everlive-setcap -- apply cap_ipc_lock=+ep to installed EverLive engines.
 #
-# Usage: everlive-setcap BIN [BIN...]
+# Usage: everlive-setcap [BIN...]
 #
-# Missing binaries are ignored so one installer can list every engine it may
-# have built.  A non-zero exit means at least one existing binary could not be
-# given the capability or did not report it afterwards.
+# When invoked without arguments, targets all standard installed EverLive
+# engine binaries found on the system.  Missing binaries in an explicit list
+# are ignored so one installer can list every engine it may have built.  A
+# non-zero exit means no target was found (in no-arg mode) or at least one
+# existing binary could not be given the capability.
 
 set -eu
 
 PROG=${0##*/}
 status=0
 
-if [ $# -eq 0 ]; then
+usage() {
+	cat <<EOF
+Usage: $PROG [BIN...]
+
+Apply cap_ipc_lock=+ep to installed EverLive capture engine binaries.
+When no BIN arguments are given, scans standard /usr/local and /usr
+install paths automatically.
+EOF
+}
+
+if [ "${1:-}" = "-h" ] || [ "${1:-}" = "--help" ]; then
+	usage
 	exit 0
+fi
+
+DEFAULT_BINS=${EVERLIVE_SETCAP_PATHS:-"
+/usr/local/bin/gc573_user_streamer
+/usr/local/bin/gc573_user_probe
+/usr/local/bin/gc573_user_diag
+/usr/local/bin/opengc570d-userd
+/usr/local/bin/hws_user_streamer
+/usr/local/bin/hws_user_probe
+/usr/local/lib/everlive/tools/opengc573-userd/gc573_user_streamer
+/usr/local/lib/everlive/tools/opengc573-userd/gc573_user_probe
+/usr/local/lib/everlive/tools/opengc573-userd/gc573_user_diag
+/usr/local/lib/everlive/tools/opengc570d-userd/opengc570d-userd
+/usr/local/lib/everlive/tools/openhws-userd/hws_user_streamer
+/usr/local/lib/everlive/tools/openhws-userd/hws_user_probe
+/usr/bin/gc573_user_streamer
+/usr/bin/gc573_user_probe
+/usr/bin/gc573_user_diag
+/usr/bin/opengc570d-userd
+/usr/bin/hws_user_streamer
+/usr/bin/hws_user_probe
+/usr/lib/everlive/tools/opengc573-userd/gc573_user_streamer
+/usr/lib/everlive/tools/opengc573-userd/gc573_user_probe
+/usr/lib/everlive/tools/opengc573-userd/gc573_user_diag
+/usr/lib/everlive/tools/opengc570d-userd/opengc570d-userd
+/usr/lib/everlive/tools/openhws-userd/hws_user_streamer
+/usr/lib/everlive/tools/openhws-userd/hws_user_probe
+"}
+
+auto_mode=0
+if [ $# -eq 0 ]; then
+	auto_mode=1
+	# shellcheck disable=SC2086
+	set -- $DEFAULT_BINS
 fi
 
 if ! command -v setcap >/dev/null 2>&1; then
@@ -23,6 +70,7 @@ if ! command -v setcap >/dev/null 2>&1; then
 	exit 1
 fi
 
+applied=0
 for bin in "$@"; do
 	[ -f "$bin" ] || continue
 
@@ -36,8 +84,15 @@ for bin in "$@"; do
 		if ! getcap "$bin" 2>/dev/null | grep -q 'cap_ipc_lock'; then
 			printf '%s: %s does not report cap_ipc_lock\n' "$PROG" "$bin" >&2
 			status=1
+			continue
 		fi
 	fi
+	applied=$((applied + 1))
 done
+
+if [ "$auto_mode" -eq 1 ] && [ "$applied" -eq 0 ] && [ "$status" -eq 0 ]; then
+	printf '%s: no installed EverLive binaries found (pass BIN [BIN...])\n' "$PROG" >&2
+	exit 1
+fi
 
 exit "$status"

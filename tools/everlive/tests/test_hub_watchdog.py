@@ -66,7 +66,9 @@ class HubWatchdogTests(unittest.TestCase):
         )
         wd.start()
         try:
-            time.sleep(0.060)
+            deadline = time.monotonic() + 1.0
+            while not seen and time.monotonic() < deadline:
+                time.sleep(0.020)
         finally:
             wd.stop()
         self.assertEqual(len(seen), 1)

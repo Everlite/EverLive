@@ -14,18 +14,23 @@ CORE_LIB      := $(CORE_DIR)/libeverlive_core.a
 CORE_V4L2_DIR := $(CORE_DIR)/v4l2
 OSD_DIR       := $(CORE_DIR)/osd
 OSD_OBJ       := $(OSD_DIR)/everlive_osd-hws.o
+AUDIO_TAP_OBJ := $(CORE_DIR)/everlive_audio_tap-hws.o
 
 VERSION ?= 1.0.0
+EVERLIVE_VERSION := $(shell tr -d '[:space:]' < ../../VERSION 2>/dev/null || echo 2.1.0)
 
 CFLAGS ?= -O2 -g
+FORTIFY_CFLAGS := $(if $(filter -O0 -fsanitize=%,$(CFLAGS)),,-U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3)
 # P2-3 / #103: callback and V4L2-style parameters are unused by design.
 WARN_CFLAGS := -Wall -Wextra -Wno-unused-parameter
 ifeq ($(STRICT),1)
 WARN_CFLAGS += -Werror
 endif
-BASE_CFLAGS := $(CFLAGS) $(WARN_CFLAGS) -std=gnu11 -D_GNU_SOURCE \
-	-DHWS_ENGINE_VERSION='"$(VERSION)"' -Isrc -I$(CORE_DIR) -I$(CORE_DIR)/osd
-override LDFLAGS += -pthread
+BASE_CFLAGS := $(CFLAGS) $(FORTIFY_CFLAGS) $(WARN_CFLAGS) -std=gnu11 -D_GNU_SOURCE \
+	-DHWS_ENGINE_VERSION='"$(VERSION)"' -DEVERLIVE_VERSION='"$(EVERLIVE_VERSION)"' \
+	-DEVERLIVE_COMPAT_LOG_PREFIX='"HWS-USER"' \
+	-Isrc -I$(CORE_DIR) -I$(CORE_DIR)/osd
+override LDFLAGS += -pthread -Wl,-z,relro,-z,now
 
 SDL_CFLAGS := $(shell $(PKG_CONFIG) --cflags sdl2 2>/dev/null)
 SDL_LIBS   := $(shell $(PKG_CONFIG) --libs sdl2 2>/dev/null)
@@ -47,18 +52,17 @@ STREAMER_CFLAGS += -DHAVE_X11 $(X11_CFLAGS)
 STREAMER_LIBS   += $(X11_LIBS)
 endif
 
-HW_OBJS := src/hws_user_hw.o src/hws_vfio.o
-STREAM_OBJS := src/hws_capture.o src/hws_camera.o src/hws_v4l2out.o \
-	src/hws_ipc.o src/hws_nosignal.o src/hws_audio_tap.o src/hws_log.o
+HW_OBJS := src/hws_user_hw.o
+STREAM_OBJS := src/hws_capture.o src/hws_camera.o src/hws_ipc.o
 
 TARGETS := hws_user_probe hws_user_streamer libhwsuhd-v4l2.so
 
 all: $(TARGETS)
 
-hws_user_probe: src/hws_user_probe.o $(HW_OBJS)
+hws_user_probe: src/hws_user_probe.o $(HW_OBJS) $(CORE_LIB)
 	$(CC) $(BASE_CFLAGS) -o $@ $^ $(LDFLAGS) -lm
 
-hws_user_streamer: src/hws_user_streamer.o $(STREAM_OBJS) $(HW_OBJS) $(OSD_OBJ) $(CORE_LIB)
+hws_user_streamer: src/hws_user_streamer.o $(STREAM_OBJS) $(HW_OBJS) $(OSD_OBJ) $(AUDIO_TAP_OBJ) $(CORE_LIB)
 	$(CC) $(STREAMER_CFLAGS) -o $@ $^ $(LDFLAGS) $(STREAMER_LIBS) -lrt
 
 libhwsuhd-v4l2.so: src/hwsuhd-v4l2.c \
@@ -68,12 +72,12 @@ libhwsuhd-v4l2.so: src/hwsuhd-v4l2.c \
 		$(CORE_V4L2_DIR)/everlive_v4l2_preload.c \
 		$(CORE_DIR)/everlive_framestore.h \
 		$(CORE_LIB)
-	$(CC) $(BASE_CFLAGS) -shared -fPIC -Wl,-Bsymbolic \
+	$(CC) $(BASE_CFLAGS) -fvisibility=hidden -shared -fPIC -Wl,-Bsymbolic -Wl,--exclude-libs,ALL \
 		-Isrc -I$(CORE_DIR) -I$(CORE_V4L2_DIR) \
 		-o $@ src/hwsuhd-v4l2.c \
 		$(CORE_V4L2_DIR)/everlive_v4l2_state.c \
 		$(CORE_V4L2_DIR)/everlive_v4l2_preload.c \
-		$(CORE_LIB) -ldl -lrt -pthread
+		$(CORE_LIB) $(LDFLAGS) -ldl -lrt
 	@chmod 0644 $@
 
 $(CORE_LIB):
@@ -83,11 +87,14 @@ $(OSD_OBJ): $(OSD_DIR)/everlive_osd.c $(OSD_DIR)/everlive_osd.h \
 	    $(OSD_DIR)/everlive_osd_theme.h
 	$(CC) $(BASE_CFLAGS) $(SDL_CFLAGS) $(SDL_TTF_CFLAGS) $(DEPFLAGS) -c -o $@ $<
 
-src/hws_user_streamer.o src/hws_audio_tap.o: CFLAGS_EXTRA = $(STREAMER_CFLAGS)
+$(AUDIO_TAP_OBJ): $(CORE_DIR)/everlive_audio_tap.c $(CORE_DIR)/everlive_audio_tap.h
+	$(CC) $(STREAMER_CFLAGS) $(DEPFLAGS) -c -o $@ $<
+
+src/hws_user_streamer.o: CFLAGS_EXTRA = $(STREAMER_CFLAGS)
 src/%.o: src/%.c
 	$(CC) $(if $(CFLAGS_EXTRA),$(CFLAGS_EXTRA),$(BASE_CFLAGS)) $(DEPFLAGS) -c -o $@ $<
 
--include $(wildcard src/*.d) $(OSD_OBJ:.o=.d)
+-include $(wildcard src/*.d) $(OSD_OBJ:.o=.d) $(AUDIO_TAP_OBJ:.o=.d)
 
 PREFIX ?= /usr/local
 DESTDIR ?=
@@ -133,6 +140,6 @@ uninstall-system:
 uninstall: uninstall-bin uninstall-system
 
 clean:
-	rm -f src/*.o src/*.d $(OSD_OBJ) $(OSD_OBJ:.o=.d) $(TARGETS)
+	rm -f src/*.o src/*.d $(OSD_OBJ) $(OSD_OBJ:.o=.d) $(AUDIO_TAP_OBJ) $(AUDIO_TAP_OBJ:.o=.d) $(TARGETS)
 
 .PHONY: all clean install install-bin install-system uninstall uninstall-bin uninstall-system

@@ -35,4 +35,5 @@ if SETCAP=$(find_tool everlive-setcap); then
 		"$SELF_DIR/hws_user_streamer" 2>/dev/null || true
 fi
 
+echo "hws-vfio-bind.sh: deprecated; use everlive-vfio-bind --card hwsuhd instead" >&2
 exec "$HELPER" --card hwsuhd "$@"

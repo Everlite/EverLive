@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# EverLive v2.0.3 - 1-Click Installer für AVerMedia Live Gamer 4K (GC573) & Live Gamer DUO (GC570D)
+# EverLive - 1-Click Installer für AVerMedia Live Gamer 4K (GC573) & Live Gamer DUO (GC570D)
 # ==============================================================================
 # Installiert den 100% blob-freien Userspace VFIO-Treiber, udev-Hardware-Rechte,
 # cap_ipc_lock für die Engines und die EverLive Desktop-App für HDMI Console Gaming.
@@ -32,8 +32,13 @@ YELLOW='\033[1;33m'
 RED='\033[0;31m'
 NC='\033[0m' # No Color
 
+EVERLIVE_VERSION="unknown"
+if [ -r "${SCRIPT_DIR}/VERSION" ]; then
+    EVERLIVE_VERSION="$(tr -d '[:space:]' < "${SCRIPT_DIR}/VERSION")"
+fi
+
 echo -e "${BLUE}===================================================================${NC}"
-echo -e "${BLUE}   EverLive (2.0.3) - GC573 & GC570D Gaming Suite Installer   ${NC}"
+echo -e "${BLUE}   EverLive (${EVERLIVE_VERSION}) - GC573 & GC570D Gaming Suite Installer   ${NC}"
 echo -e "${BLUE}===================================================================${NC}"
 
 # Optionale Virtual Camera: standardmäßig ja, per --no-loopback abschaltbar.
@@ -729,8 +734,8 @@ fi
 # getrennt; der gemeinsame Container-Knoten wird einmal generisch gesetzt.
 cat > /etc/udev/rules.d/70-everlive.rules <<EOF
 # AVerMedia Live Gamer 4K (GC573) & Live Gamer BOLT (GC555) - Userspace VFIO Mode
-ACTION=="add", SUBSYSTEM=="pci", ATTR{vendor}=="0x1461", ATTR{device}=="0x0054", ATTR{subsystem_vendor}=="0x1461", ATTR{subsystem_device}=="0x5730", ATTR{driver_override}="vfio-pci", RUN+="/usr/local/libexec/vfio_pci_bind.sh --udev %k"
-ACTION=="add", SUBSYSTEM=="pci", ATTR{vendor}=="0x1461", ATTR{device}=="0x0055", ATTR{driver_override}="vfio-pci", RUN+="/usr/local/libexec/vfio_pci_bind.sh --udev %k"
+ACTION=="add", SUBSYSTEM=="pci", ATTR{vendor}=="0x1461", ATTR{device}=="0x0054", ATTR{subsystem_vendor}=="0x1461", ATTR{subsystem_device}=="0x5730", ATTR{driver_override}="vfio-pci", RUN+="/usr/local/libexec/everlive-vfio-bind --card gc573 --udev %k"
+ACTION=="add", SUBSYSTEM=="pci", ATTR{vendor}=="0x1461", ATTR{device}=="0x0055", ATTR{driver_override}="vfio-pci", RUN+="/usr/local/libexec/everlive-vfio-bind --card gc573 --udev %k"
 # AVerMedia Live Gamer ULTRA 2.1 (GC553G2, USB 07ca:2553 + HID LampArray 07ca:d553)
 SUBSYSTEM=="usb", ATTR{idVendor}=="07ca", ATTR{idProduct}=="2553", MODE="0660", TAG+="uaccess", GROUP="video"
 KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="07ca", ATTRS{idProduct}=="d553", MODE="0660", TAG+="uaccess", GROUP="video"
@@ -750,8 +755,8 @@ udevadm settle 2>/dev/null || true
 
 # Bind direkt ausführen, falls die Karte schon im Slot ist.  Beide Helfer
 # prüfen Vendor/Device/Subsystem und binden nur ihre eigene Karte.
-"${USERD_DIR}/vfio_pci_bind.sh" --bind 2>/dev/null || true
-"${GC570D_DIR}/gc570d-vfio-bind.sh" --bind 2>/dev/null || true
+/usr/local/libexec/everlive-vfio-bind --card gc573 --bind 2>/dev/null || true
+/usr/local/libexec/everlive-vfio-bind --card gc570d --bind 2>/dev/null || true
 
 # Benutzer zur video & audio Gruppe hinzufügen falls nötig
 usermod -aG video,audio "${TARGET_USER}" 2>/dev/null || true
@@ -927,11 +932,15 @@ else
     print_manual_preload_hint
 fi
 
-INSTALLED_VERSION="$(sed -n 's/^__version__ = "\([^"]*\)".*/\1/p' "${APP_VIEWER_DIR}/everlive_viewer.py" 2>/dev/null | head -n 1 || true)"
-INSTALLED_VERSION="${INSTALLED_VERSION:-unknown}"
+INSTALLED_VERSION="unknown"
+if [ -r "${APP_LIBDIR}/VERSION" ]; then
+    INSTALLED_VERSION="$(tr -d '[:space:]' < "${APP_LIBDIR}/VERSION")"
+elif [ -n "${EVERLIVE_VERSION}" ] && [ "${EVERLIVE_VERSION}" != "unknown" ]; then
+    INSTALLED_VERSION="${EVERLIVE_VERSION}"
+fi
 
 echo -e "\n${GREEN}===================================================================${NC}"
-echo -e "${GREEN}   EverLive v2.0.3 erfolgreich installiert!                        ${NC}"
+echo -e "${GREEN}   EverLive v${INSTALLED_VERSION} erfolgreich installiert!                        ${NC}"
 echo -e "${GREEN}===================================================================${NC}"
 echo -e "Du kannst EverLive ab sofort direkt über dein Startmenü"
 echo -e "starten (Eintrag \"EverLive\"), oder im Terminal mit:"

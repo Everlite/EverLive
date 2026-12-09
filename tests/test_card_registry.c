@@ -117,6 +117,32 @@ static void test_card_matching(void)
 	assert(strcmp(gc575->model_slug, "gc575") == 0);
 	TEST_PASS("Identified GC575 device ID 0x0057");
 
+	/* HWS UHD exact subsystem 0x0007 matches across all 4 PCI IDs */
+	const uint16_t hwsuhd_ids[4][2] = {
+		{ 0x8888, 0x8581 },
+		{ 0x8888, 0x85a1 },
+		{ 0x8888, 0x8591 },
+		{ 0x1f33, 0x8581 },
+	};
+	for (size_t i = 0; i < 4; i++) {
+		const struct everlive_device_desc *hws = everlive_match_card(
+			hwsuhd_ids[i][0], hwsuhd_ids[i][1], 0x0007);
+		assert(hws != NULL);
+		assert(strcmp(hws->model_slug, "hwsuhd") == 0);
+	}
+	/* HWS UHD must never match an unknown or missing subsystem */
+	assert(everlive_match_card(0x8888, 0x8581, 0x0008) == NULL);
+	assert(everlive_match_card(0x8888, 0x8581, 0x0000) == NULL);
+	TEST_PASS("HWS UHD requires exact subsystem 0x0007 and rejects unknown subsystems");
+
+	/* GC553G2 USB capture card registered */
+	const struct everlive_device_desc *gc553g2 =
+		everlive_match_card(0x07ca, 0x2553, 0x0000);
+	assert(gc553g2 != NULL);
+	assert(strcmp(gc553g2->model_slug, "gc553g2") == 0);
+	assert(gc553g2->capabilities & EVERLIVE_CAP_4K120);
+	TEST_PASS("Identified GC553G2 USB ID 0x07ca:0x2553 in registry");
+
 	/* Unknown card rejected */
 	const struct everlive_device_desc *unknown =
 		everlive_match_card(0x10de, 0x1f02, 0x0000);
