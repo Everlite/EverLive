@@ -134,68 +134,10 @@ static bool kEverliveOpsFrozen;
 /* -------------------------------------------------------------------------
  * Static Hardware Registry of Supported Capture Cards
  * ------------------------------------------------------------------------- */
+#include "everlive_card_registry.h"
+
 static const struct everlive_device_desc kEverliveCardRegistry[] = {
-	{
-		.vendor_id = 0x1461,
-		.device_id = 0x0054,
-		.subsystem_id = 0x5700,
-		.model_slug = "gc570d",
-		.name = "AVerMedia Live Gamer DUO (GC570D)",
-		.capabilities = EVERLIVE_CAP_VIDEO_CAPTURE |
-				EVERLIVE_CAP_AUDIO_CAPTURE |
-				EVERLIVE_CAP_PASSTHROUGH |
-				EVERLIVE_CAP_1080P60 |
-				EVERLIVE_CAP_DUAL_INPUT |
-				EVERLIVE_CAP_RGB_LED |
-				EVERLIVE_CAP_HARDWARE_SPLITTER |
-				EVERLIVE_CAP_EDID_PASSTHROUGH,
-		.num_input_ports = 2,
-		.ops = &kEverliveDefaultOps,
-	},
-	{
-		.vendor_id = 0x1461,
-		.device_id = 0x0054,
-		.subsystem_id = 0x5730,
-		.model_slug = "gc573",
-		.name = "AVerMedia Live Gamer 4K (GC573)",
-		.capabilities = EVERLIVE_CAP_VIDEO_CAPTURE |
-				EVERLIVE_CAP_AUDIO_CAPTURE |
-				EVERLIVE_CAP_PASSTHROUGH |
-				EVERLIVE_CAP_1080P60 |
-				EVERLIVE_CAP_4K60 |
-				EVERLIVE_CAP_1440P120 |
-				EVERLIVE_CAP_1080P240 |
-				EVERLIVE_CAP_HDR10 |
-				EVERLIVE_CAP_RGB_LED |
-				EVERLIVE_CAP_BITSTREAM_AUDIO |
-				EVERLIVE_CAP_FRAMEGEN |
-				EVERLIVE_CAP_EDID_PASSTHROUGH,
-		.num_input_ports = 1,
-		.ops = &kEverliveDefaultOps,
-		/* A 0x0054 device with any other subsystem is a GC573. */
-		.fallback_match = true,
-	},
-	{
-		.vendor_id = 0x1461,
-		.device_id = 0x0055,
-		.subsystem_id = 0, /* GC573 BOLT / Alternative PCIe ID */
-		.model_slug = "gc573",
-		.name = "AVerMedia Live Gamer 4K / BOLT (GC573)",
-		.capabilities = EVERLIVE_CAP_VIDEO_CAPTURE |
-				EVERLIVE_CAP_AUDIO_CAPTURE |
-				EVERLIVE_CAP_PASSTHROUGH |
-				EVERLIVE_CAP_1080P60 |
-				EVERLIVE_CAP_4K60 |
-				EVERLIVE_CAP_1440P120 |
-				EVERLIVE_CAP_1080P240 |
-				EVERLIVE_CAP_HDR10 |
-				EVERLIVE_CAP_RGB_LED |
-				EVERLIVE_CAP_BITSTREAM_AUDIO |
-				EVERLIVE_CAP_FRAMEGEN |
-				EVERLIVE_CAP_EDID_PASSTHROUGH,
-		.num_input_ports = 1,
-		.ops = &kEverliveDefaultOps,
-	},
+EVERLIVE_CARD_REGISTRY_ENTRIES
 	{
 		.vendor_id = 0x1461,
 		.device_id = 0x0057,

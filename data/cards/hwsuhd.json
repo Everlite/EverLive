@@ -1,0 +1,48 @@
+{
+  "slug": "hwsuhd",
+  "name": "HWS UHD 4K60 Capture",
+  "display_name": "HWS UHD · 4K60 Capture",
+  "bus": "pci",
+  "socket": "everlive-hwsuhd.sock",
+  "input_count": 1,
+  "v4l2_nodes": ["/dev/video10"],
+  "preload_nodes": ["/dev/video64"],
+  "preload_library": "libhwsuhd-v4l2.so",
+  "capabilities": [
+    "video",
+    "audio",
+    "passthrough",
+    "4k60",
+    "1080p60"
+  ],
+  "pci_matches": [
+    {
+      "vendor": "0x8888",
+      "device": "0x8581",
+      "subsystem": "0x0007",
+      "fallback_match": false,
+      "name": "HWS UHD 4K60 Capture"
+    },
+    {
+      "vendor": "0x8888",
+      "device": "0x85a1",
+      "subsystem": "0x0007",
+      "fallback_match": false,
+      "name": "HWS UHD 4K60 Capture"
+    },
+    {
+      "vendor": "0x8888",
+      "device": "0x8591",
+      "subsystem": "0x0007",
+      "fallback_match": false,
+      "name": "HWS UHD 4K60 Capture"
+    },
+    {
+      "vendor": "0x1f33",
+      "device": "0x8581",
+      "subsystem": "0x0007",
+      "fallback_match": false,
+      "name": "HWS UHD 4K60 Capture"
+    }
+  ]
+}

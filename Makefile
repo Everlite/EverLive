@@ -75,10 +75,10 @@ GC570D_BINS := opengc570d-userd gc570d-ctl
 ICON_SIZES  := 16 32 48 64 128 256 512
 
 # Python modules imported by everlive_viewer.py.
-VIEWER_PY := everlive_client.py card_profile.py service_manager.py \
-             app_integrations.py everlive_recorder.py gc553g2_control.py \
-             ui_theme.py ui_widgets.py fa_icons.py everlive_multi.py \
-             everlive_cam.py
+VIEWER_PY := everlive_client.py card_profile.py card_profile_data.py \
+             service_manager.py app_integrations.py everlive_recorder.py \
+             gc553g2_control.py ui_theme.py ui_widgets.py fa_icons.py \
+             everlive_multi.py everlive_cam.py
 VIEWER_ASSETS := fonts/fa-solid-900.ttf fonts/fa-brands-400.ttf \
                  fonts/LICENSE.txt fonts/chevron-down.png \
                  fonts/NotoSans-Regular.ttf fonts/NotoSans-SemiBold.ttf \
@@ -267,7 +267,7 @@ install-system: all
 	chmod 0755 $(L)/$(GC570D_DIR)/gc570d-sleep.sh
 	# Shared VFIO bind/permission helpers and udev rules.
 	install -d $(DESTDIR)$(LIBEXECDIR) $(DESTDIR)$(SYSLIBDIR)/udev/rules.d
-	install -m0755 $(PKG_DIR)/libexec/everlive-vfio-bind $(PKG_DIR)/libexec/everlive-setcap $(DESTDIR)$(LIBEXECDIR)/
+	install -m0755 $(PKG_DIR)/libexec/everlive-vfio-bind $(PKG_DIR)/libexec/everlive-setcap $(PKG_DIR)/libexec/everlive-card-env $(DESTDIR)$(LIBEXECDIR)/
 	install -m0755 $(GC573_DIR)/vfio_pci_bind.sh $(GC570D_DIR)/gc570d-vfio-bind.sh $(DESTDIR)$(LIBEXECDIR)/
 	sed 's|/usr/local|$(PREFIX)|g' $(PKG_DIR)/70-everlive.rules > $(DESTDIR)$(SYSLIBDIR)/udev/rules.d/70-everlive.rules
 	chmod 0644 $(DESTDIR)$(SYSLIBDIR)/udev/rules.d/70-everlive.rules
