@@ -372,8 +372,9 @@ static void check_permissions_and_memlock(const struct everlive_doctor_env *env,
 			   has_cap ? "cap_ipc_lock=+ep" : "no file cap",
 			   memlock_bytes / (1024LL * 1024LL));
 	} else {
-		char fix[256];
-		snprintf(fix, sizeof(fix), "sudo %s/everlive-setcap", env->libexec_dir);
+		char fix[512];
+		snprintf(fix, sizeof(fix), "sudo %.128s/everlive-setcap %.256s",
+			 env->libexec_dir, streamer_bin);
 		doctor_add(r, "user.memlock", EVERLIVE_CHECK_FAIL,
 			   "RLIMIT_MEMLOCK is %lld MB and %s lacks cap_ipc_lock",
 			   fix, memlock_bytes / (1024LL * 1024LL), streamer_bin);

@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import stat
 import subprocess
 import sys
@@ -287,6 +288,33 @@ class UnifiedBindHelperTests(unittest.TestCase):
                 self.assertEqual(res.returncode, 0, msg=res.stderr)
                 self.assertIn("deprecated", res.stderr)
                 self.assertEqual(json.loads(res.stdout)["card"], card)
+
+
+class SetcapHelperTests(unittest.TestCase):
+    def test_help_and_no_args_missing_binaries(self) -> None:
+        setcap = REPO_ROOT / "packaging" / "libexec" / "everlive-setcap"
+        help_res = subprocess.run(
+            ["sh", str(setcap), "--help"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(help_res.returncode, 0)
+        self.assertIn("Usage:", help_res.stdout)
+
+        with tempfile.TemporaryDirectory() as td:
+            env = os.environ.copy()
+            env["EVERLIVE_SETCAP_PATHS"] = str(Path(td) / "nonexistent_streamer")
+            if shutil.which("setcap"):
+                res = subprocess.run(
+                    ["sh", str(setcap)],
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertNotEqual(res.returncode, 0)
+                self.assertIn("no installed EverLive binaries found", res.stderr)
 
 
 if __name__ == "__main__":

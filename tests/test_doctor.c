@@ -180,10 +180,16 @@ int main(void)
 		assert(chmod(p, 0644) == 0);
 	}
 	env.mock_in_video_group = 0;
+	env.mock_memlock_bytes = 8LL * 1024LL * 1024LL;
 
 	rc = everlive_doctor_collect(&env, &report);
 	assert(rc == 1);
-	assert(report.fails >= 4);
+	assert(report.fails >= 5);
+
+	chk = find_check(&report, "user.memlock");
+	assert(chk && chk->status == EVERLIVE_CHECK_FAIL);
+	assert(strstr(chk->fix, "everlive-setcap") != NULL);
+	assert(strstr(chk->fix, "gc573_user_streamer") != NULL);
 
 	chk = find_check(&report, "hardware.binding");
 	assert(chk && chk->status == EVERLIVE_CHECK_FAIL);

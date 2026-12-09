@@ -298,6 +298,17 @@ install-system: all
 			$(DESTDIR)$(SYSCONFDIR)/security/limits.d/99-gc570d-memlock.conf; \
 		rm -f $(DESTDIR)$(SYSLIBDIR)/systemd/user/everlive.service.d/10-memlock.conf \
 			$(DESTDIR)$(SYSLIBDIR)/systemd/user/opengc570d-userd.service.d/10-memlock.conf; \
+		if [ -z "$(DESTDIR)" ] && [ "$$(id -u)" -eq 0 ]; then \
+			$(LIBEXECDIR)/everlive-setcap \
+				$(BINDIR)/gc573_user_streamer \
+				$(BINDIR)/gc573_user_probe \
+				$(BINDIR)/gc573_user_diag \
+				$(BINDIR)/opengc570d-userd \
+				$(L)/$(GC573_DIR)/gc573_user_streamer \
+				$(L)/$(GC573_DIR)/gc573_user_probe \
+				$(L)/$(GC573_DIR)/gc573_user_diag \
+				$(L)/$(GC570D_DIR)/opengc570d-userd || true; \
+		fi; \
 	fi
 	# Sleep/resume hooks and per-user service
 	install -d $(DESTDIR)$(SYSLIBDIR)/systemd/system-sleep $(DESTDIR)$(SYSLIBDIR)/systemd/user
