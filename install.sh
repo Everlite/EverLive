@@ -734,8 +734,8 @@ fi
 # getrennt; der gemeinsame Container-Knoten wird einmal generisch gesetzt.
 cat > /etc/udev/rules.d/70-everlive.rules <<EOF
 # AVerMedia Live Gamer 4K (GC573) & Live Gamer BOLT (GC555) - Userspace VFIO Mode
-ACTION=="add", SUBSYSTEM=="pci", ATTR{vendor}=="0x1461", ATTR{device}=="0x0054", ATTR{subsystem_vendor}=="0x1461", ATTR{subsystem_device}=="0x5730", ATTR{driver_override}="vfio-pci", RUN+="/usr/local/libexec/vfio_pci_bind.sh --udev %k"
-ACTION=="add", SUBSYSTEM=="pci", ATTR{vendor}=="0x1461", ATTR{device}=="0x0055", ATTR{driver_override}="vfio-pci", RUN+="/usr/local/libexec/vfio_pci_bind.sh --udev %k"
+ACTION=="add", SUBSYSTEM=="pci", ATTR{vendor}=="0x1461", ATTR{device}=="0x0054", ATTR{subsystem_vendor}=="0x1461", ATTR{subsystem_device}=="0x5730", ATTR{driver_override}="vfio-pci", RUN+="/usr/local/libexec/everlive-vfio-bind --card gc573 --udev %k"
+ACTION=="add", SUBSYSTEM=="pci", ATTR{vendor}=="0x1461", ATTR{device}=="0x0055", ATTR{driver_override}="vfio-pci", RUN+="/usr/local/libexec/everlive-vfio-bind --card gc573 --udev %k"
 # AVerMedia Live Gamer ULTRA 2.1 (GC553G2, USB 07ca:2553 + HID LampArray 07ca:d553)
 SUBSYSTEM=="usb", ATTR{idVendor}=="07ca", ATTR{idProduct}=="2553", MODE="0660", TAG+="uaccess", GROUP="video"
 KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="07ca", ATTRS{idProduct}=="d553", MODE="0660", TAG+="uaccess", GROUP="video"
@@ -755,8 +755,8 @@ udevadm settle 2>/dev/null || true
 
 # Bind direkt ausführen, falls die Karte schon im Slot ist.  Beide Helfer
 # prüfen Vendor/Device/Subsystem und binden nur ihre eigene Karte.
-"${USERD_DIR}/vfio_pci_bind.sh" --bind 2>/dev/null || true
-"${GC570D_DIR}/gc570d-vfio-bind.sh" --bind 2>/dev/null || true
+/usr/local/libexec/everlive-vfio-bind --card gc573 --bind 2>/dev/null || true
+/usr/local/libexec/everlive-vfio-bind --card gc570d --bind 2>/dev/null || true
 
 # Benutzer zur video & audio Gruppe hinzufügen falls nötig
 usermod -aG video,audio "${TARGET_USER}" 2>/dev/null || true

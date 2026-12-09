@@ -36,4 +36,5 @@ if SETCAP=$(find_tool everlive-setcap); then
 		"$SELF_DIR/gc573_user_diag" 2>/dev/null || true
 fi
 
+echo "vfio_pci_bind.sh: deprecated; use everlive-vfio-bind --card gc573 instead" >&2
 exec "$HELPER" --card gc573 "$@"
