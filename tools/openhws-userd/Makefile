@@ -17,7 +17,7 @@ OSD_OBJ       := $(OSD_DIR)/everlive_osd-hws.o
 AUDIO_TAP_OBJ := $(CORE_DIR)/everlive_audio_tap-hws.o
 
 VERSION ?= 1.0.0
-EVERLIVE_VERSION := $(shell tr -d '[:space:]' < ../../VERSION 2>/dev/null || echo 2.0.3)
+EVERLIVE_VERSION := $(shell tr -d '[:space:]' < ../../VERSION 2>/dev/null || echo 2.1.0)
 
 CFLAGS ?= -O2 -g
 FORTIFY_CFLAGS := $(if $(filter -O0 -fsanitize=%,$(CFLAGS)),,-U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3)

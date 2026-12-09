@@ -92,7 +92,7 @@ def _read_repo_version() -> str:
                 return ver
     except OSError:
         pass
-    return "2.0.3"
+    return "2.1.0"
 
 
 __version__ = _read_repo_version()

@@ -11,7 +11,7 @@ CFLAGS ?= -O2 -g
 FORTIFY_CFLAGS := $(if $(filter -O0 -fsanitize=%,$(CFLAGS)),,-U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3)
 LDFLAGS ?= -pthread
 DEPFLAGS := -MMD -MP
-EVERLIVE_VERSION := $(shell tr -d '[:space:]' < ../../VERSION 2>/dev/null || echo 2.0.3)
+EVERLIVE_VERSION := $(shell tr -d '[:space:]' < ../../VERSION 2>/dev/null || echo 2.1.0)
 
 # P2-3 / #103: callback and V4L2-style parameters are unused by design.
 WARN_CFLAGS := -Wall -Wextra -Wno-unused-parameter

@@ -8,7 +8,7 @@
 CC ?= gcc
 PKG_CONFIG ?= pkg-config
 DEPFLAGS := -MMD -MP
-EVERLIVE_VERSION := $(shell tr -d '[:space:]' < ../../VERSION 2>/dev/null || echo 2.0.3)
+EVERLIVE_VERSION := $(shell tr -d '[:space:]' < ../../VERSION 2>/dev/null || echo 2.1.0)
 
 # Flags every translation unit needs.  $(CFLAGS) comes first so callers can
 # override the optimisation level, and STRICT=1 adds -Werror for lint builds

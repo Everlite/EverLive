@@ -18,7 +18,7 @@
 #include "gc570d-jsonrpc.h"
 
 #ifndef EVERLIVE_VERSION
-#define EVERLIVE_VERSION "2.0.3"
+#define EVERLIVE_VERSION "2.1.0"
 #endif
 
 #include <poll.h>

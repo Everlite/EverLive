@@ -27,7 +27,7 @@
 #include <unistd.h>
 
 #ifndef EVERLIVE_VERSION
-#define EVERLIVE_VERSION "2.0.3"
+#define EVERLIVE_VERSION "2.1.0"
 #endif
 #ifndef HWS_ENGINE_VERSION
 #define HWS_ENGINE_VERSION "1.0.0"
