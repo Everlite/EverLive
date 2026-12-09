@@ -453,4 +453,5 @@ else:
     ToggleRow = None  # type: ignore[misc,assignment]
     SegmentedControl = None  # type: ignore[misc,assignment]
     StatusChip = None  # type: ignore[misc,assignment]
+    ElidingLabel = None  # type: ignore[misc,assignment]
     IconButton = None  # type: ignore[misc,assignment]
