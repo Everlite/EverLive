@@ -42,12 +42,29 @@ fi
 # shellcheck source=/dev/null
 . "${CARD_ENV_SH}"
 
+# Cards are addressed by PCI BDF, or as usb:<sysfs port> (e.g. usb:3-1) for
+# USB cards such as the GC553G2; the Console Hub uses the same form.
 use_card() {
     local model
 
-    model="$(everlive_card_model_for_bdf "$1")" || return 1
+    if [[ "$1" =~ ^usb:([0-9]+-[0-9]+(\.[0-9]+)*)$ ]]; then
+        model="$(everlive_card_model_for_usb "/sys/bus/usb/devices/${BASH_REMATCH[1]}")" || return 1
+    else
+        model="$(everlive_card_model_for_bdf "$1")" || return 1
+    fi
     CARD_MODEL="$model"
     CARD_PCI="$1"
+}
+
+find_usb_card_of_model() {
+    local dev
+
+    for dev in /sys/bus/usb/devices/*; do
+        [ "$(everlive_card_model_for_usb "$dev" || true)" = "$1" ] || continue
+        echo "usb:$(basename "$dev")"
+        return 0
+    done
+    return 1
 }
 
 select_card_explicit() {
@@ -58,8 +75,9 @@ select_card_explicit() {
         echo "[!] EVERLIVE_CARD_PCI=${EVERLIVE_CARD_PCI} ist keine unterstützte Karte; automatische Erkennung." >&2
     fi
     case "${EVERLIVE_CARD:-}" in
-        gc573|gc570d|hwsuhd)
-            pci="$(everlive_find_card_of_model "${EVERLIVE_CARD}" || true)"
+        gc573|gc570d|hwsuhd|gc553g2)
+            pci="$(everlive_find_card_of_model "${EVERLIVE_CARD}" ||
+                find_usb_card_of_model "${EVERLIVE_CARD}" || true)"
             if [ -z "$pci" ]; then
                 echo "[!] EVERLIVE_CARD=${EVERLIVE_CARD}, aber keine solche Karte gefunden." >&2
                 exit 1
@@ -118,6 +136,11 @@ if [ -z "${CARD_MODEL}" ] && [ ! -x "${CORE_CTL}" ] && command -v everlive-ctl >
 fi
 if [ -z "${CARD_MODEL}" ]; then
     everlive_detect_primary_card "${CORE_CTL}" || true
+fi
+# everlive-card-env leaves CARD_PCI empty for USB cards; pass the port on so
+# the Hub opens the card detected here.
+if [ -n "${CARD_MODEL}" ] && [ -z "${CARD_PCI}" ]; then
+    CARD_PCI="$(find_usb_card_of_model "${CARD_MODEL}" || true)"
 fi
 CARD_MODEL="${CARD_MODEL:-gc573}"
 # The Hub opens the card prepared here.
