@@ -536,6 +536,8 @@ class TestGC553G2Control(unittest.TestCase):
             mock.patch("shutil.which", return_value="/usr/bin/mpv"),
             mock.patch("subprocess.run") as mock_run,
             mock.patch("subprocess.Popen", return_value=fake_proc) as mock_popen,
+            # stop() signals the fake player's process group: never a real one.
+            mock.patch("os.getpgid", side_effect=ProcessLookupError),
         ):
             ok = streamer.start(preset_name="3840x2160 @ 120 FPS", fullscreen=True, vsync=False)
             self.assertTrue(ok)
