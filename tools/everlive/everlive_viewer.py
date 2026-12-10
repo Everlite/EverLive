@@ -56,6 +56,7 @@ try:
     import everlive_recorder
     import service_manager
     import ui_theme
+    import card_profile
     from card_profile import detect_card_profile, identify_pci_card, CAP_EDID
     from ui_widgets import ElidingLabel, IconButton, SegmentedControl, StatusChip, ToggleRow
     from everlive_client import (
@@ -71,6 +72,7 @@ except ImportError:  # imported as a module from another working directory
     import everlive_recorder
     import service_manager
     import ui_theme
+    import card_profile
     from card_profile import detect_card_profile, identify_pci_card, CAP_EDID
     from ui_widgets import ElidingLabel, IconButton, SegmentedControl, StatusChip, ToggleRow
     from everlive_client import (
@@ -130,13 +132,26 @@ except Exception:
         import gc553g2_control as _gc553g2_control
     except Exception:
         _gc553g2_control = None
+try:
+    from card_profile_data import (
+        DEFAULT_LOOPBACK_NODES,
+        ENGINE_SHORTCUTS,
+        HUB_SHORTCUTS,
+    )
+except ImportError:
+    from .card_profile_data import (
+        DEFAULT_LOOPBACK_NODES,
+        ENGINE_SHORTCUTS,
+        HUB_SHORTCUTS,
+    )
+
 ENGINE_VFIO_TEXT = "● Userspace VFIO"
-V4L2_DEFAULT_DEVICE = "/dev/video10"
+V4L2_DEFAULT_DEVICE = DEFAULT_LOOPBACK_NODES[0]
 # One breakpoint for the compact header label and compact chrome.
 HEADER_COMPACT_WIDTH = 1340
 # The EDID readout is the first telemetry detail to run out of room.
 DECK_EDID_WIDTH = 1440
-V4L2_DUO_SECOND_DEVICE = "/dev/video11"
+V4L2_DUO_SECOND_DEVICE = DEFAULT_LOOPBACK_NODES[1]
 AUDIO_TAP_NODE = "everlive-capture-audio"
 
 ASPECT_OPTIONS = [
@@ -718,13 +733,7 @@ def _proc_running(name_prefix: str, any_user: bool = False) -> bool:
 
 
 def userd_dir(model: str = MODEL_GC573) -> str:
-    folder = (
-        "opengc570d-userd"
-        if model == MODEL_GC570D
-        else "openhws-userd"
-        if model == MODEL_HWSUHD
-        else "opengc573-userd"
-    )
+    folder = card_profile.static_profile(model).engine_dir or "opengc573-userd"
     return os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", folder))
 
 
@@ -946,7 +955,7 @@ def find_gc573_vdev() -> str:
                 return uvc_node
 
     # Default fallback if card has not yet registered
-    return "/dev/video0"
+    return card_profile.default_v4l2_node(MODEL_GC553G2)
 
 
 def find_gc573_adev() -> str:
@@ -2764,6 +2773,15 @@ class GameStreamer:
             return True
 
         if self.vfio_mode:
+            if v4l2_device:
+                conflict = card_profile.check_node_conflict(
+                    v4l2_device,
+                    self.model,
+                    card_profile.probe_active_engine_nodes(),
+                )
+                if conflict:
+                    self.error_occurred.emit(conflict)
+                    return False
             if preset_name != "Auto (HDMI Signal)":
                 print(
                     "[*] VFIO mode: the input mode comes from the HDMI "
@@ -4286,15 +4304,8 @@ if HAS_QT:
                 or bool(getattr(self.streamer, "hw_info", {}).get("usb_port"))
             )
             if card_detected:
-                self._card_full_label = MODEL_NAMES.get(self.model, MODEL_NAMES[MODEL_GC573])
-                if self.model == MODEL_GC570D:
-                    self._card_short_label = "GC570D • DUO"
-                elif self.model == MODEL_HWSUHD:
-                    self._card_short_label = "HWS • 4K"
-                elif self.model == MODEL_GC553G2:
-                    self._card_short_label = "GC553G2 • ULTRA 2.1"
-                else:
-                    self._card_short_label = "GC573 • 4K"
+                self._card_full_label = MODEL_NAMES.get(self.model, self.card_profile.display_name)
+                self._card_short_label = self.card_profile.short_label or self._card_full_label
             else:
                 self._card_full_label = "NO CAPTURE CARD"
                 self._card_short_label = "NO CAPTURE CARD"
@@ -4403,9 +4414,10 @@ if HAS_QT:
                 icon_size=16,
             )
             self.btn_studio.setObjectName("actionButton")
+            preload_lib = self.card_profile.preload_library or "userspace SHM"
             self.btn_studio.setToolTip(
                 "Runs the userspace engine headless and publishes native video & audio "
-                "to PipeWire, Userspace SHM (libgc570d-v4l2.so), and optional V4L2 for OBS/Discord."
+                f"to PipeWire, Userspace SHM ({preload_lib}), and optional V4L2 for OBS/Discord."
             )
             self.btn_studio.clicked.connect(self.toggle_studio)
             if not self.vfio_mode:
@@ -4671,7 +4683,7 @@ if HAS_QT:
             self.lbl_kv_color.setObjectName("kvKey")
             self.lbl_kv_pclk = QLabel(f"EDID: {self._edid_profile_label()}")
             self.lbl_kv_pclk.setObjectName("kvKey")
-            self.lbl_kv_route = QLabel("SHM (/dev/video63)")
+            self.lbl_kv_route = QLabel(f"SHM ({self._preload_node()})")
             self.lbl_kv_route.setObjectName("kvKey")
             s1_sub.addWidget(self.lbl_kv_color, 0, 0)
             s1_sub.addWidget(self.lbl_kv_pclk, 0, 1)
@@ -5692,17 +5704,18 @@ if HAS_QT:
                 bool(self.saved_cfg.get("v4l2_loopback", False) and has_loopback_node)
             )
             self.chk_v4l2.toggled.connect(self.on_v4l2_toggled)
+            preload_lib = self.card_profile.preload_library or "userspace SHM"
             if self.vfio_mode:
                 if has_loopback_node:
                     self.chk_v4l2.setToolTip(
-                        "Optional system-wide v4l2loopback node (/dev/video10) for OBS/Discord/browsers. "
-                        "Module-free PipeWire & SHM (libgc573-v4l2.so) are always active."
+                        f"Optional system-wide v4l2loopback node ({V4L2_DEFAULT_DEVICE}) for OBS/Discord/browsers. "
+                        f"Module-free PipeWire & SHM ({preload_lib}) are always active."
                     )
                 else:
                     self.chk_v4l2.setEnabled(False)
                     self.chk_v4l2.setToolTip(
                         f"{V4L2_DEFAULT_DEVICE} is not loaded (module-free mode). "
-                        "Use PipeWire capture or LD_PRELOAD=libgc573-v4l2.so for OBS/Discord."
+                        f"Use PipeWire capture or LD_PRELOAD={preload_lib} for OBS/Discord."
                     )
             else:
                 self.chk_v4l2.setChecked(False)
@@ -6754,9 +6767,10 @@ if HAS_QT:
             if self._launch_mode == "studio" and getattr(self, "_cinema_fullscreen", False):
                 self._set_cinema_fullscreen(False)
 
+            preload_lib = self.card_profile.preload_library or "userspace SHM"
             studio_idle_tip = (
                 "Runs the userspace engine headless and publishes native video & audio "
-                "to PipeWire, Userspace SHM (libgc570d-v4l2.so), and optional V4L2 for OBS/Discord."
+                f"to PipeWire, Userspace SHM ({preload_lib}), and optional V4L2 for OBS/Discord."
                 if self.vfio_mode
                 else "Studio / headless mode requires the userspace VFIO engine."
             )
@@ -7071,24 +7085,8 @@ if HAS_QT:
             dialog = CameraLauncherDialog(self.card_profile, self)
             dialog.exec()
 
-        SHORTCUT_ROWS = (
-            ("F / F11 / Double-click", "Toggle Cinema Fullscreen"),
-            ("Esc", "Exit Fullscreen"),
-            ("G", "Cycle Frame Generation"),
-            ("Tab", "Toggle On-Screen Stats"),
-            ("H", "Toggle HDR Tonemapping"),
-            ("M", "Mute Or Unmute Audio"),
-            ("Ctrl+Shift+A", "Toggle Simple / Advanced View"),
-            ("Ctrl+R", "Start / Stop Video Recording"),
-            ("T", "Dock Remote Video"),
-        )
-
-        ENGINE_SHORTCUT_ROWS = (
-            ("I", "Toggle Performance HUD"),
-            ("L", "Cycle Scaling Mode"),
-            ("Alt + Z", "Toggle Quick Navigation Bar"),
-            ("P", "Toggle OSD Position (Top / Bottom)"),
-        )
+        SHORTCUT_ROWS = HUB_SHORTCUTS
+        ENGINE_SHORTCUT_ROWS = ENGINE_SHORTCUTS
 
         def _open_shortcuts_dialog(self):
             dialog = QDialog(self)
@@ -9218,24 +9216,22 @@ if HAS_QT:
             for all cards; this decides what the current card shows.  The
             GC573 and GC570D keep exactly the controls they always had.
             """
-            duo = self.duo_mode
-            gc573 = self.model == MODEL_GC573
-            avermedia = self.model in (MODEL_GC573, MODEL_GC570D)
             profile = self.card_profile
+            duo = profile.supports_dual_input
+            hello_methods = (
+                getattr(self._ipc, "hello_methods", None)
+                if getattr(self, "_ipc", None) is not None and getattr(self._ipc, "connected", False)
+                else None
+            )
 
             # Header: card name and the DUO input selector.
             hw = getattr(self.streamer, "hw_info", {}) or {}
             if getattr(self.streamer, "mode", "unknown") != "unknown" or hw.get("pci"):
-                self._card_full_label = MODEL_NAMES.get(self.model, MODEL_NAMES[MODEL_GC573])
-                self._card_short_label = (
-                    "GC570D • DUO"
-                    if duo
-                    else "HWS • 4K"
-                    if self.model == MODEL_HWSUHD
-                    else "GC573 • 4K"
-                )
+                self._card_full_label = MODEL_NAMES.get(self.model, profile.display_name)
+                self._card_short_label = profile.short_label or self._card_full_label
                 self.lbl_card_title.setStyleSheet("")
-            self.combo_duo_input.setVisible(duo)
+            dual_ok, _ = card_profile.ui_control_state(profile, "dual_input", hello_methods)
+            self.combo_duo_input.setVisible(dual_ok)
             if hasattr(self, "combo_card"):
                 self.combo_card.blockSignals(True)
                 for i in range(self.combo_card.count()):
@@ -9243,67 +9239,81 @@ if HAS_QT:
                         self.combo_card.setCurrentIndex(i)
                 self.combo_card.blockSignals(False)
 
-            # EDID & handshake (the HWS UHD card has no host-side EDID).
-            self._card_edid.setVisible(profile.supports(CAP_EDID) or avermedia)
-            self._set_edid_mode_text("Downstream Copy" if duo else self._edid_profile_label())
-            self.btn_edid_bridge.setVisible(duo)
-            self.btn_edid_copy.setVisible(duo)
+            # EDID & handshake (driven by manifest ui.controls + capabilities + hello.methods).
+            edid_ok, edid_tip = card_profile.ui_control_state(profile, "edid", hello_methods)
+            edid_policy_ok, _ = card_profile.ui_control_state(profile, "edid_policy", hello_methods)
+            edid_presets_ok, _ = card_profile.ui_control_state(profile, "edid_presets", hello_methods)
+            self._card_edid.setVisible(edid_ok)
+            if not edid_ok:
+                self._card_edid.setToolTip(edid_tip)
+            self._set_edid_mode_text("Downstream Copy" if edid_policy_ok else self._edid_profile_label())
+            self.btn_edid_bridge.setVisible(edid_policy_ok)
+            self.btn_edid_copy.setVisible(edid_policy_ok)
             self._grid_edid.removeWidget(self.btn_edid_hpd)
-            self._grid_edid.addWidget(self.btn_edid_hpd, 2 if duo else 1, 0, 1, 2)
+            self._grid_edid.addWidget(self.btn_edid_hpd, 2 if edid_policy_ok else 1, 0, 1, 2)
             self.btn_edid_hpd.setToolTip(
                 "Re-trigger the HDMI hot-plug handshake on the selected input."
-                if duo
+                if edid_policy_ok
                 else "Trigger a hardware HDMI handshake (HPD pulse)."
             )
 
             # EDID profile / preset.
-            self._presets_field.setVisible(
-                not self.vfio_mode or profile.supports(CAP_EDID) or avermedia
-            )
-            self.combo_presets.setEnabled(not duo)
-            if duo:
+            self._presets_field.setVisible(not self.vfio_mode or edid_ok)
+            self.combo_presets.setEnabled(edid_presets_ok or not self.vfio_mode)
+            if edid_policy_ok:
                 self.combo_presets.setToolTip(
-                    "The Live Gamer DUO selects the EDID policy with the "
-                    "EDID: Bridge / Copy buttons in the transport bar."
+                    "This card selects the EDID policy with the EDID: Bridge / Copy buttons."
                 )
+            elif not edid_presets_ok and self.vfio_mode:
+                self.combo_presets.setToolTip(card_profile.NOT_SUPPORTED_TOOLTIP)
             elif self.vfio_mode:
                 self.combo_presets.setToolTip(getattr(self, "_presets_tooltip", ""))
             self._update_edid_port_label()
 
-            # HDR tonemapping (the DUO keeps the controls it always showed).
-            show_hdr = profile.supports_hdr or avermedia
+            # HDR tonemapping.
+            show_hdr, hdr_tip = card_profile.ui_control_state(profile, "hdr", hello_methods)
             self._toggle_rows[self.chk_hdr].setVisible(show_hdr)
             self._hdr_exposure_box.setVisible(show_hdr)
+            if not show_hdr:
+                self.chk_hdr.setToolTip(hdr_tip)
 
-            # Frame generation: GC573 only, as before.
-            self._card_fg.setVisible(not duo and profile.supports_framegen)
+            # Frame generation.
+            show_fg, fg_tip = card_profile.ui_control_state(profile, "framegen", hello_methods)
+            self._card_fg.setVisible(show_fg)
+            if not show_fg:
+                self._card_fg.setToolTip(fg_tip)
 
-            # Audio layout: both other cards publish stereo only.
-            if duo:
-                self.combo_audio_channels.setEnabled(False)
-                self.combo_audio_channels.setToolTip(
-                    "The Live Gamer DUO engine publishes stereo only."
-                )
-            elif self.model == MODEL_HWSUHD:
-                self.combo_audio_channels.setEnabled(False)
-                self.combo_audio_channels.setToolTip("This card delivers 48 kHz stereo only.")
-            else:
-                self.combo_audio_channels.setEnabled(True)
+            # Audio layout.
+            audio_ok, audio_tip = card_profile.ui_control_state(
+                profile, "bitstream_audio", hello_methods
+            )
+            self.combo_audio_channels.setEnabled(audio_ok)
+            if audio_ok:
                 self.combo_audio_channels.setToolTip("")
+            else:
+                note = str(profile.ui_meta.get("audio_channels_note") or "").strip()
+                self.combo_audio_channels.setToolTip(note or audio_tip)
 
-            # RGB LED and the GC573-only service audio tap.
-            self._card_led.setVisible(profile.supports_rgb_led or avermedia)
-            self._toggle_rows[self.chk_service_audio_tap].setVisible(gc573)
+            # RGB LED and service audio tap.
+            show_led, led_tip = card_profile.ui_control_state(profile, "rgb_led", hello_methods)
+            self._card_led.setVisible(show_led)
+            if not show_led:
+                self._card_led.setToolTip(led_tip)
+            tap_ok, tap_tip = card_profile.ui_control_state(
+                profile, "service_audio_tap", hello_methods
+            )
+            self._toggle_rows[self.chk_service_audio_tap].setVisible(tap_ok)
+            if not tap_ok:
+                self.chk_service_audio_tap.setToolTip(tap_tip)
 
             self._update_vdev_label()
             self._apply_responsive_chrome()
 
         def _card_has_hdr(self) -> bool:
-            # The DUO keeps the HDR wording it always showed.
-            return self.card_profile.supports_hdr or self.model in (MODEL_GC573, MODEL_GC570D)
+            return self.card_profile.supports_hdr
 
         def _card_has_edid(self) -> bool:
-            return self.card_profile.supports(CAP_EDID) or self.model in (MODEL_GC573, MODEL_GC570D)
+            return self.card_profile.supports(CAP_EDID)
 
         def _kv_hdr_text(self, tonemap_on: str, tonemap_off: str) -> str:
             if not self._card_has_hdr():
@@ -9317,7 +9327,7 @@ if HAS_QT:
 
         def _preload_node(self) -> str:
             nodes = getattr(self.card_profile, "preload_nodes", ()) or ()
-            return nodes[0] if nodes else "/dev/video63"
+            return nodes[0] if nodes else card_profile.default_preload_node(self.model)
 
         def _on_hpd_clicked(self, *_):
             if self.duo_mode:
@@ -9606,9 +9616,10 @@ if HAS_QT:
                 return  # applied by the next start
 
             if enabled and not os.path.exists(V4L2_DEFAULT_DEVICE):
+                preload_lib = self.card_profile.preload_library or "userspace SHM"
                 self._set_vfio_notice(
                     "Loopback Node Absent",
-                    f"{V4L2_DEFAULT_DEVICE} not found. PipeWire and Userspace SHM (libgc570d-v4l2.so) are already active module-free.",
+                    f"{V4L2_DEFAULT_DEVICE} not found. PipeWire and Userspace SHM ({preload_lib}) are already active module-free.",
                     seconds=6.0,
                 )
                 self.chk_v4l2.blockSignals(True)
@@ -10501,7 +10512,8 @@ if HAS_QT:
                         f" + {self.streamer.v4l2_device_2 or V4L2_DUO_SECOND_DEVICE}"
                     )
                 else:
-                    out = "PipeWire & SHM (/dev/video63 + /dev/video62)"
+                    shm_nodes = " + ".join(self.card_profile.preload_nodes) or self._preload_node()
+                    out = f"PipeWire & SHM ({shm_nodes})"
                 edid = (
                     "internal bridge"
                     if load_settings().get("duo_edid_bridge", True)
@@ -11535,7 +11547,7 @@ def main():
         "-d",
         "--device",
         default=None,
-        help="V4L2 video device (e.g. /dev/video0, default: auto-detect)",
+        help="V4L2 video device (default: auto-detect)",
     )
     parser.add_argument(
         "-a",

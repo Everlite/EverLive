@@ -32,6 +32,49 @@ CAP_TO_C_FLAG = {
 
 CARD_ORDER = ("gc570d", "gc573", "hwsuhd", "gc553g2")
 
+CAM_NODE = "/dev/video65"
+DEFAULT_LOOPBACK_NODES = ("/dev/video10", "/dev/video11")
+
+HUB_SHORTCUTS = (
+    ("F / F11 / Double-click", "Toggle Cinema Fullscreen"),
+    ("Esc", "Exit Fullscreen"),
+    ("G", "Cycle Frame Generation"),
+    ("Tab", "Toggle On-Screen Stats"),
+    ("H", "Toggle HDR Tonemapping"),
+    ("M", "Mute Or Unmute Audio"),
+    ("Ctrl+Shift+A", "Toggle Simple / Advanced View"),
+    ("Ctrl+R", "Start / Stop Video Recording"),
+    ("T", "Dock Remote Video"),
+)
+
+ENGINE_SHORTCUTS = (
+    ("I", "Toggle Performance HUD"),
+    ("L", "Cycle Scaling Mode"),
+    ("Alt + Z", "Toggle Quick Navigation Bar"),
+    ("P", "Toggle OSD Position (Top / Bottom)"),
+)
+
+DOCS_SHORTCUTS = (
+    ("<kbd>F</kbd> / <kbd>F11</kbd> / Double-click", "All", "Toggle borderless / Cinema fullscreen"),
+    ("<kbd>Esc</kbd> / <kbd>Q</kbd> *(pop-out)*", "All / Engine", "Exit Cinema fullscreen (embedded: <kbd>Esc</kbd>) or close pop-out window (<kbd>Esc</kbd>/<kbd>Q</kbd>)"),
+    ("<kbd>M</kbd>", "All", "Mute / unmute audio"),
+    ("<kbd>↑</kbd> / <kbd>↓</kbd> *(pop-out)* or <kbd>+</kbd> / <kbd>-</kbd>", "All", "Volume up / down (5% steps)"),
+    ("<kbd>A</kbd>", "All", "Cycle aspect ratio (`auto` → `16:9` → `4:3` → `stretch`)"),
+    ("<kbd>L</kbd> / <kbd>1</kbd> *(GC573/HWS)* · <kbd>L</kbd> *(GC570D)*", "All", "Toggle scaling (`fit` bilinear ↔ `integer` nearest-neighbor)"),
+    ("<kbd>Tab</kbd> / <kbd>I</kbd>", "All", "Toggle the Performance Stats HUD"),
+    ("<kbd>Alt</kbd> + <kbd>Z</kbd>", "All", "Toggle the Quick Navigation bar on/off (mouse wake is disabled while toggled off)"),
+    ("<kbd>P</kbd> *(GC573/HWS)* · <kbd>C</kbd> *(GC570D)*", "All", "Toggle OSD position (Top / Bottom)"),
+    ("<kbd>F1</kbd> *(Hub/GC573)* · <kbd>?</kbd> *(GC573 pop-out)*", "Hub / GC573", "Open keyboard shortcuts dialog (Hub) or on-screen help overlay (pop-out)"),
+    ("<kbd>H</kbd>", "GC573 / Hub", "Toggle HDR10 / HLG → SDR tonemapping"),
+    ("<kbd>G</kbd>", "GC573 / Hub", "Cycle Frame Generation (`Off` → `2×` → `3×` → `4×` → `Off`)"),
+    ("<kbd>1</kbd> / <kbd>2</kbd>", "GC570D", "Select HDMI IN 1 / HDMI IN 2"),
+    ("<kbd>P</kbd>", "GC570D", "Toggle Picture-in-Picture of secondary HDMI input"),
+    ("<kbd>Ctrl</kbd> + <kbd>R</kbd>", "Hub", "Start / stop recording"),
+    ("<kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>A</kbd>", "Hub", "Toggle Simple / Advanced UI view"),
+    ("<kbd>T</kbd>", "Hub", "Dock remote video"),
+    ("<kbd>S</kbd> / <kbd>F10</kbd>", "GC573 (pop-out)", "Streamer Mode (hide OSD + mouse cursor; `--streamer-mode` at launch)"),
+)
+
 
 def load_manifests(cards_dir: Path = CARDS_DIR) -> list[dict]:
     raw_paths = sorted(cards_dir.glob("*.json"))
@@ -50,6 +93,18 @@ def load_manifests(cards_dir: Path = CARDS_DIR) -> list[dict]:
             if cap not in CAP_TO_C_FLAG:
                 raise ValueError(f"Unknown capability '{cap}' in {path}")
         by_slug[slug] = data
+
+    seen_preload: dict[str, str] = {}
+    reserved = set(DEFAULT_LOOPBACK_NODES) | {CAM_NODE}
+    for slug, data in by_slug.items():
+        for node in data.get("preload_nodes", []):
+            if node in reserved:
+                raise ValueError(f"Preload node {node} in {slug} collides with reserved node")
+            if node in seen_preload:
+                raise ValueError(
+                    f"Duplicate preload node {node}: {seen_preload[node]} and {slug}"
+                )
+            seen_preload[node] = slug
 
     ordered: list[dict] = []
     for slug in CARD_ORDER:
@@ -149,13 +204,34 @@ def _format_py_value(val: object, indent: int = 0) -> str:
     return _py_scalar(val)
 
 
+def build_node_allocations(manifests: list[dict]) -> dict[str, list[str]]:
+    allocs: dict[str, list[str]] = {
+        "loopback": list(DEFAULT_LOOPBACK_NODES),
+        "cam": [CAM_NODE],
+    }
+    for card in manifests:
+        nodes = list(card.get("preload_nodes", []))
+        if nodes:
+            allocs[card["slug"]] = nodes
+    return allocs
+
+
 def render_python_data(manifests: list[dict]) -> str:
     specs_repr = _format_py_value(manifests, 0)
+    allocs_repr = _format_py_value(build_node_allocations(manifests), 0)
+    loop_repr = repr(DEFAULT_LOOPBACK_NODES)
+    hub_sc_repr = repr(HUB_SHORTCUTS)
+    eng_sc_repr = repr(ENGINE_SHORTCUTS)
     return (
         "#!/usr/bin/env python3\n"
         "# SPDX-License-Identifier: GPL-2.0-only\n"
         '"""Generated from data/cards/*.json by tools/cards/gen.py — do not edit."""\n\n'
         "from __future__ import annotations\n\n"
+        f"CAM_NODE = {json.dumps(CAM_NODE)}\n"
+        f"DEFAULT_LOOPBACK_NODES = {loop_repr}\n"
+        f"NODE_ALLOCATIONS = {allocs_repr}\n\n"
+        f"HUB_SHORTCUTS = {hub_sc_repr}\n"
+        f"ENGINE_SHORTCUTS = {eng_sc_repr}\n\n"
         f"CARD_MANIFESTS = {specs_repr}\n"
     )
 
@@ -333,6 +409,40 @@ def render_docs_md(manifests: list[dict]) -> str:
     return "\n".join(lines)
 
 
+def render_controls_md() -> str:
+    lines = [
+        "# Controls, Hotkeys & OSD",
+        "",
+        "<!-- Shortcut tables generated by tools/cards/gen.py — do not edit tables by hand. -->",
+        "",
+        "## Keyboard Shortcuts",
+        "",
+        "| Key / Action | Scope | Function |",
+        "|:---|:---|:---|",
+    ]
+    for keys, scope, desc in DOCS_SHORTCUTS:
+        lines.append(f"| {keys} | {scope} | {desc} |")
+    lines.extend(
+        [
+            "",
+            "*VSync is a launch option (`--vsync` / `--no-vsync` / Hub checkbox) for OpenGL pass-through and cannot be toggled while streaming; the Vulkan / LSFG-VK frame-generation path always uses FIFO VSync presentation.*",
+            "",
+            "---",
+            "",
+            "## Quick Navigation Bar & Performance Stats HUD",
+            "",
+            "The engine OSD consists of two **independent** overlays:",
+            "",
+            "1. **Quick Navigation Bar:** A clickable strip (live dot + signal tooltip on hover, HDMI 1/2 switcher on DUO, Aspect dropdown, Scale toggle, Record, PiP, volume/mute, fullscreen, stats toggle, and hide button). When enabled in the Hub, it wakes on mouse movement and auto-hides after 3 seconds; toggling it off with <kbd>Alt</kbd> + <kbd>Z</kbd> or the Hide button keeps it hidden until <kbd>Alt</kbd> + <kbd>Z</kbd> is pressed again.",
+            "2. **Performance Stats HUD:** A two-row corner readout showing live signal/audio status and engine diagnostics (with a `×` close button). Showing or hiding either overlay does not affect the other.",
+            "",
+            "Use `everlive-ctl runtime osd-mode <auto|compact|card>` to switch OSD policy (`compact` suppresses automatic Quick Navigation while keeping the stats HUD), or set `EVERLIVE_OSD_DEBUG=1` to trace bar geometry and pointer hitboxes.",
+            "",
+        ]
+    )
+    return "\n".join(lines)
+
+
 def targets(root: Path) -> list[tuple[Path, str]]:
     manifests = load_manifests(root / "data" / "cards")
     return [
@@ -343,6 +453,7 @@ def targets(root: Path) -> list[tuple[Path, str]]:
         (root / "tools" / "everlive" / "card_profile_data.py", render_python_data(manifests)),
         (root / "packaging" / "libexec" / "everlive-card-env", render_shell_helper(manifests)),
         (root / "docs" / "CARDS.md", render_docs_md(manifests)),
+        (root / "docs" / "CONTROLS.md", render_controls_md()),
     ]
 
 

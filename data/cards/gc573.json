@@ -2,12 +2,27 @@
   "slug": "gc573",
   "name": "AVerMedia Live Gamer 4K (GC573)",
   "display_name": "GC573 · Live Gamer 4K",
+  "short_label": "GC573 • 4K",
   "bus": "pci",
   "socket": "everlive.sock",
+  "engine_dir": "opengc573-userd",
+  "engine_bin": "gc573_user_streamer",
   "input_count": 1,
   "v4l2_nodes": ["/dev/video10"],
   "preload_nodes": ["/dev/video63"],
   "preload_library": "libgc573-v4l2.so",
+  "ui": {
+    "controls": [
+      "edid",
+      "edid_presets",
+      "hdr",
+      "framegen",
+      "rgb_led",
+      "bitstream_audio",
+      "service_audio_tap",
+      "v4l2_loopback"
+    ]
+  },
   "capabilities": [
     "video",
     "audio",

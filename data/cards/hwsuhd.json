@@ -2,12 +2,21 @@
   "slug": "hwsuhd",
   "name": "HWS UHD 4K60 Capture",
   "display_name": "HWS UHD · 4K60 Capture",
+  "short_label": "HWS • 4K",
   "bus": "pci",
   "socket": "everlive-hwsuhd.sock",
+  "engine_dir": "openhws-userd",
+  "engine_bin": "hws_user_streamer",
   "input_count": 1,
   "v4l2_nodes": ["/dev/video10"],
   "preload_nodes": ["/dev/video64"],
   "preload_library": "libhwsuhd-v4l2.so",
+  "ui": {
+    "controls": [
+      "v4l2_loopback"
+    ],
+    "audio_channels_note": "This card delivers 48 kHz stereo only."
+  },
   "capabilities": [
     "video",
     "audio",
