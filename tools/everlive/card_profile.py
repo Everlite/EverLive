@@ -485,18 +485,14 @@ def check_node_conflict(
     if not requested_node:
         return None
     used_by_others = {
-        node: slug
-        for slug, node in active_allocations
-        if node and slug != owner_slug
+        node: slug for slug, node in active_allocations if node and slug != owner_slug
     }
     holder = used_by_others.get(requested_node)
     if not holder:
         return None
 
     all_used = {node for _, node in active_allocations if node} | {requested_node}
-    candidates = [
-        n for n in NODE_ALLOCATIONS.get("loopback", []) if n not in all_used
-    ]
+    candidates = [n for n in NODE_ALLOCATIONS.get("loopback", []) if n not in all_used]
     if not candidates:
         # Suggest the next unused /dev/videoNN above the loopback range.
         for num in range(10, 60):

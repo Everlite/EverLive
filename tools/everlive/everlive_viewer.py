@@ -9219,7 +9219,8 @@ if HAS_QT:
             profile = self.card_profile
             hello_methods = (
                 getattr(self._ipc, "hello_methods", None)
-                if getattr(self, "_ipc", None) is not None and getattr(self._ipc, "connected", False)
+                if getattr(self, "_ipc", None) is not None
+                and getattr(self._ipc, "connected", False)
                 else None
             )
 
@@ -9241,11 +9242,15 @@ if HAS_QT:
             # EDID & handshake (driven by manifest ui.controls + capabilities + hello.methods).
             edid_ok, edid_tip = card_profile.ui_control_state(profile, "edid", hello_methods)
             edid_policy_ok, _ = card_profile.ui_control_state(profile, "edid_policy", hello_methods)
-            edid_presets_ok, _ = card_profile.ui_control_state(profile, "edid_presets", hello_methods)
+            edid_presets_ok, _ = card_profile.ui_control_state(
+                profile, "edid_presets", hello_methods
+            )
             self._card_edid.setVisible(edid_ok)
             if not edid_ok:
                 self._card_edid.setToolTip(edid_tip)
-            self._set_edid_mode_text("Downstream Copy" if edid_policy_ok else self._edid_profile_label())
+            self._set_edid_mode_text(
+                "Downstream Copy" if edid_policy_ok else self._edid_profile_label()
+            )
             self.btn_edid_bridge.setVisible(edid_policy_ok)
             self.btn_edid_copy.setVisible(edid_policy_ok)
             self._grid_edid.removeWidget(self.btn_edid_hpd)

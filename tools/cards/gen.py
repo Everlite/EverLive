@@ -55,24 +55,60 @@ ENGINE_SHORTCUTS = (
 )
 
 DOCS_SHORTCUTS = (
-    ("<kbd>F</kbd> / <kbd>F11</kbd> / Double-click", "All", "Toggle borderless / Cinema fullscreen"),
-    ("<kbd>Esc</kbd> / <kbd>Q</kbd> *(pop-out)*", "All / Engine", "Exit Cinema fullscreen (embedded: <kbd>Esc</kbd>) or close pop-out window (<kbd>Esc</kbd>/<kbd>Q</kbd>)"),
+    (
+        "<kbd>F</kbd> / <kbd>F11</kbd> / Double-click",
+        "All",
+        "Toggle borderless / Cinema fullscreen",
+    ),
+    (
+        "<kbd>Esc</kbd> / <kbd>Q</kbd> *(pop-out)*",
+        "All / Engine",
+        "Exit Cinema fullscreen (embedded: <kbd>Esc</kbd>) or close pop-out window (<kbd>Esc</kbd>/<kbd>Q</kbd>)",
+    ),
     ("<kbd>M</kbd>", "All", "Mute / unmute audio"),
-    ("<kbd>↑</kbd> / <kbd>↓</kbd> *(pop-out)* or <kbd>+</kbd> / <kbd>-</kbd>", "All", "Volume up / down (5% steps)"),
+    (
+        "<kbd>↑</kbd> / <kbd>↓</kbd> *(pop-out)* or <kbd>+</kbd> / <kbd>-</kbd>",
+        "All",
+        "Volume up / down (5% steps)",
+    ),
     ("<kbd>A</kbd>", "All", "Cycle aspect ratio (`auto` → `16:9` → `4:3` → `stretch`)"),
-    ("<kbd>L</kbd> / <kbd>1</kbd> *(GC573/HWS)* · <kbd>L</kbd> *(GC570D)*", "All", "Toggle scaling (`fit` bilinear ↔ `integer` nearest-neighbor)"),
+    (
+        "<kbd>L</kbd> / <kbd>1</kbd> *(GC573/HWS)* · <kbd>L</kbd> *(GC570D)*",
+        "All",
+        "Toggle scaling (`fit` bilinear ↔ `integer` nearest-neighbor)",
+    ),
     ("<kbd>Tab</kbd> / <kbd>I</kbd>", "All", "Toggle the Performance Stats HUD"),
-    ("<kbd>Alt</kbd> + <kbd>Z</kbd>", "All", "Toggle the Quick Navigation bar on/off (mouse wake is disabled while toggled off)"),
-    ("<kbd>P</kbd> *(GC573/HWS)* · <kbd>C</kbd> *(GC570D)*", "All", "Toggle OSD position (Top / Bottom)"),
-    ("<kbd>F1</kbd> *(Hub/GC573)* · <kbd>?</kbd> *(GC573 pop-out)*", "Hub / GC573", "Open keyboard shortcuts dialog (Hub) or on-screen help overlay (pop-out)"),
+    (
+        "<kbd>Alt</kbd> + <kbd>Z</kbd>",
+        "All",
+        "Toggle the Quick Navigation bar on/off (mouse wake is disabled while toggled off)",
+    ),
+    (
+        "<kbd>P</kbd> *(GC573/HWS)* · <kbd>C</kbd> *(GC570D)*",
+        "All",
+        "Toggle OSD position (Top / Bottom)",
+    ),
+    (
+        "<kbd>F1</kbd> *(Hub/GC573)* · <kbd>?</kbd> *(GC573 pop-out)*",
+        "Hub / GC573",
+        "Open keyboard shortcuts dialog (Hub) or on-screen help overlay (pop-out)",
+    ),
     ("<kbd>H</kbd>", "GC573 / Hub", "Toggle HDR10 / HLG → SDR tonemapping"),
     ("<kbd>G</kbd>", "GC573 / Hub", "Cycle Frame Generation (`Off` → `2×` → `3×` → `4×` → `Off`)"),
     ("<kbd>1</kbd> / <kbd>2</kbd>", "GC570D", "Select HDMI IN 1 / HDMI IN 2"),
     ("<kbd>P</kbd>", "GC570D", "Toggle Picture-in-Picture of secondary HDMI input"),
     ("<kbd>Ctrl</kbd> + <kbd>R</kbd>", "Hub", "Start / stop recording"),
-    ("<kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>A</kbd>", "Hub", "Toggle Simple / Advanced UI view"),
+    (
+        "<kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>A</kbd>",
+        "Hub",
+        "Toggle Simple / Advanced UI view",
+    ),
     ("<kbd>T</kbd>", "Hub", "Dock remote video"),
-    ("<kbd>S</kbd> / <kbd>F10</kbd>", "GC573 (pop-out)", "Streamer Mode (hide OSD + mouse cursor; `--streamer-mode` at launch)"),
+    (
+        "<kbd>S</kbd> / <kbd>F10</kbd>",
+        "GC573 (pop-out)",
+        "Streamer Mode (hide OSD + mouse cursor; `--streamer-mode` at launch)",
+    ),
 )
 
 
@@ -101,9 +137,7 @@ def load_manifests(cards_dir: Path = CARDS_DIR) -> list[dict]:
             if node in reserved:
                 raise ValueError(f"Preload node {node} in {slug} collides with reserved node")
             if node in seen_preload:
-                raise ValueError(
-                    f"Duplicate preload node {node}: {seen_preload[node]} and {slug}"
-                )
+                raise ValueError(f"Duplicate preload node {node}: {seen_preload[node]} and {slug}")
             seen_preload[node] = slug
 
     ordered: list[dict] = []
@@ -219,9 +253,19 @@ def build_node_allocations(manifests: list[dict]) -> dict[str, list[str]]:
 def render_python_data(manifests: list[dict]) -> str:
     specs_repr = _format_py_value(manifests, 0)
     allocs_repr = _format_py_value(build_node_allocations(manifests), 0)
-    loop_repr = repr(DEFAULT_LOOPBACK_NODES)
-    hub_sc_repr = repr(HUB_SHORTCUTS)
-    eng_sc_repr = repr(ENGINE_SHORTCUTS)
+    loop_repr = (
+        _format_py_value(list(DEFAULT_LOOPBACK_NODES), 0).replace("[", "(").replace("]", ")")
+    )
+
+    def _format_tuple_rows(rows: tuple[tuple[str, str], ...]) -> str:
+        inner = "\n".join(
+            f"    ({json.dumps(k, ensure_ascii=False)}, {json.dumps(v, ensure_ascii=False)}),"
+            for k, v in rows
+        )
+        return f"(\n{inner}\n)"
+
+    hub_sc_repr = _format_tuple_rows(HUB_SHORTCUTS)
+    eng_sc_repr = _format_tuple_rows(ENGINE_SHORTCUTS)
     return (
         "#!/usr/bin/env python3\n"
         "# SPDX-License-Identifier: GPL-2.0-only\n"

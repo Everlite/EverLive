@@ -5,7 +5,7 @@
 from __future__ import annotations
 
 CAM_NODE = "/dev/video65"
-DEFAULT_LOOPBACK_NODES = ('/dev/video10', '/dev/video11')
+DEFAULT_LOOPBACK_NODES = ("/dev/video10", "/dev/video11")
 NODE_ALLOCATIONS = {
     "loopback": ["/dev/video10", "/dev/video11"],
     "cam": ["/dev/video65"],
@@ -14,8 +14,23 @@ NODE_ALLOCATIONS = {
     "hwsuhd": ["/dev/video64"],
 }
 
-HUB_SHORTCUTS = (('F / F11 / Double-click', 'Toggle Cinema Fullscreen'), ('Esc', 'Exit Fullscreen'), ('G', 'Cycle Frame Generation'), ('Tab', 'Toggle On-Screen Stats'), ('H', 'Toggle HDR Tonemapping'), ('M', 'Mute Or Unmute Audio'), ('Ctrl+Shift+A', 'Toggle Simple / Advanced View'), ('Ctrl+R', 'Start / Stop Video Recording'), ('T', 'Dock Remote Video'))
-ENGINE_SHORTCUTS = (('I', 'Toggle Performance HUD'), ('L', 'Cycle Scaling Mode'), ('Alt + Z', 'Toggle Quick Navigation Bar'), ('P', 'Toggle OSD Position (Top / Bottom)'))
+HUB_SHORTCUTS = (
+    ("F / F11 / Double-click", "Toggle Cinema Fullscreen"),
+    ("Esc", "Exit Fullscreen"),
+    ("G", "Cycle Frame Generation"),
+    ("Tab", "Toggle On-Screen Stats"),
+    ("H", "Toggle HDR Tonemapping"),
+    ("M", "Mute Or Unmute Audio"),
+    ("Ctrl+Shift+A", "Toggle Simple / Advanced View"),
+    ("Ctrl+R", "Start / Stop Video Recording"),
+    ("T", "Dock Remote Video"),
+)
+ENGINE_SHORTCUTS = (
+    ("I", "Toggle Performance HUD"),
+    ("L", "Cycle Scaling Mode"),
+    ("Alt + Z", "Toggle Quick Navigation Bar"),
+    ("P", "Toggle OSD Position (Top / Bottom)"),
+)
 
 CARD_MANIFESTS = [
     {

@@ -90,10 +90,13 @@ class TestNodeAllocation(unittest.TestCase):
             tree = ast.parse(src, filename=name)
             docstring_ids = set()
             for parent in ast.walk(tree):
-                if isinstance(
-                    parent,
-                    (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef),
-                ) and parent.body:
+                if (
+                    isinstance(
+                        parent,
+                        (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef),
+                    )
+                    and parent.body
+                ):
                     first = parent.body[0]
                     if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant):
                         docstring_ids.add(id(first.value))
