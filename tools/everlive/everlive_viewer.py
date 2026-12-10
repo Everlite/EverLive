@@ -9217,7 +9217,6 @@ if HAS_QT:
             GC573 and GC570D keep exactly the controls they always had.
             """
             profile = self.card_profile
-            duo = profile.supports_dual_input
             hello_methods = (
                 getattr(self._ipc, "hello_methods", None)
                 if getattr(self, "_ipc", None) is not None and getattr(self._ipc, "connected", False)
