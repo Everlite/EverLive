@@ -5,8 +5,25 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PREFIX="${PREFIX:-/usr/local}"
+DESTDIR="${DESTDIR:-}"
 
-if [ "$EUID" -ne 0 ]; then
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --prefix=*)
+            PREFIX="${1#--prefix=}"
+            ;;
+        --prefix)
+            shift
+            PREFIX="${1:-$PREFIX}"
+            ;;
+        --non-interactive)
+            ;;
+    esac
+    shift
+done
+
+if [ -z "${DESTDIR}" ] && [ "$EUID" -ne 0 ]; then
     echo "Bitte mit sudo ausführen: sudo ./uninstall.sh"
     exit 1
 fi
@@ -50,6 +67,39 @@ remove_unowned() {
 }
 
 echo "[*] Deinstalliere EverLive..."
+
+if [ -n "${DESTDIR}" ]; then
+    if [ -f "${SCRIPT_DIR}/Makefile" ]; then
+        make -C "${SCRIPT_DIR}" uninstall PREFIX="${PREFIX}" DESTDIR="${DESTDIR}" >/dev/null 2>&1 || true
+    fi
+    if [ -d "${SCRIPT_DIR}/tools/opengc570d-userd" ]; then
+        make -C "${SCRIPT_DIR}/tools/opengc570d-userd" uninstall PREFIX="${PREFIX}" DESTDIR="${DESTDIR}" >/dev/null 2>&1 || true
+    fi
+    rm -rf "${DESTDIR}${PREFIX}/lib/everlive"
+    rm -f "${DESTDIR}${PREFIX}/bin/vfio_pci_bind.sh" \
+          "${DESTDIR}${PREFIX}/bin/gc570d-vfio-bind.sh" \
+          "${DESTDIR}${PREFIX}/libexec/everlive-vfio-bind" \
+          "${DESTDIR}${PREFIX}/libexec/everlive-setcap" \
+          "${DESTDIR}${PREFIX}/libexec/everlive-card-env" \
+          "${DESTDIR}${PREFIX}/libexec/vfio_pci_bind.sh" \
+          "${DESTDIR}${PREFIX}/libexec/gc570d-vfio-bind.sh" \
+          "${DESTDIR}${PREFIX}/libexec/gc570d-sleep.sh" \
+          "${DESTDIR}${PREFIX}/lib/systemd/system-sleep/gc570d-sleep.sh" \
+          "${DESTDIR}${PREFIX}/lib/systemd/user/opengc570d-userd.service" \
+          "${DESTDIR}${PREFIX}/share/applications/everlive.desktop" \
+          "${DESTDIR}${PREFIX}/share/icons/hicolor"/*/apps/everlive.png
+    rm -f "${DESTDIR}/etc/gc570d.conf.example" \
+          "${DESTDIR}/etc/udev/rules.d/70-everlive.rules" \
+          "${DESTDIR}/etc/udev/rules.d/70-everlive-vfio.rules" \
+          "${DESTDIR}/etc/udev/rules.d/99-gc570d-vfio.rules" \
+          "${DESTDIR}/etc/modprobe.d/blacklist-everlive-legacy.conf" \
+          "${DESTDIR}/etc/modprobe.d/everlive-v4l2loopback.conf" \
+          "${DESTDIR}/etc/modules-load.d/everlive-v4l2loopback.conf" \
+          "${DESTDIR}/etc/modules-load.d/everlive-vfio.conf" \
+          "${DESTDIR}/etc/pipewire/pipewire.conf.d/50-everlive-capture.conf"
+    echo "[+] EverLive wurde aus ${DESTDIR} sauber deinstalliert."
+    exit 0
+fi
 
 # 1. Laufende Daemons beenden
 killall -9 everlive_userd gc573_user_streamer opengc570d-userd gc570d-ctl 2>/dev/null || true

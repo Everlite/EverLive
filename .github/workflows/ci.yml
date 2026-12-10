@@ -151,6 +151,9 @@ jobs:
           test ! -e "$RUNNER_TEMP/appstage/usr/bin/everlive_camd"
           test ! -e "$RUNNER_TEMP/appstage/usr/share/applications/everlive.desktop"
 
+      - name: Tarball out-of-tree build & clean uninstall (distcheck)
+        run: make distcheck
+
       - name: Frame generation cadence self-test
         run: make -C tools/opengc573-userd framegen-selftest
 
@@ -283,3 +286,83 @@ jobs:
 
       - name: Run static analysis and linters
         run: make lint
+
+  distro-matrix:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - distro: arch
+            image: archlinux:base-devel
+          - distro: ubuntu
+            image: ubuntu:24.04
+          - distro: fedora
+            image: fedora:latest
+    container:
+      image: ${{ matrix.image }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install build dependencies (${{ matrix.distro }})
+        run: |
+          set -euo pipefail
+          case "${{ matrix.distro }}" in
+            arch)
+              pacman -Syu --noconfirm --needed \
+                sdl2 sdl2_ttf ffmpeg pipewire libpipewire libx11 libglvnd libcap python
+              ;;
+            ubuntu)
+              export DEBIAN_FRONTEND=noninteractive
+              apt-get update -o Acquire::Retries=5
+              apt-get install -y -o Acquire::Retries=5 --no-install-recommends \
+                build-essential pkg-config libsdl2-dev libsdl2-ttf-dev \
+                libavcodec-dev libswresample-dev libswscale-dev libavutil-dev \
+                libpipewire-0.3-dev libx11-dev libgl-dev libcap2-bin python3
+              ;;
+            fedora)
+              dnf install -y \
+                gcc gcc-c++ make pkgconf-pkg-config SDL2-devel SDL2_ttf-devel \
+                libavcodec-free-devel libswresample-free-devel libswscale-free-devel \
+                libavutil-free-devel pipewire-devel libX11-devel mesa-libGL-devel \
+                libcap python3
+              ;;
+          esac
+
+      - name: Build and staged install/uninstall (${{ matrix.distro }})
+        run: |
+          set -euo pipefail
+          make -j"$(nproc)"
+          stage="/tmp/everlive-stage"
+          rm -rf "$stage"
+          DESTDIR="$stage" ./install.sh --non-interactive --no-deps --no-loopback --prefix=/usr
+          test -x "$stage/usr/bin/everlive"
+          test -x "$stage/usr/bin/everlive-ctl"
+          test -x "$stage/usr/libexec/everlive-card-env"
+          test -f "$stage/etc/udev/rules.d/70-everlive.rules"
+          EVERLIVE_APP_LIBDIR="$stage/usr/lib/everlive" \
+          EVERLIVE_LIBEXECDIR="$stage/usr/libexec" \
+          PATH="$stage/usr/bin:$PATH" \
+            "$stage/usr/bin/everlive-ctl" doctor --json | python3 -c '
+          import json, sys
+          report = json.load(sys.stdin)
+          allowed_fail = {
+              "kernel.iommu", "kernel.vfio_pci", "hardware.binding",
+              "vfio.group_node", "user.video_group", "user.memlock",
+              "deps.ffmpeg", "deps.wpctl", "ipc.framestore_shm",
+          }
+          bad = [
+              c["id"] for c in report.get("checks", [])
+              if c.get("status") == "fail" and c.get("id") not in allowed_fail
+          ]
+          assert not bad, f"Unexpected doctor failures: {bad}"
+          '
+          DESTDIR="$stage" ./uninstall.sh --non-interactive --prefix=/usr
+          left="$(find "$stage" -type f -o -type l)"
+          if [ -n "$left" ]; then
+            echo "Uninstall left files behind: $left" >&2
+            exit 1
+          fi
