@@ -236,9 +236,9 @@ if [ -z "${TARGET_USER}" ] || { [ "${TARGET_USER}" = "root" ] && \
         TARGET_USER="${CHECKOUT_OWNER}"
     fi
 fi
-[ -n "${TARGET_USER}" ] || TARGET_USER="${USER}"
-TARGET_HOME="$(getent passwd "${TARGET_USER}" 2>/dev/null | cut -d: -f6)"
-[ -n "${TARGET_HOME}" ] || TARGET_HOME="${EVERLIVE_TARGET_HOME:-${HOME}}"
+[ -n "${TARGET_USER}" ] || TARGET_USER="${USER:-$(id -un)}"
+TARGET_HOME="$(getent passwd "${TARGET_USER}" 2>/dev/null | cut -d: -f6 || true)"
+[ -n "${TARGET_HOME}" ] || TARGET_HOME="${EVERLIVE_TARGET_HOME:-${HOME:-/root}}"
 
 echo -e "[*] Ziel-Benutzer: ${GREEN}${TARGET_USER}${NC}"
 echo -e "[*] Ziel-Home   : ${GREEN}${TARGET_HOME}${NC}"

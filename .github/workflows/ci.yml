@@ -308,6 +308,7 @@ jobs:
           persist-credentials: false
 
       - name: Install build dependencies (${{ matrix.distro }})
+        shell: bash
         run: |
           set -euo pipefail
           case "${{ matrix.distro }}" in
@@ -333,6 +334,7 @@ jobs:
           esac
 
       - name: Build and staged install/uninstall (${{ matrix.distro }})
+        shell: bash
         run: |
           set -euo pipefail
           make -j"$(nproc)"
