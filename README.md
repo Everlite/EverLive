@@ -117,7 +117,7 @@ Contributions, register dumps, and new card ports are welcome — see [`CONTRIBU
 | **GC553G2 USB/UVC Control** | `tools/everlive/gc553g2_control.py` | **GPL-2.0-only** | Adapted from [`accola88/GC553G2-Linux-Utility`](https://github.com/accola88/GC553G2-Linux-Utility) (MIT) |
 | **Console Hub & Scripts** | `tools/everlive/`, `play.sh`, `install.sh` | **GPL-2.0-only** | Python/Qt Hub and launcher scripts |
 | **Bundled Fonts** | `tools/everlive/fonts/` | **CC BY 4.0 / SIL OFL 1.1 / Apache 2.0** | Font Awesome Free 6 & Noto Sans |
-| **Legacy Kernel Module** | `legacy/open_gc573-kernel/` | **GPL-2.0-only** | Historical reference |
+| **Legacy Kernel Module** | `legacy/open_gc573-kernel/` | **GPL-2.0-only** | **Frozen & unsupported** historical reference (superseded by Userspace VFIO; excluded from builds) |
 
 *All product names and trademarks belong to their respective owners and are used strictly for compatibility identification. This project is not affiliated with or endorsed by AVerMedia Technologies, Inc., Sony, ACASIS, or AVMatrix. Register configuration and EDID operations are performed at your own risk.*
 
