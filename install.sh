@@ -842,7 +842,6 @@ case "${APP_BINDIR}/everlive" in
     *)     DESKTOP_EXEC="${APP_BINDIR}/everlive" ;;
 esac
 
-ICONS_SYS_BASE="${DESTDIR}${PREFIX}/share/icons/hicolor"
 for sz in 16 32 48 64 128 256 512; do
     if [ -f "${VIEWER_DIR}/icons/${sz}x${sz}/apps/everlive.png" ]; then
         mkdir -p "${ICONS_BASE}/${sz}x${sz}/apps"

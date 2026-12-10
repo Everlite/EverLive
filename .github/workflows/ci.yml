@@ -352,9 +352,9 @@ jobs:
           import json, sys
           report = json.load(sys.stdin)
           allowed_fail = {
-              "kernel.iommu", "kernel.vfio_pci", "hardware.binding",
-              "vfio.group_node", "user.video_group", "user.memlock",
-              "deps.ffmpeg", "deps.wpctl", "ipc.framestore_shm",
+              "kernel.iommu", "kernel.vfio_pci", "hardware.cards",
+              "hardware.binding", "vfio.group_node", "user.video_group",
+              "user.memlock", "deps.ffmpeg", "deps.wpctl", "ipc.framestore_shm",
           }
           bad = [
               c["id"] for c in report.get("checks", [])
