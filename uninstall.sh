@@ -28,7 +28,7 @@ if [ -z "${DESTDIR}" ] && [ "$EUID" -ne 0 ]; then
     exit 1
 fi
 
-TARGET_USER="${SUDO_USER:-$USER}"
+TARGET_USER="${SUDO_USER:-${USER:-$(id -un)}}"
 TARGET_UID="$(id -u "${TARGET_USER}" 2>/dev/null || echo 0)"
 # Resolve the home directory without eval-ing user-controlled text.
 TARGET_HOME="$(getent passwd "${TARGET_USER}" | cut -d: -f6)"
