@@ -553,7 +553,8 @@ make -C "${GC570D_DIR}" install
 # the libexec copies; the /usr/local/bin copies keep old path lookups working.
 install -d /usr/local/libexec
 install -m 0755 "${SCRIPT_DIR}/packaging/libexec/everlive-vfio-bind" \
-    "${SCRIPT_DIR}/packaging/libexec/everlive-setcap" /usr/local/libexec/
+    "${SCRIPT_DIR}/packaging/libexec/everlive-setcap" \
+    "${SCRIPT_DIR}/packaging/libexec/everlive-card-env" /usr/local/libexec/
 install -m 0755 "${USERD_DIR}/vfio_pci_bind.sh" \
     "${GC570D_DIR}/gc570d-vfio-bind.sh" /usr/local/libexec/
 install -m 0755 "${USERD_DIR}/vfio_pci_bind.sh" /usr/local/bin/vfio_pci_bind.sh
