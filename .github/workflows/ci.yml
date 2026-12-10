@@ -345,12 +345,20 @@ jobs:
           test -x "$stage/usr/bin/everlive-ctl"
           test -x "$stage/usr/libexec/everlive-card-env"
           test -f "$stage/etc/udev/rules.d/70-everlive.rules"
-          EVERLIVE_APP_LIBDIR="$stage/usr/lib/everlive" \
-          EVERLIVE_LIBEXECDIR="$stage/usr/libexec" \
-          PATH="$stage/usr/bin:$PATH" \
-            "$stage/usr/bin/everlive-ctl" doctor --json | python3 -c '
+          doctor_rc=0
+          doctor_json="$(
+            EVERLIVE_APP_LIBDIR="$stage/usr/lib/everlive" \
+            EVERLIVE_LIBEXECDIR="$stage/usr/libexec" \
+            PATH="$stage/usr/bin:$PATH" \
+              "$stage/usr/bin/everlive-ctl" doctor --json
+          )" || doctor_rc=$?
+          if [ "$doctor_rc" -gt 1 ]; then
+            echo "everlive-ctl doctor crashed with rc=$doctor_rc" >&2
+            exit "$doctor_rc"
+          fi
+          python3 -c '
           import json, sys
-          report = json.load(sys.stdin)
+          report = json.loads(sys.argv[1])
           allowed_fail = {
               "kernel.iommu", "kernel.vfio_pci", "hardware.cards",
               "hardware.binding", "vfio.group_node", "user.video_group",
@@ -361,7 +369,7 @@ jobs:
               if c.get("status") == "fail" and c.get("id") not in allowed_fail
           ]
           assert not bad, f"Unexpected doctor failures: {bad}"
-          '
+          ' "$doctor_json"
           DESTDIR="$stage" ./uninstall.sh --non-interactive --prefix=/usr
           left="$(find "$stage" -type f -o -type l)"
           if [ -n "$left" ]; then
