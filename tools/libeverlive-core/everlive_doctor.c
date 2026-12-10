@@ -352,6 +352,13 @@ static void check_permissions_and_memlock(const struct everlive_doctor_env *env,
 	char streamer_bin[PATH_MAX];
 	snprintf(streamer_bin, sizeof(streamer_bin),
 		 "%s/tools/opengc573-userd/gc573_user_streamer", env->app_libdir);
+	if (access(streamer_bin, X_OK) != 0) {
+		char path_bin[PATH_MAX];
+		if (find_exe_in_path(env->path_env, "gc573_user_streamer",
+				     path_bin, sizeof(path_bin))) {
+			snprintf(streamer_bin, sizeof(streamer_bin), "%s", path_bin);
+		}
+	}
 	bool has_cap = binary_has_caps(streamer_bin);
 
 	long long memlock_bytes = env->mock_memlock_bytes;
