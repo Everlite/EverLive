@@ -55,11 +55,11 @@ validate_canonical_path() {
 acquire_lock() {
     if command -v flock >/dev/null 2>&1; then
         local lock_dir="${TMPDIR:-/tmp}"
-        local uid
+        local uid lock_file
         uid="$(id -u)"
-        LOCK_FILE="${lock_dir}/everlive-manifest-${uid}.lock"
-        exec 9>"${LOCK_FILE}"
-        flock -w 30 9 || die "timed out waiting for manifest lock (${LOCK_FILE})"
+        lock_file="${lock_dir}/everlive-manifest-${uid}.lock"
+        exec 9>"${lock_file}"
+        flock -w 30 9 || die "timed out waiting for manifest lock (${lock_file})"
     fi
 }
 
@@ -224,7 +224,7 @@ prune_empty_dirs() {
                 fi
             else
                 case "${d}" in
-                    */everlive|*/everlive/*|*/doc/everlive|*/everlive.service.d|*/opengc570d-userd.service.d)
+                    */everlive|*/everlive/*|*/everlive.service.d|*/opengc570d-userd.service.d)
                         if [ -d "${d}" ] && [ ! -L "${d}" ]; then
                             rmdir "${d}" 2>/dev/null || break
                         else

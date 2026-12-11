@@ -12,7 +12,6 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-CORE_DIR="${SCRIPT_DIR}/tools/libeverlive-core"
 USERD_DIR="${SCRIPT_DIR}/tools/opengc573-userd"
 GC570D_DIR="${SCRIPT_DIR}/tools/opengc570d-userd"
 HWS_DIR="${SCRIPT_DIR}/tools/openhws-userd"
@@ -753,7 +752,9 @@ refresh_desktop_caches() {
     done
 
     if command -v update-desktop-database >/dev/null 2>&1; then
-        [ -d "${USER_APPS_DIR}" ] && run_as_target update-desktop-database "${USER_APPS_DIR}" >/dev/null 2>&1 || true
+        if [ -d "${USER_APPS_DIR}" ]; then
+            run_as_target update-desktop-database "${USER_APPS_DIR}" >/dev/null 2>&1 || true
+        fi
         for dir in "${PREFIX}/share/applications" /usr/local/share/applications /usr/share/applications; do
             if [ -d "$dir" ]; then
                 update-desktop-database "$dir" >/dev/null 2>&1 || true
@@ -762,7 +763,9 @@ refresh_desktop_caches() {
     fi
 
     if command -v gtk-update-icon-cache >/dev/null 2>&1; then
-        [ -d "${USER_ICONS_BASE}" ] && run_as_target gtk-update-icon-cache -f -t "${USER_ICONS_BASE}" >/dev/null 2>&1 || true
+        if [ -d "${USER_ICONS_BASE}" ]; then
+            run_as_target gtk-update-icon-cache -f -t "${USER_ICONS_BASE}" >/dev/null 2>&1 || true
+        fi
         for dir in "${PREFIX}/share/icons/hicolor" /usr/local/share/icons/hicolor /usr/share/icons/hicolor; do
             if [ -d "$dir" ]; then
                 gtk-update-icon-cache -f -t "$dir" >/dev/null 2>&1 || true

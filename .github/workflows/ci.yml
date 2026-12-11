@@ -335,7 +335,7 @@ jobs:
                 gcc gcc-c++ make pkgconf-pkg-config SDL2-devel SDL2_ttf-devel \
                 libavcodec-free-devel libswresample-free-devel libswscale-free-devel \
                 libavutil-free-devel pipewire-devel libX11-devel mesa-libGL-devel \
-                libcap python3
+                libcap python3 diffutils
               ;;
           esac
 
