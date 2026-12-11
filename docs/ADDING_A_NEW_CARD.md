@@ -865,7 +865,7 @@ These are two separate output paths:
 
 Packaging rules differ depending on the card's transport branch:
 
-### 6.1 Udev Rules (`packaging/70-everlive.rules`)
+### 6.1 Udev Rules (`packaging/70-everlive.rules` / `packaging/install.mk`)
 
 #### For Branch A (Native PCIe / VFIO):
 Match by vendor, device, and subsystem IDs to prevent misbinding cards that share device IDs:
@@ -950,7 +950,7 @@ install: all
 	+$(MAKE) -C $(GC575_DIR) install-bin PREFIX=$(PREFIX) DESTDIR=$(DESTDIR)
 ```
 
-> **Makefile Convention**: New capture engines should expose an `install-bin` target (the modern GC570D convention). The GC573 `install` target is historical. When a preload DSO exists, `install-bin` must also install it to `$(PREFIX)/lib`.
+> **Makefile Convention**: Capture engines expose `install-bin`, `uninstall-bin`, and `print-install-files` targets only. All system-file installation (udev rules, systemd units, sleep hooks, modprobe/PipeWire configs, and `install-manifest.txt` tracking) is centralized in `packaging/install.mk`. When a preload DSO exists, `install-bin` must also install it to `$(LIBDIR)`.
 
 ### 6.5 Preload DSO Build and Packaging
 
@@ -983,7 +983,7 @@ Packaging rules:
   `PREFIX=/usr`, both current DSOs live at `/usr/lib/libgc570d-v4l2.so` and
   `/usr/lib/libgc573-v4l2.so`. Do not keep a second copy under
   `$(PREFIX)/lib/everlive`.
-- Add the DSO to the engine's `install`/`install-bin` and `uninstall` targets.
+- Add the DSO to the engine's `install-bin`, `uninstall-bin`, and `print-install-files` targets.
 - Add the build output to `.gitignore`.
 - Add `/dev/shm/<slug>_v4l2_shm` removal to `uninstall.sh`.
 - Keep the top-level `Makefile` install/uninstall path in sync so packaging

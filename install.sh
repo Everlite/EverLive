@@ -54,10 +54,16 @@ WANT_FRAMEGEN="ask"
 # Optionale LD_PRELOAD-Kamera-Starter für Discord, OBS und Browser:
 # standardmäßig interaktiv [y/N] (oder explizit per --with-preload).
 WANT_PRELOAD="ask"
+# Opt-in HWS UHD engine (ACASIS VS2583 / AVMatrix VC12-4K): off by default.
+WANT_HWS=0
 
 usage() {
     cat <<EOF
 Usage: sudo ./install.sh [OPTIONS]
+
+  --with-hws
+      Build and install the optional HWS UHD (ACASIS VS2583 / AVMatrix
+      VC12-4K) userspace VFIO engine and its udev rules.
 
   --no-loopback, --skip-loopback
       Do not install or configure v4l2loopback. The optional Virtual Camera
@@ -101,6 +107,9 @@ parse_args() {
     while [ $# -gt 0 ]; do
         local arg="$1"
         case "$arg" in
+            --with-hws)
+                WANT_HWS=1
+                ;;
             --no-loopback|--skip-loopback)
                 WANT_LOOPBACK=0
                 ;;
@@ -556,80 +565,54 @@ else
     fi
 fi
 
-# 3. Userspace VFIO Engine kompilieren
-echo -e "\n${BLUE}[2/5] Kompiliere EverLive Userspace VFIO Engine...${NC}"
+# 3. Userspace VFIO Engine kompilieren & über Makefile installieren
+echo -e "\n${BLUE}[2/5] Kompiliere und installiere EverLive Userspace VFIO Engine...${NC}"
+BUILD_TARGETS=(all)
+if [ "$WANT_HWS" -eq 1 ]; then
+    BUILD_TARGETS+=(hwsuhd)
+fi
+
 # Build as the checkout owner so install.sh does not leave root-owned object
 # files behind.  Fall back to a root build when the checkout is not writable.
 if [ "${TARGET_USER}" = "root" ]; then
-    make -C "${SCRIPT_DIR}" -j"$(nproc)"
+    make -C "${SCRIPT_DIR}" -j"$(nproc)" "${BUILD_TARGETS[@]}"
 elif ! sudo -u "${TARGET_USER}" env "HOME=${TARGET_HOME}" \
-        make -C "${SCRIPT_DIR}" -j"$(nproc)"; then
-    make -C "${SCRIPT_DIR}" -j"$(nproc)"
+        make -C "${SCRIPT_DIR}" -j"$(nproc)" "${BUILD_TARGETS[@]}"; then
+    make -C "${SCRIPT_DIR}" -j"$(nproc)" "${BUILD_TARGETS[@]}"
 fi
 
-# The Hub itself is Python, so it needs an explicit install step.  This
-# replaces the system-wide player (and the everlive launcher) with the current
-# checkout instead of leaving an older copy from a previous install behind.
-make -C "${SCRIPT_DIR}" install-app PREFIX="${PREFIX}" DESTDIR="${DESTDIR}"
+# Single source of truth: all file installation goes through packaging/install.mk.
+make -C "${SCRIPT_DIR}" install PREFIX="${PREFIX}" DESTDIR="${DESTDIR}"
+if [ "$WANT_HWS" -eq 1 ]; then
+    make -C "${SCRIPT_DIR}" install-hws PREFIX="${PREFIX}" DESTDIR="${DESTDIR}"
+fi
 
-# `install-app` may still touch build targets as root; hand any root-owned
+# `make install` may still touch build targets as root; hand any root-owned
 # checkout files back to the invoking user.
 if [ "${TARGET_USER}" != "root" ]; then
     find "${SCRIPT_DIR}" -xdev -user root \
         -exec chown "${TARGET_USER}:${TARGET_USER}" {} + 2>/dev/null || true
 fi
 
-# Never leave build artifacts world-writable, and keep binaries setcap-safe.
-chmod 0755 "${USERD_DIR}/gc573_user_streamer" "${USERD_DIR}/everlive_userd" \
-    "${USERD_DIR}/gc573_user_probe" "${USERD_DIR}/gc573_user_diag" "${CORE_DIR}/everlive-ctl" \
-    "${GC570D_DIR}/opengc570d-userd" "${GC570D_DIR}/gc570d-ctl" \
-    "${SCRIPT_DIR}/play.sh"
-chmod 0644 "${GC570D_DIR}/libgc570d-v4l2.so" 2>/dev/null || true
-chmod 0644 "${USERD_DIR}/libgc573-v4l2.so" 2>/dev/null || true
-chmod 0644 "${USERD_DIR}/libeverlive-vk-pacer.so" 2>/dev/null || true
-
-# Core library, everlive-ctl, everlive-service, headers, and systemd unit.
-make -C "${CORE_DIR}" install PREFIX="${PREFIX}" DESTDIR="${DESTDIR}"
-
-# Install the GC573 engine binaries with cap_ipc_lock.
-make -C "${USERD_DIR}" install PREFIX="${PREFIX}" DESTDIR="${DESTDIR}"
-
-# Install the GC570D helpers (udev rule, systemd unit, sleep hook) through the
-# engine's own Makefile so both installers stay in sync.
-make -C "${GC570D_DIR}" install PREFIX="${PREFIX}" DESTDIR="${DESTDIR}"
-
-# Install the shared bind helpers and compatibility wrappers.   udev rules use
-# the libexec copies; the ${APP_BINDIR} copies keep old path lookups working.
-install -d "${DESTDIR}${LIBEXECDIR}" "${DESTDIR}${APP_BINDIR}"
-install -m 0755 "${SCRIPT_DIR}/packaging/libexec/everlive-vfio-bind" \
-    "${SCRIPT_DIR}/packaging/libexec/everlive-setcap" \
-    "${SCRIPT_DIR}/packaging/libexec/everlive-card-env" "${DESTDIR}${LIBEXECDIR}/"
-install -m 0755 "${USERD_DIR}/vfio_pci_bind.sh" \
-    "${GC570D_DIR}/gc570d-vfio-bind.sh" "${DESTDIR}${LIBEXECDIR}/"
-install -m 0755 "${USERD_DIR}/vfio_pci_bind.sh" "${DESTDIR}${APP_BINDIR}/vfio_pci_bind.sh"
-install -m 0755 "${GC570D_DIR}/gc570d-vfio-bind.sh" "${DESTDIR}${APP_BINDIR}/gc570d-vfio-bind.sh"
-
 if [ -z "${DESTDIR}" ]; then
-if [ -x "${SCRIPT_DIR}/packaging/libexec/everlive-setcap" ]; then
-    "${SCRIPT_DIR}/packaging/libexec/everlive-setcap" \
-        "${USERD_DIR}/gc573_user_streamer" \
-        "${USERD_DIR}/gc573_user_probe" \
-        "${USERD_DIR}/gc573_user_diag" \
-        "${APP_BINDIR}/gc573_user_streamer" \
-        "${APP_BINDIR}/gc573_user_probe" \
-        "${APP_BINDIR}/gc573_user_diag" \
-        "${GC570D_DIR}/opengc570d-userd" \
-        "${APP_BINDIR}/opengc570d-userd" \
-        "${HWS_DIR}/hws_user_streamer" \
-        "${HWS_DIR}/hws_user_probe" \
-        "${APP_BINDIR}/hws_user_streamer" \
-        "${APP_BINDIR}/hws_user_probe" 2>/dev/null || true
-else
-    setcap cap_ipc_lock=+ep "${APP_BINDIR}/gc573_user_streamer" 2>/dev/null || true
-    setcap cap_ipc_lock=+ep "${APP_BINDIR}/opengc570d-userd" 2>/dev/null || true
+    # Grant cap_ipc_lock on checkout binaries too so ./play.sh works directly.
+    if [ -x "${SCRIPT_DIR}/packaging/libexec/everlive-setcap" ]; then
+        CHECKOUT_SETCAP_BINS=(
+            "${USERD_DIR}/gc573_user_streamer"
+            "${USERD_DIR}/gc573_user_probe"
+            "${USERD_DIR}/gc573_user_diag"
+            "${GC570D_DIR}/opengc570d-userd"
+        )
+        if [ "$WANT_HWS" -eq 1 ]; then
+            CHECKOUT_SETCAP_BINS+=(
+                "${HWS_DIR}/hws_user_streamer"
+                "${HWS_DIR}/hws_user_probe"
+            )
+        fi
+        "${SCRIPT_DIR}/packaging/libexec/everlive-setcap" "${CHECKOUT_SETCAP_BINS[@]}" 2>/dev/null || true
+    fi
 fi
-fi
-echo -e "${GREEN}[+] Userspace VFIO Engines erfolgreich gebaut & berechtigt!${NC}"
+echo -e "${GREEN}[+] Userspace VFIO Engines erfolgreich gebaut & installiert!${NC}"
 
 # Python GUI-Umgebung (PySide6) für Benutzer prüfen und bei Bedarf einrichten
 echo -e "\n[*] Prüfe Python-Umgebung für EverLive Studio..."
@@ -661,7 +644,7 @@ elif ! sudo -u "${TARGET_USER}" python3 -c 'import PySide6' >/dev/null 2>&1; the
 fi
 echo -e "${GREEN}[+] Python GUI-Umgebung bereit!${NC}"
 
-# 4. Alte Kernel-Treiber Artefakte bereinigen (Migration) & Virtual Camera konfigurieren
+# 4. Alte Kernel-Treiber & /etc-Überschreibungen bereinigen, Virtual Camera & VFIO aktivieren
 echo -e "\n${BLUE}[3/5] Bereinige Legacy-Artefakte & konfiguriere Virtual Camera...${NC}"
 if [ -z "${DESTDIR}" ]; then
     rm -f /etc/modules-load.d/everlive.conf
@@ -670,224 +653,87 @@ if [ -z "${DESTDIR}" ]; then
         rm -rf /usr/src/everlive-* 2>/dev/null || true
     fi
     modprobe -r open_gc573 2>/dev/null || rmmod open_gc573 2>/dev/null || true
-fi
-mkdir -p "${DESTDIR}/etc/modprobe.d"
-echo "blacklist open_gc573" > "${DESTDIR}/etc/modprobe.d/blacklist-everlive-legacy.conf"
-echo -e "${GREEN}[+] Altes Kernel-Modul deregistriert & geblacklistet.${NC}"
 
-# Virtual Camera: fester Node /dev/video10 mit dauerhaft sichtbaren Caps.
-if [ "$WANT_LOOPBACK" -eq 0 ]; then
-    # --no-loopback: keine Konfiguration hinterlassen, damit der nächste Boot
-    # wirklich ohne das Modul startet.
-    rm -f "${DESTDIR}/etc/modules-load.d/everlive-v4l2loopback.conf"
-    rm -f "${DESTDIR}/etc/modprobe.d/everlive-v4l2loopback.conf"
-    echo -e "${GREEN}[*] v4l2loopback-Konfiguration entfernt (module-free Setup).${NC}"
-    echo -e "${YELLOW}    Ein bereits geladenes Modul wird erst beim nächsten Neustart freigegeben.${NC}"
-elif modinfo v4l2loopback >/dev/null 2>&1; then
-    mkdir -p /etc/modules-load.d /etc/modprobe.d
-    echo "v4l2loopback" > /etc/modules-load.d/everlive-v4l2loopback.conf
-    cat > /etc/modprobe.d/everlive-v4l2loopback.conf <<EOF
-# Managed by EverLive: virtual camera nodes for OBS / Discord / FFmpeg.
-# /dev/video10 carries HDMI 1 (GC570D) or the GC573 feed; /dev/video11 is
-# HDMI 2 on the Live Gamer DUO.  exclusive_caps=0 keeps VIDEO_CAPTURE
-# advertised while no writer is active, so OBS never drops the devices.
-options v4l2loopback video_nr=10,11 card_label="EverLive Capture,EverLive Capture HDMI 2" exclusive_caps=0
-EOF
-    if ! lsmod | grep -q '^v4l2loopback'; then
-        modprobe v4l2loopback 2>/dev/null || true
-    fi
-    if [ -e /dev/video10 ] && [ -e /dev/video11 ]; then
-        if [ "$(cat /sys/module/v4l2loopback/parameters/exclusive_caps 2>/dev/null || echo 0)" = "1" ]; then
-            echo -e "${YELLOW}[!] /dev/video10 and /dev/video11 exist, but the running instance still uses exclusive_caps=1.${NC}"
-            echo -e "${YELLOW}    After a reboot (or 'sudo modprobe -r v4l2loopback && sudo modprobe v4l2loopback') exclusive_caps=0 applies.${NC}"
-        else
-            echo -e "${GREEN}[+] /dev/video10 'EverLive Capture' and /dev/video11 'EverLive Capture HDMI 2' ready (exclusive_caps=0).${NC}"
+    # Remove stale /etc overrides left by pre-2.2.0 install.sh runs so the
+    # /usr/lib rules/configs installed by `make install` take effect cleanly.
+    rm -f /etc/modules-load.d/everlive-vfio.conf \
+          /etc/modprobe.d/everlive-vfio.conf \
+          /usr/lib/modprobe.d/everlive-vfio.conf \
+          /etc/modprobe.d/blacklist-everlive-legacy.conf \
+          /etc/pipewire/pipewire.conf.d/50-everlive-capture.conf \
+          /etc/udev/rules.d/70-everlive.rules \
+          /etc/udev/rules.d/70-everlive-vfio.rules \
+          /etc/udev/rules.d/99-gc570d-vfio.rules \
+          /etc/udev/rules.d/99-hwsuhd-vfio.rules \
+          "${APP_BINDIR}/vfio_pci_bind.sh" \
+          "${APP_BINDIR}/gc570d-vfio-bind.sh"
+    echo -e "${GREEN}[+] Altes Kernel-Modul & Legacy-/etc-Dateien bereinigt.${NC}"
+
+    # Virtual Camera: fester Node /dev/video10 mit dauerhaft sichtbaren Caps.
+    if [ "$WANT_LOOPBACK" -eq 0 ]; then
+        rm -f /etc/modules-load.d/everlive-v4l2loopback.conf \
+              /etc/modprobe.d/everlive-v4l2loopback.conf
+        echo -e "${GREEN}[*] v4l2loopback-Autostart entfernt (module-free Setup).${NC}"
+        echo -e "${YELLOW}    Ein bereits geladenes Modul wird erst beim nächsten Neustart freigegeben.${NC}"
+    elif modinfo v4l2loopback >/dev/null 2>&1; then
+        mkdir -p /etc/modules-load.d
+        echo "v4l2loopback" > /etc/modules-load.d/everlive-v4l2loopback.conf
+        chmod 0644 /etc/modules-load.d/everlive-v4l2loopback.conf
+        "${SCRIPT_DIR}/packaging/install-manifest.sh" record \
+            --destdir "" \
+            --manifest "${APP_LIBDIR}/install-manifest.txt" \
+            --owner "root:root" \
+            --package "none" \
+            -- /etc/modules-load.d/everlive-v4l2loopback.conf
+        if ! lsmod | grep -q '^v4l2loopback'; then
+            modprobe v4l2loopback 2>/dev/null || true
         fi
-    elif [ -e /dev/video10 ]; then
-        echo -e "${YELLOW}[!] /dev/video10 exists, but /dev/video11 (DUO HDMI 2) is missing.${NC}"
-        echo -e "${YELLOW}    Reload: sudo modprobe -r v4l2loopback && sudo modprobe v4l2loopback video_nr=10,11 card_label=\"EverLive Capture,EverLive Capture HDMI 2\" exclusive_caps=0${NC}"
+        if [ -e /dev/video10 ] && [ -e /dev/video11 ]; then
+            if [ "$(cat /sys/module/v4l2loopback/parameters/exclusive_caps 2>/dev/null || echo 0)" = "1" ]; then
+                echo -e "${YELLOW}[!] /dev/video10 and /dev/video11 exist, but the running instance still uses exclusive_caps=1.${NC}"
+                echo -e "${YELLOW}    After a reboot (or 'sudo modprobe -r v4l2loopback && sudo modprobe v4l2loopback') exclusive_caps=0 applies.${NC}"
+            else
+                echo -e "${GREEN}[+] /dev/video10 'EverLive Capture' and /dev/video11 'EverLive Capture HDMI 2' ready (exclusive_caps=0).${NC}"
+            fi
+        elif [ -e /dev/video10 ]; then
+            echo -e "${YELLOW}[!] /dev/video10 exists, but /dev/video11 (DUO HDMI 2) is missing.${NC}"
+            echo -e "${YELLOW}    Reload: sudo modprobe -r v4l2loopback && sudo modprobe v4l2loopback video_nr=10,11 card_label=\"EverLive Capture,EverLive Capture HDMI 2\" exclusive_caps=0${NC}"
+        else
+            echo -e "${YELLOW}[!] v4l2loopback configured, but /dev/video10 and /dev/video11 are still missing (reboot required).${NC}"
+        fi
     else
-        echo -e "${YELLOW}[!] v4l2loopback configured, but /dev/video10 and /dev/video11 are still missing (reboot required).${NC}"
+        echo -e "${YELLOW}[!] v4l2loopback nicht verfügbar; Virtual Camera bleibt bis zur Installation aus.${NC}"
     fi
 else
-    echo -e "${YELLOW}[!] v4l2loopback nicht verfügbar; Virtual Camera bleibt bis zur Installation aus.${NC}"
+    echo -e "${GREEN}[*] Staged DESTDIR-Install: überspringe Live-Host-Migration und v4l2loopback-Probing.${NC}"
 fi
 
-# PipeWire-Sink für OBS: eigene Tonspur "EverLive Capture Audio".
-# Kein Kernelmodul und keine DKMS-Abhängigkeit - reine PipeWire-Konfiguration.
-ensure_pipewire_capture_sink() {
-    local conf_dir="${DESTDIR}/etc/pipewire/pipewire.conf.d"
-
-    if [ -z "${DESTDIR}" ] && ! command -v pipewire >/dev/null 2>&1; then
-        echo -e "${YELLOW}[!] PipeWire nicht gefunden; der OBS-Audio-Track wird übersprungen.${NC}"
-        return 0
-    fi
-
-    mkdir -p "$conf_dir"
-
-    cat > "$conf_dir/50-everlive-capture.conf" <<'EOF'
-# Managed by EverLive: dedicated capture sink for OBS / Discord / FFmpeg.
-# Add "Monitor of EverLive Capture Audio" as an audio source in OBS.
-context.objects = [
-    { factory = adapter
-      args = {
-          factory.name            = support.null-audio-sink
-          node.name               = "everlive-capture-audio"
-          node.description        = "EverLive Capture Audio"
-          media.class             = Audio/Sink
-          audio.position          = [ FL FR FC LFE RL RR ]
-          monitor.channel-volumes = true
-          node.virtual            = false
-      }
-    }
-]
-EOF
-
-    echo -e "${GREEN}[+] PipeWire-Sink 'EverLive Capture Audio' konfiguriert.${NC}"
-    echo -e "${YELLOW}    Aktivieren mit: systemctl --user restart pipewire pipewire-pulse${NC}"
-}
-
-ensure_pipewire_capture_sink
-
-# 5. Udev-Rechte für vfio-pci einrichten (per-Karte, ohne globales new_id)
-echo -e "\n${BLUE}[4/5] Richte VFIO Hardware-Zugriffsrechte (udev) & Boot-Autobind ein...${NC}"
-
-# Boot-Autobind: vfio-pci beim Kernel-Start laden.  Die udev-Regeln binden
-# danach nur die passende Karte per BDF und Subsystem an vfio-pci.
-mkdir -p "${DESTDIR}/etc/modules-load.d" "${DESTDIR}/etc/modprobe.d"
-cat > "${DESTDIR}/etc/modules-load.d/everlive-vfio.conf" <<EOF
-vfio
-vfio_pci
-vfio_iommu_type1
-EOF
-
-# Alte globale ID-Bindung aus früheren Installationen entfernen.
-if [ -z "${DESTDIR}" ]; then
-    rm -f /etc/modprobe.d/everlive-vfio.conf /usr/lib/modprobe.d/everlive-vfio.conf
-fi
-
-# Kein unbegrenztes memlock mehr.  cap_ipc_lock ist der primäre Mechanismus;
-# ohne setcap wird eine begrenzte Fallback-Datei installiert.
-if [ -z "${DESTDIR}" ]; then
-    rm -f /etc/security/limits.d/99-gc570d-memlock.conf
-    if command -v setcap >/dev/null 2>&1; then
-        rm -f /etc/security/limits.d/99-everlive-memlock.conf
-        rm -f /etc/systemd/user/everlive.service.d/10-memlock.conf \
-              /etc/systemd/user/opengc570d-userd.service.d/10-memlock.conf
-        rm -f /usr/lib/systemd/user/everlive.service.d/10-memlock.conf \
-              /usr/lib/systemd/user/opengc570d-userd.service.d/10-memlock.conf
-        rmdir /etc/systemd/user/everlive.service.d \
-              /etc/systemd/user/opengc570d-userd.service.d \
-              /usr/lib/systemd/user/everlive.service.d \
-              /usr/lib/systemd/user/opengc570d-userd.service.d 2>/dev/null || true
-    else
-        install -Dm0644 "${SCRIPT_DIR}/packaging/99-everlive-memlock-fallback.conf" \
-            /etc/security/limits.d/99-everlive-memlock.conf
-        install -d /etc/systemd/user/everlive.service.d \
-            /etc/systemd/user/opengc570d-userd.service.d
-        printf '[Service]\nLimitMEMLOCK=1G\n' > /etc/systemd/user/everlive.service.d/10-memlock.conf
-        printf '[Service]\nLimitMEMLOCK=1G\n' > /etc/systemd/user/opengc570d-userd.service.d/10-memlock.conf
-    fi
-fi
-
-# Udev-Regeln: GC573/BOLT und GC570D werden über Vendor/Device/Subsystem
-# getrennt; der gemeinsame Container-Knoten wird einmal generisch gesetzt.
-mkdir -p "${DESTDIR}/etc/udev/rules.d"
-cat > "${DESTDIR}/etc/udev/rules.d/70-everlive.rules" <<EOF
-# AVerMedia Live Gamer 4K (GC573) & Live Gamer BOLT (GC555) - Userspace VFIO Mode
-ACTION=="add", SUBSYSTEM=="pci", ATTR{vendor}=="0x1461", ATTR{device}=="0x0054", ATTR{subsystem_vendor}=="0x1461", ATTR{subsystem_device}=="0x5730", ATTR{driver_override}="vfio-pci", RUN+="${LIBEXECDIR}/everlive-vfio-bind --card gc573 --udev %k"
-ACTION=="add", SUBSYSTEM=="pci", ATTR{vendor}=="0x1461", ATTR{device}=="0x0055", ATTR{driver_override}="vfio-pci", RUN+="${LIBEXECDIR}/everlive-vfio-bind --card gc573 --udev %k"
-# AVerMedia Live Gamer ULTRA 2.1 (GC553G2, USB 07ca:2553 + HID LampArray 07ca:d553)
-SUBSYSTEM=="usb", ATTR{idVendor}=="07ca", ATTR{idProduct}=="2553", MODE="0660", TAG+="uaccess", GROUP="video"
-KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="07ca", ATTRS{idProduct}=="d553", MODE="0660", TAG+="uaccess", GROUP="video"
-KERNEL=="hidraw*", SUBSYSTEM=="hidraw", ATTRS{idVendor}=="07ca", ATTRS{idProduct}=="2553", MODE="0660", TAG+="uaccess", GROUP="video"
-EOF
-
-# /dev/vfio/vfio is a misc device; keep it out of the per-card scripts.
-cat > "${DESTDIR}/etc/udev/rules.d/70-everlive-vfio.rules" <<EOF
-# The shared VFIO container node; group nodes are set per card after binding.
-SUBSYSTEM=="misc", KERNEL=="vfio", GROUP="video", MODE="0660"
-EOF
-
+# 5. Udev-Regeln aktivieren & Karte binden (nur auf Live-System)
+echo -e "\n${BLUE}[4/5] Aktiviere VFIO Hardware-Zugriffsrechte (udev) & Gerätereigen...${NC}"
 if [ -z "${DESTDIR}" ]; then
     udevadm control --reload-rules 2>/dev/null || true
     udevadm trigger --action=add --subsystem-match=pci --attr-match=vendor=0x1461 2>/dev/null || \
         udevadm trigger 2>/dev/null || true
     udevadm settle 2>/dev/null || true
 
-    # Bind direkt ausführen, falls die Karte schon im Slot ist.  Beide Helfer
+    # Bind direkt ausführen, falls die Karte schon im Slot ist.  Die Helfer
     # prüfen Vendor/Device/Subsystem und binden nur ihre eigene Karte.
     "${LIBEXECDIR}/everlive-vfio-bind" --card gc573 --bind 2>/dev/null || true
     "${LIBEXECDIR}/everlive-vfio-bind" --card gc570d --bind 2>/dev/null || true
+    if [ "$WANT_HWS" -eq 1 ]; then
+        "${LIBEXECDIR}/everlive-vfio-bind" --card hwsuhd --bind 2>/dev/null || true
+    fi
 
     # Benutzer zur video & audio Gruppe hinzufügen falls nötig
     usermod -aG video,audio "${TARGET_USER}" 2>/dev/null || true
 fi
 
-# 6. Desktop-Verknüpfung & Application-Icon (Startmenü)
-echo -e "\n${BLUE}[5/5] Installiere EverLive Desktop-Starter & Anwendungs-Icon ins System...${NC}"
-if [ -n "${DESTDIR}" ]; then
-    APPS_DIR="${DESTDIR}${PREFIX}/share/applications"
-    ICONS_BASE="${DESTDIR}${PREFIX}/share/icons/hicolor"
-else
-    APPS_DIR="${TARGET_HOME}/.local/share/applications"
-    ICONS_BASE="${TARGET_HOME}/.local/share/icons/hicolor"
-fi
-mkdir -p "${APPS_DIR}"
+# 6. Desktop-Caches aktualisieren & optionale LD_PRELOAD-Starter
+echo -e "\n${BLUE}[5/5] Aktualisiere Desktop-Einträge & Caches...${NC}"
+USER_APPS_DIR="${TARGET_HOME}/.local/share/applications"
+USER_ICONS_BASE="${TARGET_HOME}/.local/share/icons/hicolor"
+SYSTEM_DESKTOP="${PREFIX}/share/applications/everlive.desktop"
 
-# The system-wide launcher is refreshed by `make install-app`; point the user
-# entry at it so the menu never falls back to an older checkout/app copy.
-case "${APP_BINDIR}/everlive" in
-    *" "*) DESKTOP_EXEC="\"${APP_BINDIR}/everlive\"" ;;
-    *)     DESKTOP_EXEC="${APP_BINDIR}/everlive" ;;
-esac
-
-for sz in 16 32 48 64 128 256 512; do
-    if [ -f "${VIEWER_DIR}/icons/${sz}x${sz}/apps/everlive.png" ]; then
-        mkdir -p "${ICONS_BASE}/${sz}x${sz}/apps"
-        cp -f "${VIEWER_DIR}/icons/${sz}x${sz}/apps/everlive.png" "${ICONS_BASE}/${sz}x${sz}/apps/everlive.png"
-        if [ -z "${DESTDIR}" ]; then
-            mkdir -p "/usr/share/icons/hicolor/${sz}x${sz}/apps" 2>/dev/null || true
-            cp -f "${VIEWER_DIR}/icons/${sz}x${sz}/apps/everlive.png" "/usr/share/icons/hicolor/${sz}x${sz}/apps/everlive.png" 2>/dev/null || true
-        fi
-    fi
-done
-if [ -f "${VIEWER_DIR}/icons/scalable/apps/everlive.png" ]; then
-    mkdir -p "${ICONS_BASE}/scalable/apps"
-    cp -f "${VIEWER_DIR}/icons/scalable/apps/everlive.png" "${ICONS_BASE}/scalable/apps/everlive.png"
-    if [ -z "${DESTDIR}" ]; then
-        mkdir -p "/usr/share/icons/hicolor/scalable/apps" 2>/dev/null || true
-        cp -f "${VIEWER_DIR}/icons/scalable/apps/everlive.png" "/usr/share/icons/hicolor/scalable/apps" 2>/dev/null || true
-        cp -f "${VIEWER_DIR}/everlive.bmp" "/usr/share/pixmaps/everlive.bmp" 2>/dev/null || true
-    fi
-fi
-
-cat > "${APPS_DIR}/everlive.desktop" <<EOF
-[Desktop Entry]
-Name=EverLive
-GenericName=Console Gaming Screen
-Comment=Console gaming suite with userspace VFIO capture and optional 2x frame generation
-Exec=${DESKTOP_EXEC}
-Icon=everlive
-Terminal=false
-Type=Application
-Categories=Game;AudioVideo;Video;
-Keywords=EverLive;FrameGen;LSFG;Vulkan;PS5;Capture;AVerMedia;GC573;GC570D;HDMI;Gaming;Console;VFIO;
-StartupWMClass=EverLive
-EOF
-chmod +x "${APPS_DIR}/everlive.desktop"
-if [ -z "${DESTDIR}" ]; then
-    chown -R "${TARGET_USER}:${TARGET_USER}" "${APPS_DIR}/everlive.desktop" 2>/dev/null || true
-
-    # Entferne Starter aus der früheren "Experimental"-Phase dieses Projekts, damit
-    # im Startmenü keine verwaisten Doppel-Einträge zurückbleiben.
-    rm -f "${APPS_DIR}/everlive-experimental.desktop" 2>/dev/null || true
-    rm -f "${APPS_DIR}/everlive-intern.desktop" 2>/dev/null || true
-    rmdir "${TARGET_HOME}/.config/everlive-experimental" 2>/dev/null || true
-fi
-
-# Refresh menu/icon caches so desktops pick up the replaced entry immediately.
-# User caches must be rewritten as the target user, not root.
 run_as_target() {
     if [ "${TARGET_USER}" = "root" ]; then
         "$@"
@@ -899,18 +745,16 @@ run_as_target() {
 refresh_desktop_caches() {
     local dir cache
 
-    # Older installers could leave root-owned caches in the user tree, which
-    # makes the user-level update below fail silently.
-    for cache in "${APPS_DIR}/mimeinfo.cache" "${APPS_DIR}/intent.cache" \
-                 "${ICONS_BASE}/icon-theme.cache"; do
+    for cache in "${USER_APPS_DIR}/mimeinfo.cache" "${USER_APPS_DIR}/intent.cache" \
+                 "${USER_ICONS_BASE}/icon-theme.cache"; do
         if [ -e "$cache" ]; then
             chown "${TARGET_USER}:${TARGET_USER}" "$cache" 2>/dev/null || true
         fi
     done
 
     if command -v update-desktop-database >/dev/null 2>&1; then
-        run_as_target update-desktop-database "${APPS_DIR}" >/dev/null 2>&1 || true
-        for dir in /usr/local/share/applications /usr/share/applications; do
+        [ -d "${USER_APPS_DIR}" ] && run_as_target update-desktop-database "${USER_APPS_DIR}" >/dev/null 2>&1 || true
+        for dir in "${PREFIX}/share/applications" /usr/local/share/applications /usr/share/applications; do
             if [ -d "$dir" ]; then
                 update-desktop-database "$dir" >/dev/null 2>&1 || true
             fi
@@ -918,23 +762,28 @@ refresh_desktop_caches() {
     fi
 
     if command -v gtk-update-icon-cache >/dev/null 2>&1; then
-        run_as_target gtk-update-icon-cache -f -t "${ICONS_BASE}" >/dev/null 2>&1 || true
-        for dir in /usr/local/share/icons/hicolor /usr/share/icons/hicolor; do
+        [ -d "${USER_ICONS_BASE}" ] && run_as_target gtk-update-icon-cache -f -t "${USER_ICONS_BASE}" >/dev/null 2>&1 || true
+        for dir in "${PREFIX}/share/icons/hicolor" /usr/local/share/icons/hicolor /usr/share/icons/hicolor; do
             if [ -d "$dir" ]; then
                 gtk-update-icon-cache -f -t "$dir" >/dev/null 2>&1 || true
             fi
         done
     fi
 
-    # KDE's application launcher has its own ksycoca cache; without this the
-    # new entry is searchable but can be missing from its categories.
     if command -v kbuildsycoca6 >/dev/null 2>&1; then
         run_as_target kbuildsycoca6 --noincremental >/dev/null 2>&1 || true
     elif command -v kbuildsycoca5 >/dev/null 2>&1; then
         run_as_target kbuildsycoca5 --noincremental >/dev/null 2>&1 || true
     fi
 }
+
 if [ -z "${DESTDIR}" ]; then
+    # Remove user-local desktop copies from older install.sh runs so they do
+    # not shadow ${SYSTEM_DESKTOP}.
+    rm -f "${USER_APPS_DIR}/everlive.desktop" \
+          "${USER_APPS_DIR}/everlive-experimental.desktop" \
+          "${USER_APPS_DIR}/everlive-intern.desktop" 2>/dev/null || true
+    rmdir "${TARGET_HOME}/.config/everlive-experimental" 2>/dev/null || true
     refresh_desktop_caches
 fi
 
@@ -951,6 +800,7 @@ install_preload_launchers() {
 
     if ! sudo -u "${TARGET_USER}" env HOME="${TARGET_HOME}" \
             EVERLIVE_VIEWER_DIR="${VIEWER_DIR}" \
+            EVERLIVE_PREFIX="${PREFIX}" \
             EVERLIVE_PRELOAD_LIB="${EVERLIVE_PRELOAD_LIB:-}" \
             "${py_bin}" - <<'PY'
 import os
@@ -961,12 +811,13 @@ import app_integrations
 import card_profile
 
 override = os.environ.get("EVERLIVE_PRELOAD_LIB", "").strip()
+prefix = os.environ.get("EVERLIVE_PREFIX", "/usr/local")
 profile = card_profile.detect_card_profile()
 if not override and (getattr(profile, "is_uvc", False) or not profile.preload_library):
     print(f"[*] {profile.display_name} is a native USB/UVC device — "
           "LD_PRELOAD launchers are not needed (select the camera directly in OBS/Discord).")
     sys.exit(0)
-system_lib = f"/usr/local/lib/{profile.preload_library}"
+system_lib = os.path.join(prefix, "lib", profile.preload_library)
 library = override
 if not library and os.path.isfile(system_lib):
     library = system_lib
@@ -991,26 +842,28 @@ print(f"[*] {library} -> {created} new launcher(s).")
 PY
     then
         echo -e "${YELLOW}[!] Kamera-Starter konnten nicht eingerichtet werden; EverLive bleibt funktionsfähig.${NC}"
-        echo -e "    Manuell: ${GREEN}LD_PRELOAD=/usr/local/lib/lib<karte>-v4l2.so <app>${NC}"
+        echo -e "    Manuell: ${GREEN}LD_PRELOAD=${PREFIX}/lib/lib<karte>-v4l2.so <app>${NC}"
         return 0
     fi
 }
 
 print_manual_preload_hint() {
     echo -e "\n${GREEN}[*] Module-free camera launch examples:${NC}"
-    echo -e "    GC573 : ${BLUE}LD_PRELOAD=/usr/local/lib/libgc573-v4l2.so obs${NC}"
-    echo -e "    GC570D: ${BLUE}LD_PRELOAD=/usr/local/lib/libgc570d-v4l2.so obs${NC}"
+    echo -e "    GC573 : ${BLUE}LD_PRELOAD=${PREFIX}/lib/libgc573-v4l2.so obs${NC}"
+    echo -e "    GC570D: ${BLUE}LD_PRELOAD=${PREFIX}/lib/libgc570d-v4l2.so obs${NC}"
 }
 
-if [ "$WANT_PRELOAD" -eq 1 ]; then
-    install_preload_launchers
-else
-    print_manual_preload_hint
+if [ -z "${DESTDIR}" ]; then
+    if [ "$WANT_PRELOAD" -eq 1 ]; then
+        install_preload_launchers
+    else
+        print_manual_preload_hint
+    fi
 fi
 
 INSTALLED_VERSION="unknown"
-if [ -r "${APP_LIBDIR}/VERSION" ]; then
-    INSTALLED_VERSION="$(tr -d '[:space:]' < "${APP_LIBDIR}/VERSION")"
+if [ -r "${DESTDIR}${APP_LIBDIR}/VERSION" ]; then
+    INSTALLED_VERSION="$(tr -d '[:space:]' < "${DESTDIR}${APP_LIBDIR}/VERSION")"
 elif [ -n "${EVERLIVE_VERSION}" ] && [ "${EVERLIVE_VERSION}" != "unknown" ]; then
     INSTALLED_VERSION="${EVERLIVE_VERSION}"
 fi
@@ -1024,13 +877,14 @@ echo -e "  ${BLUE}everlive${NC}       ${GREEN}# installierte Hub-Version${NC}"
 echo -e "  ${BLUE}./play.sh${NC}      ${GREEN}# direkt aus diesem Checkout${NC}"
 echo -e ""
 echo -e "Hub      : ${APP_BINDIR}/everlive (v${INSTALLED_VERSION})"
-echo -e "Desktop  : ${APPS_DIR}/everlive.desktop"
+echo -e "Desktop  : ${SYSTEM_DESKTOP}"
+echo -e "Manifest : ${APP_LIBDIR}/install-manifest.txt"
 echo -e "Config   : ~/.config/everlive/"
 echo -e "Socket   : \$XDG_RUNTIME_DIR/everlive.sock"
 echo -e ""
 echo -e "Frame Generation im Spielfenster: 'g' = Off -> 60->120 -> 30->60."
 echo -e "Voraussetzung: lsfg-vk 2.0 + Lossless Scaling in Steam (Beta-Branch 'lsfg-vk')."
-if command -v pgrep >/dev/null 2>&1 && pgrep -f "tools/everlive/everlive_viewer.py" >/dev/null 2>&1; then
+if [ -z "${DESTDIR}" ] && command -v pgrep >/dev/null 2>&1 && pgrep -f "tools/everlive/everlive_viewer.py" >/dev/null 2>&1; then
     echo -e ""
     echo -e "${YELLOW}[!] Eine EverLive-Instanz läuft noch. Bitte beenden und neu starten, damit die neue UI geladen wird.${NC}"
 fi

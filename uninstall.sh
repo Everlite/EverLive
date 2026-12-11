@@ -7,6 +7,27 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PREFIX="${PREFIX:-/usr/local}"
 DESTDIR="${DESTDIR:-}"
+PURGE=0
+
+usage() {
+    cat <<EOF
+Usage: sudo ./uninstall.sh [OPTIONS]
+
+  --prefix=<dir>
+      Uninstall from the given prefix (default: /usr/local). Respects DESTDIR.
+
+  --purge
+      Also remove user configuration, logs, state, and cache directories
+      (~/.config/everlive, ~/.local/state/everlive, ~/.cache/everlive,
+      ~/.local/share/everlive). Without --purge, user data is preserved.
+
+  --non-interactive
+      Run without interactive prompts.
+
+  -h, --help
+      Show this help and exit.
+EOF
+}
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -15,9 +36,25 @@ while [ $# -gt 0 ]; do
             ;;
         --prefix)
             shift
-            PREFIX="${1:-$PREFIX}"
+            if [ $# -eq 0 ]; then
+                echo "--prefix requires a directory argument" >&2
+                exit 2
+            fi
+            PREFIX="$1"
+            ;;
+        --purge)
+            PURGE=1
             ;;
         --non-interactive)
+            ;;
+        -h|--help)
+            usage
+            exit 0
+            ;;
+        *)
+            echo "Unknown option: $1" >&2
+            usage >&2
+            exit 2
             ;;
     esac
     shift
@@ -28,11 +65,16 @@ if [ -z "${DESTDIR}" ] && [ "$EUID" -ne 0 ]; then
     exit 1
 fi
 
-TARGET_USER="${SUDO_USER:-${USER:-$(id -un)}}"
+TARGET_USER="${EVERLIVE_TARGET_USER:-${SUDO_USER:-${USER:-$(id -un)}}}"
 TARGET_UID="$(id -u "${TARGET_USER}" 2>/dev/null || echo 0)"
 # Resolve the home directory without eval-ing user-controlled text.
-TARGET_HOME="$(getent passwd "${TARGET_USER}" | cut -d: -f6)"
-[ -n "${TARGET_HOME}" ] || TARGET_HOME="/home/${TARGET_USER}"
+TARGET_HOME="${EVERLIVE_TARGET_HOME:-}"
+if [ -z "${TARGET_HOME}" ]; then
+    TARGET_HOME="$(getent passwd "${TARGET_USER}" 2>/dev/null | cut -d: -f6 || true)"
+fi
+[ -n "${TARGET_HOME}" ] || TARGET_HOME="${HOME:-/home/${TARGET_USER}}"
+
+MANIFEST_PATH="${PREFIX}/lib/everlive/install-manifest.txt"
 
 # Remove distribution-package files only when no package owns them, so
 # uninstall.sh never leaves a package with missing files.
@@ -66,117 +108,99 @@ remove_unowned() {
     done
 }
 
+run_manifest_uninstall() {
+    if [ -f "${SCRIPT_DIR}/Makefile" ]; then
+        make -C "${SCRIPT_DIR}" uninstall PREFIX="${PREFIX}" DESTDIR="${DESTDIR}"
+    elif [ -x "${SCRIPT_DIR}/packaging/install-manifest.sh" ] &&
+         [ -f "${DESTDIR}${MANIFEST_PATH}" ]; then
+        "${SCRIPT_DIR}/packaging/install-manifest.sh" remove \
+            --destdir "${DESTDIR}" \
+            --manifest "${MANIFEST_PATH}"
+    fi
+}
+
+purge_user_data() {
+    local home_dir="$1"
+    [ -n "${home_dir}" ] || return 0
+    rm -rf \
+        "${home_dir}/.config/everlive" \
+        "${home_dir}/.config/everlive-experimental" \
+        "${home_dir}/.local/state/everlive" \
+        "${home_dir}/.cache/everlive" \
+        "${home_dir}/.local/share/everlive"
+    if [ -z "${DESTDIR}" ]; then
+        for xdg_var in XDG_CONFIG_HOME XDG_STATE_HOME XDG_CACHE_HOME XDG_DATA_HOME; do
+            local val="${!xdg_var:-}"
+            if [ -n "${val}" ] && [ -d "${val}/everlive" ]; then
+                rm -rf "${val}/everlive"
+            fi
+        done
+    fi
+}
+
 echo "[*] Deinstalliere EverLive..."
 
 if [ -n "${DESTDIR}" ]; then
-    if [ -f "${SCRIPT_DIR}/Makefile" ]; then
-        make -C "${SCRIPT_DIR}" uninstall PREFIX="${PREFIX}" DESTDIR="${DESTDIR}" >/dev/null 2>&1 || true
+    run_manifest_uninstall
+    if [ "${PURGE}" -eq 1 ] && [ -n "${EVERLIVE_TARGET_HOME:-}" ]; then
+        purge_user_data "${EVERLIVE_TARGET_HOME}"
     fi
-    if [ -d "${SCRIPT_DIR}/tools/opengc570d-userd" ]; then
-        make -C "${SCRIPT_DIR}/tools/opengc570d-userd" uninstall PREFIX="${PREFIX}" DESTDIR="${DESTDIR}" >/dev/null 2>&1 || true
-    fi
-    rm -rf "${DESTDIR}${PREFIX}/lib/everlive"
-    rm -f "${DESTDIR}${PREFIX}/bin/vfio_pci_bind.sh" \
-          "${DESTDIR}${PREFIX}/bin/gc570d-vfio-bind.sh" \
-          "${DESTDIR}${PREFIX}/libexec/everlive-vfio-bind" \
-          "${DESTDIR}${PREFIX}/libexec/everlive-setcap" \
-          "${DESTDIR}${PREFIX}/libexec/everlive-card-env" \
-          "${DESTDIR}${PREFIX}/libexec/vfio_pci_bind.sh" \
-          "${DESTDIR}${PREFIX}/libexec/gc570d-vfio-bind.sh" \
-          "${DESTDIR}${PREFIX}/libexec/gc570d-sleep.sh" \
-          "${DESTDIR}${PREFIX}/lib/systemd/system-sleep/gc570d-sleep.sh" \
-          "${DESTDIR}${PREFIX}/lib/systemd/user/opengc570d-userd.service" \
-          "${DESTDIR}${PREFIX}/share/applications/everlive.desktop" \
-          "${DESTDIR}${PREFIX}/share/icons/hicolor"/*/apps/everlive.png
-    rm -f "${DESTDIR}/etc/gc570d.conf.example" \
-          "${DESTDIR}/etc/udev/rules.d/70-everlive.rules" \
-          "${DESTDIR}/etc/udev/rules.d/70-everlive-vfio.rules" \
-          "${DESTDIR}/etc/udev/rules.d/99-gc570d-vfio.rules" \
-          "${DESTDIR}/etc/modprobe.d/blacklist-everlive-legacy.conf" \
-          "${DESTDIR}/etc/modprobe.d/everlive-v4l2loopback.conf" \
-          "${DESTDIR}/etc/modules-load.d/everlive-v4l2loopback.conf" \
-          "${DESTDIR}/etc/modules-load.d/everlive-vfio.conf" \
-          "${DESTDIR}/etc/pipewire/pipewire.conf.d/50-everlive-capture.conf"
     echo "[+] EverLive wurde aus ${DESTDIR} sauber deinstalliert."
     exit 0
 fi
 
 # 1. Laufende Daemons beenden
-killall -9 everlive_userd gc573_user_streamer opengc570d-userd gc570d-ctl 2>/dev/null || true
+killall -9 everlive_userd gc573_user_streamer opengc570d-userd gc570d-ctl \
+    hws_user_streamer everlive_camd 2>/dev/null || true
 EVERLIVE_RUNTIME="${XDG_RUNTIME_DIR:-/run/user/${TARGET_UID}}"
 rm -f "${EVERLIVE_RUNTIME}/gc570d/control.sock" \
       "${EVERLIVE_RUNTIME}/gc570d/control.sock.lock" 2>/dev/null || true
 rm -f "${EVERLIVE_RUNTIME}/everlive.sock" "${EVERLIVE_RUNTIME}/everlive.sock.lock" 2>/dev/null || true
-rm -f /dev/shm/gc570d_v4l2_shm 2>/dev/null || true
-rm -f /dev/shm/gc573_v4l2_shm 2>/dev/null || true
+rm -f /dev/shm/gc570d_v4l2_shm \
+      /dev/shm/gc573_v4l2_shm \
+      /dev/shm/hwsuhd_v4l2_shm \
+      /dev/shm/everlive_cam_v4l2_shm 2>/dev/null || true
 
-# 2. Systemweite App-Installation entfernen (Hub, Launcher, Desktop, Icons)
-if [ -f "${SCRIPT_DIR}/Makefile" ]; then
-    make -C "${SCRIPT_DIR}" uninstall-app >/dev/null 2>&1 || true
-fi
-rm -rf /usr/local/lib/everlive
-rm -f /usr/local/bin/everlive /usr/local/bin/everlive_camd
-rm -f /usr/local/lib/libeverlive-cam-v4l2.so
-rm -rf /usr/local/share/doc/everlive
-rm -f /usr/local/share/applications/everlive.desktop
-rm -f /usr/local/share/icons/hicolor/*/apps/everlive.png
-rm -f /usr/local/share/pixmaps/everlive.bmp
+# 2. Manifest-gestützte Deinstallation über Makefile
+run_manifest_uninstall
 
-# 3. VFIO & Memlock Regeln entfernen
-rm -f /etc/udev/rules.d/99-gc573-vfio.rules
-rm -f /etc/udev/rules.d/70-everlive-vfio.rules
-rm -f /etc/security/limits.d/99-everlive-memlock.conf
-rm -f /etc/systemd/user/everlive.service.d/10-memlock.conf \
-      /etc/systemd/user/opengc570d-userd.service.d/10-memlock.conf
+# 3. Bereinigung von Altlasten (nur wenn nicht paketverwaltet)
+remove_unowned \
+    "${PREFIX}/lib/everlive/tools/everlive/.venv" \
+    /etc/udev/rules.d/99-gc573-vfio.rules \
+    /etc/udev/rules.d/70-everlive.rules \
+    /etc/udev/rules.d/70-everlive-vfio.rules \
+    /etc/udev/rules.d/99-gc570d-vfio.rules \
+    /etc/udev/rules.d/99-hwsuhd-vfio.rules \
+    /etc/security/limits.d/99-gc570d-memlock.conf \
+    /etc/security/limits.d/99-everlive-memlock.conf \
+    /etc/systemd/user/everlive.service.d/10-memlock.conf \
+    /etc/systemd/user/opengc570d-userd.service.d/10-memlock.conf \
+    /etc/gc570d.conf.example \
+    /etc/modules-load.d/everlive.conf \
+    /etc/modules-load.d/everlive-vfio.conf \
+    /etc/modules-load.d/everlive-v4l2loopback.conf \
+    /etc/modprobe.d/everlive-vfio.conf \
+    /etc/modprobe.d/everlive-v4l2loopback.conf \
+    /etc/modprobe.d/blacklist-everlive-legacy.conf \
+    /etc/pipewire/pipewire.conf.d/50-everlive-capture.conf \
+    /usr/lib/modprobe.d/everlive-vfio.conf \
+    /usr/local/bin/vfio_pci_bind.sh \
+    /usr/local/bin/gc570d-vfio-bind.sh \
+    /usr/local/bin/everlive-audio \
+    /usr/local/share/applications/everlive.desktop \
+    /usr/local/share/pixmaps/everlive.bmp \
+    /usr/share/applications/everlive.desktop \
+    /usr/share/pixmaps/everlive.bmp
+
+remove_unowned /usr/local/share/icons/hicolor/*/apps/everlive.png \
+    /usr/share/icons/hicolor/*/apps/everlive.png
+
 rmdir /etc/systemd/user/everlive.service.d \
-      /etc/systemd/user/opengc570d-userd.service.d 2>/dev/null || true
-rm -f /usr/lib/systemd/user/everlive.service.d/10-memlock.conf \
-      /usr/lib/systemd/user/opengc570d-userd.service.d/10-memlock.conf
-rmdir /usr/lib/systemd/user/everlive.service.d \
-      /usr/lib/systemd/user/opengc570d-userd.service.d 2>/dev/null || true
-# GC573 engine binaries:
-if [ -d "${SCRIPT_DIR}/tools/opengc573-userd" ]; then
-    make -C "${SCRIPT_DIR}/tools/opengc573-userd" uninstall >/dev/null 2>&1 || true
-fi
-rm -f /usr/local/bin/gc573_user_streamer /usr/local/bin/everlive_userd \
-      /usr/local/bin/gc573_user_probe /usr/local/bin/gc573_user_diag
-# GC570D (DUO) packaging installed through tools/opengc570d-userd/Makefile:
-# binaries, udev rule, systemd user unit and sleep hook.
-if [ -d "${SCRIPT_DIR}/tools/opengc570d-userd" ]; then
-    make -C "${SCRIPT_DIR}/tools/opengc570d-userd" uninstall >/dev/null 2>&1 || true
-fi
-rm -f /etc/security/limits.d/99-gc570d-memlock.conf
-rm -f /usr/lib/systemd/system-sleep/gc570d-sleep.sh \
-      /usr/lib/systemd/system-sleep/everlive-sleep.sh
-rm -f /etc/gc570d.conf.example
-rm -f /usr/local/bin/opengc570d-userd /usr/local/bin/gc570d-ctl
-rm -f /usr/local/lib/libgc570d-v4l2.so
-rm -f /usr/local/lib/libgc573-v4l2.so
-rm -f /usr/local/lib/libeverlive-vk-pacer.so
-rm -f /usr/local/libexec/gc570d-vfio-bind.sh /usr/local/libexec/gc570d-sleep.sh
-rm -f /usr/local/libexec/vfio_pci_bind.sh /usr/local/libexec/hws-vfio-bind.sh
-rm -f /usr/local/libexec/everlive-vfio-bind /usr/local/libexec/everlive-setcap \
-      /usr/local/libexec/everlive-sleep
-rm -f /usr/libexec/gc570d-vfio-bind.sh /usr/libexec/vfio_pci_bind.sh \
-      /usr/libexec/hws-vfio-bind.sh /usr/libexec/everlive-vfio-bind \
-      /usr/libexec/everlive-setcap
-rm -f /usr/local/bin/gc570d-vfio-bind.sh
-rm -f /usr/local/lib/systemd/user/opengc570d-userd.service
-rm -f /etc/udev/rules.d/99-gc570d-vfio.rules
-rm -f /etc/udev/rules.d/99-hwsuhd-vfio.rules
-
-# libeverlive-core (everlive-ctl, library, headers, service unit, service script)
-if [ -d "${SCRIPT_DIR}/tools/libeverlive-core" ]; then
-    make -C "${SCRIPT_DIR}/tools/libeverlive-core" uninstall >/dev/null 2>&1 || true
-fi
-rm -f /usr/local/bin/everlive-ctl /usr/local/bin/everlive-service
-rm -f /usr/local/lib/libeverlive_core.so* /usr/local/lib/libeverlive_core.a
-rm -f /usr/local/include/everlive_card.h /usr/local/include/everlive_frame.h \
-      /usr/local/include/everlive_framestore.h \
-      /usr/local/include/everlive_ctl.h /usr/local/include/everlive_json.h \
-      /usr/local/include/everlive_ipc.h /usr/local/include/everlive_handoff.h
-rm -f /usr/local/lib/systemd/user/everlive.service
-rm -f /usr/local/bin/vfio_pci_bind.sh
+      /etc/systemd/user/opengc570d-userd.service.d \
+      "${PREFIX}/lib/everlive/tools/everlive" \
+      "${PREFIX}/lib/everlive/tools" \
+      "${PREFIX}/lib/everlive" 2>/dev/null || true
 
 # 4. Legacy Kernel-Treiber & DKMS Reste entfernen (falls vorhanden)
 rmmod open_gc573 2>/dev/null || true
@@ -186,20 +210,6 @@ if command -v dkms >/dev/null 2>&1; then
     dkms remove -m everlive --all 2>/dev/null || true
     rm -rf /usr/src/everlive-* 2>/dev/null || true
 fi
-rm -f /etc/modules-load.d/everlive.conf 2>/dev/null || true
-rm -f /etc/modules-load.d/everlive-vfio.conf 2>/dev/null || true
-rm -f /etc/modprobe.d/everlive-vfio.conf /usr/lib/modprobe.d/everlive-vfio.conf 2>/dev/null || true
-rm -f /etc/modules-load.d/everlive-v4l2loopback.conf 2>/dev/null || true
-rm -f /etc/modprobe.d/everlive-v4l2loopback.conf 2>/dev/null || true
-rm -f /etc/modprobe.d/blacklist-everlive-legacy.conf 2>/dev/null || true
-rm -f /etc/pipewire/pipewire.conf.d/50-everlive-capture.conf 2>/dev/null || true
-rm -f /etc/udev/rules.d/70-everlive.rules 2>/dev/null || true
-rm -f /etc/udev/rules.d/70-everlive-vfio.rules 2>/dev/null || true
-rm -f /usr/lib/udev/rules.d/70-everlive.rules 2>/dev/null || true
-rm -f /usr/lib/udev/rules.d/70-everlive-vfio.rules 2>/dev/null || true
-rm -f /usr/lib/udev/rules.d/99-gc570d-vfio.rules 2>/dev/null || true
-rm -f /usr/lib/udev/rules.d/99-hwsuhd-vfio.rules 2>/dev/null || true
-rm -f /usr/local/bin/everlive-audio 2>/dev/null || true
 
 # Virtual Camera entladen (das Paket v4l2loopback bleibt installiert).
 modprobe -r v4l2loopback 2>/dev/null || true
@@ -207,14 +217,11 @@ modprobe -r v4l2loopback 2>/dev/null || true
 udevadm control --reload-rules 2>/dev/null || true
 udevadm trigger 2>/dev/null || true
 
-# 5. Desktop-Einträge & Icons entfernen
-#
-# Remove both the current launcher and the leftover entry from the earlier
-# "experimental" naming phase of this project.
+# 5. Benutzer-Desktop-Einträge & Icons entfernen
 APPS_DIR="${TARGET_HOME}/.local/share/applications"
-rm -f "${APPS_DIR}/everlive.desktop"
-rm -f "${APPS_DIR}/everlive-experimental.desktop"
-rm -f "${APPS_DIR}/everlive-intern.desktop"
+rm -f "${APPS_DIR}/everlive.desktop" \
+      "${APPS_DIR}/everlive-experimental.desktop" \
+      "${APPS_DIR}/everlive-intern.desktop"
 
 # Remove reversible "(EverLive Camera)" LD_PRELOAD shortcuts and strip the
 # injection from same-name launcher overrides created by older installers.
@@ -237,15 +244,7 @@ fi
 rm -f "${TARGET_HOME}/.config/autostart/everlive.desktop"
 rmdir "${TARGET_HOME}/.config/everlive-experimental" 2>/dev/null || true
 rm -f "${TARGET_HOME}/.local/share/icons/hicolor/"*/apps/everlive.png
-# install.sh also copies the launcher/icons system-wide, while `make install`
-# stores its own copy under /usr/local.  Keep files owned by a distribution
-# package, and remove everything else.
-remove_unowned /usr/local/share/applications/everlive.desktop
-remove_unowned /usr/local/share/icons/hicolor/*/apps/everlive.png
-remove_unowned /usr/local/share/pixmaps/everlive.bmp
-remove_unowned /usr/share/applications/everlive.desktop
-remove_unowned /usr/share/icons/hicolor/*/apps/everlive.png
-remove_unowned /usr/share/pixmaps/everlive.bmp
+
 for cache in "${TARGET_HOME}/.local/share/applications/mimeinfo.cache" \
              "${TARGET_HOME}/.local/share/applications/intent.cache" \
              "${TARGET_HOME}/.local/share/icons/hicolor/icon-theme.cache"; do
@@ -293,6 +292,12 @@ elif command -v kbuildsycoca5 >/dev/null 2>&1; then
     else
         kbuildsycoca5 --noincremental >/dev/null 2>&1 || true
     fi
+fi
+
+# 6. Optional: Benutzerdaten & Logs entfernen (--purge)
+if [ "${PURGE}" -eq 1 ]; then
+    purge_user_data "${TARGET_HOME}"
+    echo "[+] Benutzerkonfiguration und Logs (--purge) entfernt."
 fi
 
 echo "[+] EverLive wurde sauber deinstalliert."
