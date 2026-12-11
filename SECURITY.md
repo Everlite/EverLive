@@ -4,10 +4,10 @@
 
 | Version / Branch | Supported |
 |:---|:---|
-| `2.0.x` | :white_check_mark: |
+| `2.0.x` / `2.1.x` | :white_check_mark: |
 | `main` | :white_check_mark: |
 | `1.4.x` and older | :x: |
-| Legacy (`open_gc573.ko` kernel module) | :x: *(Deprecated & Superseded by Userspace VFIO)* |
+| Legacy (`open_gc573.ko` in `legacy/open_gc573-kernel/`) | :x: *(Frozen & unsupported — superseded by Userspace VFIO)* |
 
 ---
 
