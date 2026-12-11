@@ -118,3 +118,16 @@ AM5 boards have a few common PCIe/IOMMU pitfalls:
 1. **Chipset slots vs. CPU-wired slots:** Secondary PCIe x4/x1 slots routed through the AM5 Promontory21 chipset often share a single IOMMU group with onboard USB/SATA/NVMe/Ethernet controllers. If `vfio-pci` fails or refuses to bind because other chipset devices are in the same group, **move the capture card to a CPU-wired PCIe slot** (check your motherboard manual's block diagram) or verify your BIOS **AGESA / ACS** settings.
 2. **IOMMU set to `Auto` in BIOS:** Some AM5 BIOSes expose `IOMMU` as `Auto` (leaving it partially disabled or without full PCIe passthrough). Explicitly set `IOMMU = Enabled` in AMD CBS / NBIO Common Options, and pass `amd_iommu=on iommu=pt` on the kernel command line.
 3. **Resets & probe error `-22`:** If the card blinks red and `dmesg | grep -i -E 'vfio|iommu'` shows `probe with driver vfio-pci failed with error -22`, check whether the card actually has an IOMMU group (`/sys/kernel/iommu_groups/`) and whether it is sharing a group with active host devices. See [`docs/TROUBLESHOOTING.md`](TROUBLESHOOTING.md#iommu--vfio-error--22).
+
+---
+
+## Supported Distributions & Installer vs. Package
+
+### Tested Distributions (CI Container Matrix)
+- **Arch Linux / CachyOS / Manjaro** (`base-devel`)
+- **Ubuntu 24.04 LTS / Debian 13** (`apt`)
+- **Fedora (latest)** (`dnf`)
+
+### Installer (`install.sh`) vs. Distribution Package (`make install` / AUR)
+- **Use a distro package** (e.g. AUR `everlive` / `everlive-git`, or `make install DESTDIR="$pkgdir" PREFIX=/usr`) when your distro manages upgrades, file ownership, and `/usr/lib/` udev/modprobe/systemd assets.
+- **Use `sudo ./install.sh`** when installing directly from a git checkout: it installs into `/usr/local`, handles host dependency checks, configures optional `v4l2loopback` / `lsfg-vk` / `LD_PRELOAD` launchers, applies `cap_ipc_lock=+ep`, and triggers `udevadm` + `usermod -aG video,audio`. For staged or CI container builds, pass `--non-interactive --no-deps --prefix=/usr` with `DESTDIR=...`.

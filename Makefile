@@ -92,7 +92,7 @@ GC570D_SED := sed -e 's|/usr/local/libexec/|$(GC570D_RUNDIR)/|g' \
 
 L := $(DESTDIR)$(EVERLIVE_LIBDIR)
 
-.PHONY: all core gc573 gc570d hwsuhd cam test check asan tsan coverage fuzz \
+.PHONY: all core gc573 gc570d hwsuhd cam test check asan tsan coverage fuzz distcheck \
 	fuzz-build clean install install-app install-system uninstall uninstall-app \
 	uninstall-system osd-theme lint lint-c lint-analyzer lint-tidy lint-shell \
 	lint-python release-check abi-check
@@ -348,6 +348,7 @@ uninstall-system:
 	rm -f $(DESTDIR)$(SYSLIBDIR)/udev/rules.d/99-gc570d-vfio.rules
 	rm -f $(DESTDIR)$(LIBEXECDIR)/everlive-vfio-bind
 	rm -f $(DESTDIR)$(LIBEXECDIR)/everlive-setcap
+	rm -f $(DESTDIR)$(LIBEXECDIR)/everlive-card-env
 	rm -f $(DESTDIR)$(LIBEXECDIR)/vfio_pci_bind.sh
 	rm -f $(DESTDIR)$(LIBEXECDIR)/gc570d-vfio-bind.sh
 	rm -f $(DESTDIR)$(SYSLIBDIR)/modprobe.d/everlive-vfio.conf
@@ -364,3 +365,22 @@ uninstall-system:
 	rm -f $(DESTDIR)$(SYSLIBDIR)/systemd/user/opengc570d-userd.service
 	rm -f $(DESTDIR)$(SYSDATADIR)/pipewire/pipewire.conf.d/50-everlive-capture.conf
 	rm -rf $(DESTDIR)$(DOCDIR)
+
+# Out-of-tree tarball build, staged install, and clean-uninstall check.
+distcheck:
+	@ver="$$(tr -d '[:space:]' < VERSION)"; \
+	tmp="$$(mktemp -d)"; \
+	trap 'rm -rf "$$tmp"' EXIT; \
+	git archive --format=tar --prefix="everlive-$$ver/" HEAD | tar -x -C "$$tmp"; \
+	$(MAKE) -C "$$tmp/everlive-$$ver" -j"$(JOBS)"; \
+	$(MAKE) -C "$$tmp/everlive-$$ver" install DESTDIR="$$tmp/stage" PREFIX=/usr; \
+	test -x "$$tmp/stage/usr/bin/everlive"; \
+	test -x "$$tmp/stage/usr/bin/everlive-ctl"; \
+	$(MAKE) -C "$$tmp/everlive-$$ver" uninstall DESTDIR="$$tmp/stage" PREFIX=/usr; \
+	left="$$(find "$$tmp/stage" -type f -o -type l)"; \
+	if [ -n "$$left" ]; then \
+		echo "distcheck left files behind:" >&2; \
+		echo "$$left" >&2; \
+		exit 1; \
+	fi; \
+	echo "distcheck OK (everlive-$$ver)"
