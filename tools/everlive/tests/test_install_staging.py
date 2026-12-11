@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import os
 import re
-import shutil
 import subprocess
 import tempfile
 import unittest
@@ -171,7 +170,10 @@ class InstallStagingTests(unittest.TestCase):
             )
             for pkgbuild in PKGBUILDS:
                 text = pkgbuild.read_text(encoding="utf-8")
-                self.assertIn('make DESTDIR="$pkgdir" PREFIX=/usr PACKAGE_MARKER=pacman install', text)
+                self.assertIn(
+                    'make DESTDIR="$pkgdir" PREFIX=/usr PACKAGE_MARKER=pacman install',
+                    text,
+                )
 
             _run(
                 [
@@ -205,7 +207,8 @@ class InstallStagingTests(unittest.TestCase):
                 (s_hws / "usr" / "lib" / "udev" / "rules.d" / "99-hwsuhd-vfio.rules").is_file()
             )
             _run(["make", "-C", str(REPO_ROOT), "uninstall-hws", f"DESTDIR={s_hws}", "PREFIX=/usr"])
-            self.assertEqual(_snapshot_tree(s_hws), (set(), set(), {"usr"} if (s_hws / "usr").exists() else set()))
+            expected_dirs = {"usr"} if (s_hws / "usr").exists() else set()
+            self.assertEqual(_snapshot_tree(s_hws), (set(), set(), expected_dirs))
 
             s_make = td_path / "stage_make_both"
             s_sh = td_path / "stage_sh_both"
@@ -237,7 +240,9 @@ class InstallStagingTests(unittest.TestCase):
             self.assertEqual(snap_make[0] | snap_make[1], snap_sh[0] | snap_sh[1])
 
             # Removing HWS leaves base rules and shared helpers intact.
-            _run(["make", "-C", str(REPO_ROOT), "uninstall-hws", f"DESTDIR={s_make}", "PREFIX=/usr"])
+            _run(
+                ["make", "-C", str(REPO_ROOT), "uninstall-hws", f"DESTDIR={s_make}", "PREFIX=/usr"]
+            )
             self.assertFalse((s_make / "usr" / "bin" / "hws_user_streamer").exists())
             self.assertTrue(
                 (s_make / "usr" / "lib" / "udev" / "rules.d" / "70-everlive-vfio.rules").is_file()
@@ -256,9 +261,10 @@ class InstallStagingTests(unittest.TestCase):
             self.assertTrue(
                 (stage / "usr" / "lib" / "udev" / "rules.d" / "70-everlive-gc553.rules").is_file()
             )
-            self.assertTrue(
-                (stage / "usr" / "lib" / "everlive" / "tools" / "everlive" / "gc553g2_control.py").is_file()
+            gc553_py = (
+                stage / "usr" / "lib" / "everlive" / "tools" / "everlive" / "gc553g2_control.py"
             )
+            self.assertTrue(gc553_py.is_file())
             self.assertTrue((stage / MANIFEST_REL).is_file())
             _run(
                 ["make", "-C", str(REPO_ROOT), "uninstall-gc553", f"DESTDIR={stage}", "PREFIX=/usr"]
