@@ -2,12 +2,26 @@
   "slug": "gc570d",
   "name": "AVerMedia Live Gamer DUO (GC570D)",
   "display_name": "GC570D · Live Gamer DUO",
+  "short_label": "GC570D • DUO",
   "bus": "pci",
   "socket": "everlive-gc570d.sock",
+  "engine_dir": "opengc570d-userd",
+  "engine_bin": "opengc570d-userd",
   "input_count": 2,
   "v4l2_nodes": ["/dev/video10", "/dev/video11"],
   "preload_nodes": ["/dev/video60", "/dev/video61"],
   "preload_library": "libgc570d-v4l2.so",
+  "ui": {
+    "controls": [
+      "edid",
+      "edid_policy",
+      "dual_input",
+      "rgb_led",
+      "v4l2_loopback"
+    ],
+    "edid_policy": "bridge_copy",
+    "audio_channels_note": "The Live Gamer DUO engine publishes stereo only."
+  },
   "capabilities": [
     "video",
     "audio",

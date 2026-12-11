@@ -22,8 +22,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import everlive_recorder
+from card_profile_data import CAM_NODE
 
-CAM_NODE = "/dev/video65"
 CAM_SHM = "/dev/shm/everlive_cam_v4l2_shm"
 CAMD_BINARY = "everlive_camd"
 CAM_PRELOAD = "libeverlive-cam-v4l2.so"

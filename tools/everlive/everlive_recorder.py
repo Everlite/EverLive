@@ -28,6 +28,13 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Dict, List, Optional, Tuple
 
+try:
+    import card_profile
+    from card_profile_data import CAM_NODE
+except ImportError:
+    from . import card_profile
+    from .card_profile_data import CAM_NODE
+
 
 REC_FPS_OPTIONS = [
     ("Auto (Match Source)", "auto"),
@@ -118,7 +125,7 @@ class PipOverlay:
     the recorded width.
     """
 
-    node: str = "/dev/video65"
+    node: str = CAM_NODE
     preload_library: Optional[str] = None
     corner: str = "br"
     size_pct: int = 25
@@ -437,11 +444,7 @@ def re_sub_slug(model: str) -> str:
 def _shm_v4l2_node(model: str, duo_input: int, v4l2_device: Optional[str]) -> str:
     if v4l2_device:
         return v4l2_device
-    if str(model).lower() == "gc570d":
-        return "/dev/video61" if int(duo_input) == 1 else "/dev/video60"
-    if str(model).lower() == "hwsuhd":
-        return "/dev/video64"
-    return "/dev/video63"
+    return card_profile.default_preload_node(model, int(duo_input))
 
 
 _INPUT_QUEUE_SUPPORT: Dict[str, bool] = {}
@@ -624,7 +627,7 @@ def build_recording_plan(
                 ]
             )
         else:
-            node = v4l2_device or "/dev/video0"
+            node = v4l2_device or card_profile.default_v4l2_node(model)
             cmd.extend(
                 [
                     "-f",

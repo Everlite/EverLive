@@ -17,13 +17,23 @@ import os
 import shutil
 import subprocess  # nosec B404
 import warnings
-from dataclasses import dataclass
-from typing import Dict, FrozenSet, Iterable, List, Optional, Tuple
+from dataclasses import dataclass, field
+from typing import Any, Dict, FrozenSet, Iterable, List, Optional, Tuple
 
 try:
-    from card_profile_data import CARD_MANIFESTS
+    from card_profile_data import (
+        CAM_NODE,
+        CARD_MANIFESTS,
+        DEFAULT_LOOPBACK_NODES,
+        NODE_ALLOCATIONS,
+    )
 except ImportError:
-    from .card_profile_data import CARD_MANIFESTS
+    from .card_profile_data import (
+        CAM_NODE,
+        CARD_MANIFESTS,
+        DEFAULT_LOOPBACK_NODES,
+        NODE_ALLOCATIONS,
+    )
 
 
 MODEL_GC573 = "gc573"
@@ -76,9 +86,18 @@ class CardProfile:
     preload_nodes: Tuple[str, ...]
     preload_library: str
     source: str = "static"
+    short_label: str = ""
+    engine_dir: str = ""
+    engine_bin: str = ""
+    socket: str = ""
+    ui_controls: FrozenSet[str] = field(default_factory=frozenset)
+    ui_meta: Dict[str, Any] = field(default_factory=dict)
 
     def supports(self, capability: str) -> bool:
         return capability in self.capabilities
+
+    def supports_control(self, control: str) -> bool:
+        return control in self.ui_controls if self.ui_controls else self.supports(control)
 
     @property
     def supports_framegen(self) -> bool:
@@ -114,6 +133,12 @@ def _profile(
     preload_nodes: Tuple[str, ...],
     preload_library: str,
     source: str = "static",
+    short_label: str = "",
+    engine_dir: str = "",
+    engine_bin: str = "",
+    socket: str = "",
+    ui_controls: Iterable[str] = (),
+    ui_meta: Optional[Dict[str, Any]] = None,
 ) -> CardProfile:
     return CardProfile(
         model=model,
@@ -124,6 +149,12 @@ def _profile(
         preload_nodes=preload_nodes,
         preload_library=preload_library,
         source=source,
+        short_label=short_label or display_name,
+        engine_dir=engine_dir,
+        engine_bin=engine_bin,
+        socket=socket,
+        ui_controls=frozenset(ui_controls),
+        ui_meta=dict(ui_meta or {}),
     )
 
 
@@ -136,6 +167,12 @@ _STATIC_PROFILES: Dict[str, CardProfile] = {
         tuple(m["v4l2_nodes"]),
         tuple(m["preload_nodes"]),
         m["preload_library"],
+        short_label=m.get("short_label", m["display_name"]),
+        engine_dir=m.get("engine_dir", ""),
+        engine_bin=m.get("engine_bin", ""),
+        socket=m.get("socket", ""),
+        ui_controls=m.get("ui", {}).get("controls", ()),
+        ui_meta=m.get("ui", {}),
     )
     for m in CARD_MANIFESTS
 }
@@ -367,6 +404,12 @@ def _profile_from_json_card(card: dict) -> Optional[CardProfile]:
         preload_nodes=base.preload_nodes,
         preload_library=base.preload_library,
         source="everlive-ctl",
+        short_label=base.short_label,
+        engine_dir=base.engine_dir,
+        engine_bin=base.engine_bin,
+        socket=base.socket,
+        ui_controls=base.ui_controls,
+        ui_meta=base.ui_meta,
     )
 
 
@@ -393,3 +436,124 @@ def detect_card_profile(force_model: Optional[str] = None) -> CardProfile:
     if model in _STATIC_PROFILES:
         return _STATIC_PROFILES[model]
     return GC573_PROFILE
+
+
+NOT_SUPPORTED_TOOLTIP = "Not supported by this card."
+
+_CONTROL_REQUIREMENTS: Dict[str, Tuple[Optional[str], Tuple[str, ...]]] = {
+    "edid": (CAP_EDID, ("edid.set", "hdmi.hotplug")),
+    "edid_presets": (CAP_EDID, ("edid.set",)),
+    "edid_policy": (CAP_EDID, ()),
+    "dual_input": (CAP_DUAL_INPUT, ()),
+    "hdr": (CAP_HDR, ("hdr.set",)),
+    "framegen": (CAP_FRAMEGEN, ("framegen.set",)),
+    "rgb_led": (CAP_RGB_LED, ("led.set",)),
+    "bitstream_audio": (CAP_BITSTREAM_AUDIO, ()),
+    "service_audio_tap": (None, ()),
+    "v4l2_loopback": (None, ()),
+}
+
+
+def default_v4l2_node(model: str = MODEL_GC573, index: int = 0) -> str:
+    """Return the manifest's V4L2 loopback node or the central loopback default."""
+    prof = static_profile(model)
+    nodes = prof.v4l2_nodes or tuple(DEFAULT_LOOPBACK_NODES)
+    idx = max(0, min(int(index), len(nodes) - 1))
+    return nodes[idx]
+
+
+def default_preload_node(model: str = MODEL_GC573, input_index: int = 0) -> str:
+    """Return the manifest's preload SHM node for ``model`` (or CAM_NODE fallback)."""
+    prof = _STATIC_PROFILES.get(str(model or "").lower())
+    nodes = prof.preload_nodes if prof and prof.preload_nodes else ()
+    if not nodes:
+        return CAM_NODE
+    idx = max(0, min(int(input_index), len(nodes) - 1))
+    return nodes[idx]
+
+
+def check_node_conflict(
+    requested_node: str,
+    owner_slug: str,
+    active_allocations: Iterable[Tuple[str, str]],
+) -> Optional[str]:
+    """Return an error string if ``requested_node`` is held by another engine.
+
+    ``active_allocations`` is an iterable of ``(engine_slug, node_path)``.
+    Suggests the next free node from the central allocation table.
+    """
+    if not requested_node:
+        return None
+    used_by_others = {
+        node: slug for slug, node in active_allocations if node and slug != owner_slug
+    }
+    holder = used_by_others.get(requested_node)
+    if not holder:
+        return None
+
+    all_used = {node for _, node in active_allocations if node} | {requested_node}
+    candidates = [n for n in NODE_ALLOCATIONS.get("loopback", []) if n not in all_used]
+    if not candidates:
+        # Suggest the next unused /dev/videoNN above the loopback range.
+        for num in range(10, 60):
+            cand = f"/dev/video{num}"
+            if cand not in all_used:
+                candidates.append(cand)
+                break
+    suggestion = (
+        f" Try {candidates[0]} instead."
+        if candidates
+        else " Stop the other engine or choose a different /dev/video node."
+    )
+    return (
+        f"Node {requested_node} is already in use by another EverLive engine "
+        f"({holder}).{suggestion}"
+    )
+
+
+def probe_active_engine_nodes(runtime_dir: Optional[str] = None) -> List[Tuple[str, str]]:
+    """Query running EverLive engine sockets for their active V4L2 nodes."""
+    try:
+        import everlive_client
+    except ImportError:
+        from . import everlive_client
+
+    base = runtime_dir or os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
+    active: List[Tuple[str, str]] = []
+    for m in CARD_MANIFESTS:
+        sock = os.path.join(base, m["socket"])
+        if not os.path.exists(sock):
+            continue
+        res = everlive_client.call("status.get", path=sock, timeout=0.15)
+        if not isinstance(res, dict):
+            continue
+        v4l2 = res.get("v4l2")
+        if isinstance(v4l2, dict):
+            path = str(v4l2.get("path") or "").strip()
+            if path:
+                active.append((m["slug"], path))
+    return active
+
+
+def ui_control_state(
+    profile: CardProfile,
+    control: str,
+    hello_methods: Optional[Iterable[str]] = None,
+) -> Tuple[bool, str]:
+    """Return ``(enabled, tooltip)`` for ``control`` on ``profile``.
+
+    Combines ``ui.controls``, ``capabilities``, and advertised ``hello.methods[]``.
+    """
+    if not profile.supports_control(control):
+        return False, NOT_SUPPORTED_TOOLTIP
+
+    cap, methods = _CONTROL_REQUIREMENTS.get(control, (None, ()))
+    if cap and not profile.supports(cap):
+        return False, NOT_SUPPORTED_TOOLTIP
+
+    if hello_methods is not None and methods:
+        method_set = {str(m) for m in hello_methods}
+        if not any(m in method_set for m in methods):
+            return False, NOT_SUPPORTED_TOOLTIP
+
+    return True, ""
