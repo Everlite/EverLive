@@ -669,21 +669,13 @@ if [ -z "${DESTDIR}" ]; then
     echo -e "${GREEN}[+] Altes Kernel-Modul & Legacy-/etc-Dateien bereinigt.${NC}"
 
     # Virtual Camera: fester Node /dev/video10 mit dauerhaft sichtbaren Caps.
+    # Policy: no boot-time modules-load.d autoload; modprobe options come from packaging/.
+    rm -f /etc/modules-load.d/everlive-v4l2loopback.conf
     if [ "$WANT_LOOPBACK" -eq 0 ]; then
-        rm -f /etc/modules-load.d/everlive-v4l2loopback.conf \
-              /etc/modprobe.d/everlive-v4l2loopback.conf
-        echo -e "${GREEN}[*] v4l2loopback-Autostart entfernt (module-free Setup).${NC}"
+        rm -f /etc/modprobe.d/everlive-v4l2loopback.conf
+        echo -e "${GREEN}[*] v4l2loopback-Konfiguration entfernt (module-free Setup).${NC}"
         echo -e "${YELLOW}    Ein bereits geladenes Modul wird erst beim nächsten Neustart freigegeben.${NC}"
     elif modinfo v4l2loopback >/dev/null 2>&1; then
-        mkdir -p /etc/modules-load.d
-        echo "v4l2loopback" > /etc/modules-load.d/everlive-v4l2loopback.conf
-        chmod 0644 /etc/modules-load.d/everlive-v4l2loopback.conf
-        "${SCRIPT_DIR}/packaging/install-manifest.sh" record \
-            --destdir "" \
-            --manifest "${APP_LIBDIR}/install-manifest.txt" \
-            --owner "root:root" \
-            --package "none" \
-            -- /etc/modules-load.d/everlive-v4l2loopback.conf
         if ! lsmod | grep -q '^v4l2loopback'; then
             modprobe v4l2loopback 2>/dev/null || true
         fi
