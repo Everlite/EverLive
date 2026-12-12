@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# EverLive - Deinstaller
+# EverLive - Uninstaller
 # ==============================================================================
 set -euo pipefail
 
@@ -61,7 +61,7 @@ while [ $# -gt 0 ]; do
 done
 
 if [ -z "${DESTDIR}" ] && [ "$EUID" -ne 0 ]; then
-    echo "Bitte mit sudo ausführen: sudo ./uninstall.sh"
+    echo "[everlive] ERROR: Please run with sudo: sudo ./uninstall.sh" >&2
     exit 1
 fi
 
@@ -101,7 +101,7 @@ remove_unowned() {
             continue
         fi
         if is_package_owned "${path}"; then
-            echo "[*] Behalte paketverwaltete Datei: ${path}"
+            echo "[everlive] Keeping package-managed file: ${path}"
             continue
         fi
         rm -rf "${path}"
@@ -138,18 +138,18 @@ purge_user_data() {
     fi
 }
 
-echo "[*] Deinstalliere EverLive..."
+echo "[everlive] Uninstalling EverLive..."
 
 if [ -n "${DESTDIR}" ]; then
     run_manifest_uninstall
     if [ "${PURGE}" -eq 1 ] && [ -n "${EVERLIVE_TARGET_HOME:-}" ]; then
         purge_user_data "${EVERLIVE_TARGET_HOME}"
     fi
-    echo "[+] EverLive wurde aus ${DESTDIR} sauber deinstalliert."
+    echo "[everlive] EverLive cleanly uninstalled from ${DESTDIR}."
     exit 0
 fi
 
-# 1. Laufende Daemons beenden
+# 1. Stop running daemons
 killall -9 everlive_userd gc573_user_streamer opengc570d-userd gc570d-ctl \
     hws_user_streamer everlive_camd 2>/dev/null || true
 EVERLIVE_RUNTIME="${XDG_RUNTIME_DIR:-/run/user/${TARGET_UID}}"
@@ -161,10 +161,10 @@ rm -f /dev/shm/gc570d_v4l2_shm \
       /dev/shm/hwsuhd_v4l2_shm \
       /dev/shm/everlive_cam_v4l2_shm 2>/dev/null || true
 
-# 2. Manifest-gestützte Deinstallation über Makefile
+# 2. Manifest-driven uninstall via Makefile
 run_manifest_uninstall
 
-# 3. Bereinigung von Altlasten (nur wenn nicht paketverwaltet)
+# 3. Clean up legacy leftovers (only when not package-managed)
 remove_unowned \
     "${PREFIX}/lib/everlive/tools/everlive/.venv" \
     /etc/udev/rules.d/99-gc573-vfio.rules \
@@ -202,7 +202,7 @@ rmdir /etc/systemd/user/everlive.service.d \
       "${PREFIX}/lib/everlive/tools" \
       "${PREFIX}/lib/everlive" 2>/dev/null || true
 
-# 4. Legacy Kernel-Treiber & DKMS Reste entfernen (falls vorhanden)
+# 4. Remove legacy kernel driver and DKMS leftovers (if present)
 rmmod open_gc573 2>/dev/null || true
 rm -rf "/lib/modules/$(uname -r)/updates/open_gc573" 2>/dev/null || true
 depmod -a "$(uname -r)" 2>/dev/null || true
@@ -211,13 +211,13 @@ if command -v dkms >/dev/null 2>&1; then
     rm -rf /usr/src/everlive-* 2>/dev/null || true
 fi
 
-# Virtual Camera entladen (das Paket v4l2loopback bleibt installiert).
+# Unload Virtual Camera (the v4l2loopback package itself stays installed).
 modprobe -r v4l2loopback 2>/dev/null || true
 
 udevadm control --reload-rules 2>/dev/null || true
 udevadm trigger 2>/dev/null || true
 
-# 5. Benutzer-Desktop-Einträge & Icons entfernen
+# 5. Remove user desktop entries and icons
 APPS_DIR="${TARGET_HOME}/.local/share/applications"
 rm -f "${APPS_DIR}/everlive.desktop" \
       "${APPS_DIR}/everlive-experimental.desktop" \
@@ -294,10 +294,10 @@ elif command -v kbuildsycoca5 >/dev/null 2>&1; then
     fi
 fi
 
-# 6. Optional: Benutzerdaten & Logs entfernen (--purge)
+# 6. Optional: remove user data and logs (--purge)
 if [ "${PURGE}" -eq 1 ]; then
     purge_user_data "${TARGET_HOME}"
-    echo "[+] Benutzerkonfiguration und Logs (--purge) entfernt."
+    echo "[everlive] Removed user configuration and logs (--purge)."
 fi
 
-echo "[+] EverLive wurde sauber deinstalliert."
+echo "[everlive] EverLive uninstalled cleanly."

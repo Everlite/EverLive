@@ -71,7 +71,7 @@ HWS_ONLY_PATHS := \
 
 .PHONY: install install-app install-system install-gc553 install-hws \
 	uninstall uninstall-app uninstall-system uninstall-gc553 uninstall-hws \
-	test-install distcheck
+	print-install-files print-install-hws-files test-install distcheck
 
 install: all install-app install-system install-gc553
 
@@ -316,6 +316,35 @@ uninstall-hws:
 			$(DESTDIR)$(EVERLIVE_LIBDIR)/tools \
 			$(DESTDIR)$(EVERLIVE_LIBDIR) 2>/dev/null || true; \
 	fi
+
+print-install-files:
+	@cam_files="$$($(MAKE) --no-print-directory -s -C $(CAM_DIR) print-install-files PREFIX=$(PREFIX) BINDIR=$(BINDIR) LIBDIR=$(LIBDIR) INCLUDEDIR=$(INCLUDEDIR))"; \
+	core_files="$$($(MAKE) --no-print-directory -s -C $(CORE_DIR) print-install-files PREFIX=$(PREFIX) BINDIR=$(BINDIR) LIBDIR=$(LIBDIR) INCLUDEDIR=$(INCLUDEDIR))"; \
+	gc573_files="$$($(MAKE) --no-print-directory -s -C $(GC573_DIR) print-install-files PREFIX=$(PREFIX) BINDIR=$(BINDIR) LIBDIR=$(LIBDIR) INCLUDEDIR=$(INCLUDEDIR))"; \
+	gc570d_files="$$($(MAKE) --no-print-directory -s -C $(GC570D_DIR) print-install-files PREFIX=$(PREFIX) BINDIR=$(BINDIR) LIBDIR=$(LIBDIR) INCLUDEDIR=$(INCLUDEDIR))"; \
+	extra_memlock=""; \
+	if ! command -v setcap >/dev/null 2>&1; then \
+		extra_memlock="$(MEMLOCK_FALLBACK_PATHS)"; \
+	fi; \
+	printf '%s\n' \
+		$(APP_INSTALL_PATHS) \
+		$$cam_files \
+		$(GC553_RULE_PATH) \
+		$(GC553_SHARED_PY) \
+		$(SYSTEM_INSTALL_PATHS) \
+		$$extra_memlock \
+		$$core_files \
+		$$gc573_files \
+		$$gc570d_files \
+		$(MANIFEST_PATH) | sed 's|//*|/|g' | LC_ALL=C sort -u
+
+print-install-hws-files:
+	@hws_files="$$($(MAKE) --no-print-directory -s -C $(HWSUHD_DIR) print-install-files PREFIX=$(PREFIX) BINDIR=$(BINDIR) LIBDIR=$(LIBDIR) INCLUDEDIR=$(INCLUDEDIR))"; \
+	printf '%s\n' \
+		$(HWS_ONLY_PATHS) \
+		$(HWS_SHARED_PATHS) \
+		$$hws_files \
+		$(MANIFEST_PATH) | sed 's|//*|/|g' | LC_ALL=C sort -u
 
 test-install:
 	$(PYTHON) -m unittest tools/everlive/tests/test_install_staging.py -v
