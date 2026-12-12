@@ -129,6 +129,62 @@ class TestInstallerSupplyChain(unittest.TestCase):
             self.assertIn("Ungültige Archivpfade", res.stdout + res.stderr)
             self.assertFalse((td_path / "escaped.txt").exists())
 
+    def test_packaging_is_single_source_of_truth(self):
+        install_text = INSTALL_SH.read_text(encoding="utf-8")
+
+        # install.sh must not embed heredocs or inline writes to system config dirs
+        forbidden_install_writes = r"(?:cat|printf|echo)[^\n]*>\s*(?:/etc/|/usr/lib/|/usr/local/|\$conf_dir|\$\{?APPS_DIR\}?)"
+        for line in install_text.splitlines():
+            stripped = line.strip()
+            if stripped.startswith("#"):
+                continue
+            self.assertNotRegex(
+                stripped,
+                forbidden_install_writes,
+                f"install.sh must install from packaging/ instead of inline write: {stripped}",
+            )
+        heredoc_lines = [
+            ln.strip()
+            for ln in install_text.splitlines()
+            if re.search(r"<<'?(?:EOF)'?", ln) and not ln.strip().startswith("#")
+        ]
+        self.assertEqual(
+            heredoc_lines,
+            ["cat <<EOF"],
+            f"Unexpected heredocs in install.sh: {heredoc_lines}",
+        )
+
+        # v4l2loopback policy: never autoload via modules-load.d
+        self.assertNotRegex(
+            install_text,
+            r">\s*/etc/modules-load\.d/everlive-v4l2loopback\.conf",
+        )
+
+        # Makefile / packaging/install.mk must never generate system configs inline
+        for mk_path in (REPO_ROOT / "Makefile", REPO_ROOT / "packaging" / "install.mk"):
+            mk_text = mk_path.read_text(encoding="utf-8")
+            for line in mk_text.splitlines():
+                if line.lstrip().startswith("#"):
+                    continue
+                if re.search(
+                    r"\b(?:cat|printf|echo)\b.*>\s*[^\s]*(?:udev/rules\.d|modprobe\.d|modules-load\.d|limits\.d|pipewire\.conf\.d|systemd/user/)",
+                    line,
+                ):
+                    self.fail(f"{mk_path.name} writes system config outside packaging/: {line}")
+            self.assertNotIn("modules-load.d/everlive-v4l2loopback.conf", mk_text)
+
+        # Packaging rules include GC553G2 USB/HID and scoped VFIO container rule
+        gc553_rules = (REPO_ROOT / "packaging" / "70-everlive-gc553.rules").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn('ATTR{idVendor}=="07ca"', gc553_rules)
+        self.assertIn('ATTR{idProduct}=="2553"', gc553_rules)
+        self.assertIn('ATTRS{idProduct}=="d553"', gc553_rules)
+        vfio_rules = (REPO_ROOT / "packaging" / "70-everlive-vfio.rules").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn('SUBSYSTEM=="misc", KERNEL=="vfio"', vfio_rules)
+
 
 if __name__ == "__main__":
     unittest.main()

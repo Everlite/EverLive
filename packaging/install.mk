@@ -180,12 +180,8 @@ install-system: all
 	@extra_memlock=""; \
 	if ! command -v setcap >/dev/null 2>&1; then \
 		install -Dm0644 $(PKG_DIR)/99-everlive-memlock-fallback.conf $(DESTDIR)$(SYSCONFDIR)/security/limits.d/99-everlive-memlock.conf; \
-		install -d $(DESTDIR)$(SYSLIBDIR)/systemd/user/everlive.service.d \
-			$(DESTDIR)$(SYSLIBDIR)/systemd/user/opengc570d-userd.service.d; \
-		printf '[Service]\nLimitMEMLOCK=1G\n' > $(DESTDIR)$(SYSLIBDIR)/systemd/user/everlive.service.d/10-memlock.conf; \
-		chmod 0644 $(DESTDIR)$(SYSLIBDIR)/systemd/user/everlive.service.d/10-memlock.conf; \
-		printf '[Service]\nLimitMEMLOCK=1G\n' > $(DESTDIR)$(SYSLIBDIR)/systemd/user/opengc570d-userd.service.d/10-memlock.conf; \
-		chmod 0644 $(DESTDIR)$(SYSLIBDIR)/systemd/user/opengc570d-userd.service.d/10-memlock.conf; \
+		install -Dm0644 $(PKG_DIR)/10-memlock-fallback.conf $(DESTDIR)$(SYSLIBDIR)/systemd/user/everlive.service.d/10-memlock.conf; \
+		install -Dm0644 $(PKG_DIR)/10-memlock-fallback.conf $(DESTDIR)$(SYSLIBDIR)/systemd/user/opengc570d-userd.service.d/10-memlock.conf; \
 		extra_memlock="$(MEMLOCK_FALLBACK_PATHS)"; \
 	elif [ -z "$(DESTDIR)" ] && [ "$$(id -u)" -eq 0 ]; then \
 		rm -f $(SYSCONFDIR)/security/limits.d/99-everlive-memlock.conf \
