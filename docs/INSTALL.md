@@ -19,12 +19,20 @@ sudo ./install.sh
 
 | Flag | Behavior |
 |:---|:---|
+| `--dry-run`, `-n` | Run preflight checks and list every path and action that would be touched without modifying the system or building binaries |
+| `--non-interactive` | Never prompt; use non-interactive defaults (skip optional `lsfg-vk` and `LD_PRELOAD` launchers unless explicitly requested) |
+| `--quiet`, `-q` | Suppress informational output (warnings and errors are still shown) |
+| `--verbose`, `-v` | Print detailed diagnostic output during preflight and installation |
+| `--no-deps` | Skip distribution package installation and Python venv setup (assumes build/runtime dependencies are already installed) |
+| `--prefix=<dir>`, `--prefix <dir>` | Install prefix (default: `/usr/local`; e.g. `--prefix=/usr`). Respects `DESTDIR` for staged installs |
 | `--with-hws` | Also build and install the opt-in HWS UHD (`ACASIS VS2583` / `AVMatrix VC12-4K`) engine and udev rules |
-| `--no-loopback` / `--skip-loopback` | Skip `v4l2loopback` (keeps the system free of DKMS/out-of-tree modules; use `LD_PRELOAD` or PipeWire window capture for OBS) |
-| `--with-framegen` | Install optional `lsfg-vk` Vulkan layer without prompting (interactive runs prompt `[y/N]`; non-interactive runs skip unless `--with-framegen` is given) |
-| `--no-framegen` / `--skip-framegen` | Skip `lsfg-vk` without prompting |
-| `--with-preload` / `--preload-apps` | Create reversible `<App> (EverLive Camera)` launchers for native Discord, OBS, Chrome, Chromium, Brave, Firefox, and Zoom (interactive runs prompt `[y/N]`) |
-| `--no-preload` / `--skip-preload` | Skip `<App> (EverLive Camera)` launchers without prompting |
+| `--with-preload`, `--preload-apps` | Create reversible `<App> (EverLive Camera)` launchers for native Discord, OBS, Chrome, Chromium, Brave, Firefox, and Zoom (interactive runs prompt `[y/N]`) |
+| `--no-preload`, `--skip-preload` | Skip `<App> (EverLive Camera)` launchers without prompting |
+| `--no-lsfg`, `--no-framegen`, `--skip-framegen` | Skip `lsfg-vk` without prompting |
+| `--with-lsfg`, `--with-framegen` | Install optional `lsfg-vk` Vulkan layer without prompting (interactive runs prompt `[y/N]`; non-interactive runs skip unless requested) |
+| `--no-loopback`, `--skip-loopback` | Skip `v4l2loopback` (keeps the system free of DKMS/out-of-tree modules; use `LD_PRELOAD` or PipeWire window capture for OBS) |
+
+Exit codes: `0` ok, `1` failed, `2` invalid CLI usage, `3` installation succeeded but a reboot or logout/login is required (only emitted when triggered by user groups, kernel module state, or udev reload).
 
 To remove EverLive and revert its system configuration (preserving `~/.config/everlive/` and logs unless `--purge` is passed):
 

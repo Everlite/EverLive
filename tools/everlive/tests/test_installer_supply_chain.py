@@ -106,7 +106,7 @@ class TestInstallerSupplyChain(unittest.TestCase):
             target_home.mkdir()
             res = self._run_pinned_helper(tar_path.read_bytes(), "0" * 64, target_home)
             self.assertNotEqual(res.returncode, 0)
-            self.assertIn("SHA-256-Prüfung", res.stdout + res.stderr)
+            self.assertIn("SHA-256 verification failed", res.stdout + res.stderr)
             self.assertFalse((target_home / ".local").exists())
 
     def test_traversal_path_is_rejected_even_with_matching_checksum(self):
@@ -126,7 +126,7 @@ class TestInstallerSupplyChain(unittest.TestCase):
             target_home.mkdir()
             res = self._run_pinned_helper(data, sha, target_home)
             self.assertNotEqual(res.returncode, 0)
-            self.assertIn("Ungültige Archivpfade", res.stdout + res.stderr)
+            self.assertIn("invalid archive paths", res.stdout + res.stderr)
             self.assertFalse((td_path / "escaped.txt").exists())
 
     def test_packaging_is_single_source_of_truth(self):
@@ -184,6 +184,18 @@ class TestInstallerSupplyChain(unittest.TestCase):
             encoding="utf-8"
         )
         self.assertIn('SUBSYSTEM=="misc", KERNEL=="vfio"', vfio_rules)
+
+    def test_install_sh_never_runs_pip_as_root(self):
+        install_text = INSTALL_SH.read_text(encoding="utf-8")
+        for line in install_text.splitlines():
+            stripped = line.strip()
+            if stripped.startswith("#"):
+                continue
+            self.assertNotRegex(
+                stripped,
+                r'\|\|\s*"?\$\{?APP_VIEWER_DIR\}?/\.venv/bin/pip',
+                f"install.sh must not fall back to running pip as root: {stripped}",
+            )
 
 
 if __name__ == "__main__":
