@@ -130,10 +130,14 @@ jobs:
           test -x "$RUNNER_TEMP/stage/usr/libexec/everlive-sleep"
           test -L "$RUNNER_TEMP/stage/usr/lib/systemd/system-sleep/everlive-sleep.sh"
           test -f "$RUNNER_TEMP/stage/usr/lib/udev/rules.d/70-everlive-vfio.rules"
+          test -f "$RUNNER_TEMP/stage/usr/lib/udev/rules.d/70-everlive-gc553.rules"
+          test -f "$RUNNER_TEMP/stage/usr/lib/systemd/user/everlive.service"
+          test -f "$RUNNER_TEMP/stage/usr/lib/everlive/install-manifest.txt"
           if command -v setcap >/dev/null 2>&1; then
             test ! -e "$RUNNER_TEMP/stage/etc/security/limits.d/99-everlive-memlock.conf"
           fi
           make uninstall DESTDIR="$RUNNER_TEMP/stage" PREFIX=/usr
+          test -z "$(find "$RUNNER_TEMP/stage" -type f -o -type l)"
 
       - name: Staged app-only install and uninstall
         run: |
@@ -202,6 +206,7 @@ jobs:
           bash -n install.sh
           bash -n install-experimental.sh
           bash -n uninstall.sh
+          bash -n packaging/install-manifest.sh
           bash -n play.sh
           bash -n build.sh
           sh -n packaging/libexec/everlive-vfio-bind
@@ -240,7 +245,8 @@ jobs:
             fail "global vfio-pci ids= binding is not allowed"
           fi
           if command -v udevadm >/dev/null 2>&1 && udevadm verify --help >/dev/null 2>&1; then
-            udevadm verify packaging/70-everlive.rules packaging/70-everlive-vfio.rules \
+            udevadm verify packaging/70-everlive.rules packaging/70-everlive-gc553.rules \
+              packaging/70-everlive-vfio.rules \
               tools/opengc570d-userd/99-gc570d-vfio.rules \
               tools/openhws-userd/99-hwsuhd-vfio.rules
           fi
@@ -329,7 +335,7 @@ jobs:
                 gcc gcc-c++ make pkgconf-pkg-config SDL2-devel SDL2_ttf-devel \
                 libavcodec-free-devel libswresample-free-devel libswscale-free-devel \
                 libavutil-free-devel pipewire-devel libX11-devel mesa-libGL-devel \
-                libcap python3
+                libcap python3 diffutils
               ;;
           esac
 
@@ -344,7 +350,14 @@ jobs:
           test -x "$stage/usr/bin/everlive"
           test -x "$stage/usr/bin/everlive-ctl"
           test -x "$stage/usr/libexec/everlive-card-env"
-          test -f "$stage/etc/udev/rules.d/70-everlive.rules"
+          test -f "$stage/usr/lib/udev/rules.d/70-everlive.rules"
+          test -f "$stage/usr/lib/udev/rules.d/70-everlive-gc553.rules"
+          test -f "$stage/usr/lib/everlive/install-manifest.txt"
+          stage_make="/tmp/everlive-stage-make"
+          rm -rf "$stage_make"
+          make install DESTDIR="$stage_make" PREFIX=/usr
+          diff -u <(cd "$stage" && find . \( -type f -o -type l \) | sort) <(cd "$stage_make" && find . \( -type f -o -type l \) | sort)
+          rm -rf "$stage_make"
           doctor_rc=0
           doctor_json="$(
             EVERLIVE_APP_LIBDIR="$stage/usr/lib/everlive" \

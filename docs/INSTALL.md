@@ -10,8 +10,8 @@ sudo ./install.sh
 
 ### What `install.sh` Configures
 - **Dependencies:** SDL2, SDL2_ttf, FFmpeg dev libs, `libcap`, PipeWire/WirePlumber, `xcb-util-cursor`, PySide6, and build tools.
-- **Permissions & VFIO:** subsystem-qualified udev rules (`/etc/udev/rules.d/70-everlive.rules`, `99-gc570d-vfio.rules`), per-BDF `vfio-pci` binding through `everlive-vfio-bind` (`driver_override`, no global `ids=`/`new_id`), a single `/dev/vfio/vfio` container rule (`70-everlive-vfio.rules`), per-card `/dev/vfio/<group>` ownership (`root:video 0660`), `cap_ipc_lock=+ep` on every installed engine, and blacklisting of the legacy `open_gc573` module. (HWS UHD cards bind via `hws-vfio-bind.sh` / `99-hwsuhd-vfio.rules`.) A bounded 1 GiB `memlock` fallback is installed only when `setcap` is unavailable.
-- **Binaries & Service:** Builds `libeverlive-core`, `opengc573-userd`, `opengc570d-userd`, and `everlive-cam`, and installs `libeverlive-core`, `opengc573-userd`, `opengc570d-userd`, `everlive-ctl`, `everlive-service`, and `everlive.service`. (`tools/openhws-userd` is installed via `sudo make hwsuhd install`, or launched directly from the repo by `play.sh`.)
+- **Permissions & VFIO:** subsystem-qualified udev rules (`/usr/lib/udev/rules.d/70-everlive.rules`, `70-everlive-gc553.rules`, `99-gc570d-vfio.rules`), per-BDF `vfio-pci` binding through `everlive-vfio-bind` (`driver_override`, no global `ids=`/`new_id`), a single `/dev/vfio/vfio` container rule (`70-everlive-vfio.rules`), per-card `/dev/vfio/<group>` ownership (`root:video 0660`), `cap_ipc_lock=+ep` on every installed engine, and blacklisting of the legacy `open_gc573` module. (HWS UHD cards are opt-in via `--with-hws` / `make install-hws`.) A bounded 1 GiB `memlock` fallback is installed only when `setcap` is unavailable.
+- **Binaries & Service:** Builds `libeverlive-core`, `opengc573-userd`, `opengc570d-userd`, and `everlive-cam`, and installs all binaries, units, udev rules, PipeWire sink, and `install-manifest.txt` through `packaging/install.mk` (`make install`). (`tools/openhws-userd` is opt-in via `sudo ./install.sh --with-hws` or `sudo make install-hws`.)
 - **Console Hub & Launcher:** installs the current Hub, fonts, icons, and webcam bridge into `/usr/local/lib/everlive`, creates `/usr/local/bin/everlive`, and refreshes the desktop entry. Re-running the installer replaces a copy left behind by an older `make install`, so the menu and terminal always start the current UI.
 - **Audio & Video Sinks:** Isolated PipeWire audio sink (`EverLive Capture Audio`), optional `v4l2loopback` nodes (`/dev/video10`, `/dev/video11`), and desktop launcher.
 
@@ -19,16 +19,18 @@ sudo ./install.sh
 
 | Flag | Behavior |
 |:---|:---|
+| `--with-hws` | Also build and install the opt-in HWS UHD (`ACASIS VS2583` / `AVMatrix VC12-4K`) engine and udev rules |
 | `--no-loopback` / `--skip-loopback` | Skip `v4l2loopback` (keeps the system free of DKMS/out-of-tree modules; use `LD_PRELOAD` or PipeWire window capture for OBS) |
 | `--with-framegen` | Install optional `lsfg-vk` Vulkan layer without prompting (interactive runs prompt `[y/N]`; non-interactive runs skip unless `--with-framegen` is given) |
 | `--no-framegen` / `--skip-framegen` | Skip `lsfg-vk` without prompting |
 | `--with-preload` / `--preload-apps` | Create reversible `<App> (EverLive Camera)` launchers for native Discord, OBS, Chrome, Chromium, Brave, Firefox, and Zoom (interactive runs prompt `[y/N]`) |
 | `--no-preload` / `--skip-preload` | Skip `<App> (EverLive Camera)` launchers without prompting |
 
-To remove EverLive and revert its system configuration:
+To remove EverLive and revert its system configuration (preserving `~/.config/everlive/` and logs unless `--purge` is passed):
 
 ```bash
-sudo ./uninstall.sh
+sudo ./uninstall.sh            # remove installed system files via install-manifest.txt
+sudo ./uninstall.sh --purge    # also remove ~/.config/everlive and logs/state/cache
 ```
 
 ### Service Hardening
@@ -58,6 +60,9 @@ make test                                               # 10 C unit-test suites 
 python3 -m unittest discover -s tools/everlive/tests -v # Python Console Hub & GC553G2 unit tests
 make asan                                               # AddressSanitizer + UBSan build & test
 sudo make install                                       # optional system-wide install (PREFIX=/usr/local)
+sudo make install-hws                                   # optional: install opt-in HWS UHD engine & udev rules
+sudo make install-gc553                                 # optional: install GC553G2 USB/HID udev rules only
+make test-install                                       # staged install/uninstall parity & manifest tests
 ```
 
 `./build.sh` wraps the top-level `make`. Arch Linux `PKGBUILD` files (`everlive` and `everlive-git`) live in [`packaging/arch/`](../packaging/arch/).

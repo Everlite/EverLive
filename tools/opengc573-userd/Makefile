@@ -141,26 +141,31 @@ framegen-selftest:
 clean:
 	rm -f src/*.o src/*.d $(OSD_OBJ) $(OSD_OBJ:.o=.d) $(AUDIO_TAP_OBJ) $(AUDIO_TAP_OBJ:.o=.d) $(TARGETS)
 
-PREFIX ?= /usr/local
-DESTDIR ?=
-BINDIR := $(DESTDIR)$(PREFIX)/bin
-LIBDIR := $(DESTDIR)$(PREFIX)/lib
+PREFIX     ?= /usr/local
+DESTDIR    ?=
+BINDIR     ?= $(PREFIX)/bin
+LIBDIR     ?= $(PREFIX)/lib
 
-install: all
-	install -d $(BINDIR) $(LIBDIR)
-	install -m 0755 gc573_user_streamer everlive_userd gc573_user_probe gc573_user_diag $(BINDIR)/
-	install -m 0644 libgc573-v4l2.so libeverlive-vk-pacer.so $(LIBDIR)/
-	@if [ -x ../../packaging/libexec/everlive-setcap ]; then \
-		../../packaging/libexec/everlive-setcap \
-			$(BINDIR)/gc573_user_streamer \
-			$(BINDIR)/gc573_user_probe \
-			$(BINDIR)/gc573_user_diag 2>/dev/null || true; \
-	elif command -v setcap >/dev/null 2>&1; then \
-		setcap cap_ipc_lock=+ep $(BINDIR)/gc573_user_streamer $(BINDIR)/gc573_user_probe $(BINDIR)/gc573_user_diag 2>/dev/null || true; \
-	fi
+install-bin: all
+	install -d $(DESTDIR)$(BINDIR) $(DESTDIR)$(LIBDIR)
+	install -m 0755 gc573_user_streamer everlive_userd gc573_user_probe gc573_user_diag $(DESTDIR)$(BINDIR)/
+	install -m 0644 libgc573-v4l2.so libeverlive-vk-pacer.so $(DESTDIR)$(LIBDIR)/
 
-uninstall:
-	rm -f $(BINDIR)/gc573_user_streamer $(BINDIR)/everlive_userd $(BINDIR)/gc573_user_probe $(BINDIR)/gc573_user_diag
-	rm -f $(LIBDIR)/libgc573-v4l2.so $(LIBDIR)/libeverlive-vk-pacer.so
+uninstall-bin:
+	rm -f $(DESTDIR)$(BINDIR)/gc573_user_streamer \
+		$(DESTDIR)$(BINDIR)/everlive_userd \
+		$(DESTDIR)$(BINDIR)/gc573_user_probe \
+		$(DESTDIR)$(BINDIR)/gc573_user_diag \
+		$(DESTDIR)$(LIBDIR)/libgc573-v4l2.so \
+		$(DESTDIR)$(LIBDIR)/libeverlive-vk-pacer.so
 
-.PHONY: all test selftest framegen-selftest clean install uninstall
+print-install-files:
+	@printf '%s\n' \
+		$(BINDIR)/gc573_user_streamer \
+		$(BINDIR)/everlive_userd \
+		$(BINDIR)/gc573_user_probe \
+		$(BINDIR)/gc573_user_diag \
+		$(LIBDIR)/libgc573-v4l2.so \
+		$(LIBDIR)/libeverlive-vk-pacer.so
+
+.PHONY: all test selftest framegen-selftest clean install-bin uninstall-bin print-install-files

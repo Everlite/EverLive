@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # EverLive: HWS UHD 4K60 HDMI capture card (ACASIS VS2583 class, subsystem
 # 0x0007) on stock vfio-pci for the openhws-userd engine.  Opt-in: installed
-# only by `make -C tools/openhws-userd install-system`.  Matches this card only;
+# only by `make install-hws` / `install.sh --with-hws`.  Matches this card only;
 # AVerMedia cards keep their own rules.
 #
 # driver_override is written before the kernel driver module loads, so the
