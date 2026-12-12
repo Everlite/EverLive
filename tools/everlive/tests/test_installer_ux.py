@@ -103,7 +103,9 @@ class TestInstallerUX(unittest.TestCase):
 
         missing_prefix = _run_install(["--prefix"])
         self.assertEqual(missing_prefix.returncode, 2)
-        self.assertIn("[everlive] ERROR: --prefix requires a directory argument", missing_prefix.stderr)
+        self.assertIn(
+            "[everlive] ERROR: --prefix requires a directory argument", missing_prefix.stderr
+        )
 
     def test_flag_order_independence(self) -> None:
         base_env = {"EVERLIVE_TARGET_USER": "root", "EVERLIVE_TARGET_HOME": "/root"}
@@ -155,7 +157,9 @@ class TestInstallerUX(unittest.TestCase):
             stage = td_path / "stage"
             stage.mkdir()
             fake_home = td_path / "home"
-            shadow = fake_home / ".local" / "share" / "applications" / "everlive-experimental.desktop"
+            shadow = (
+                fake_home / ".local" / "share" / "applications" / "everlive-experimental.desktop"
+            )
             shadow.parent.mkdir(parents=True)
             shadow.write_text("[Desktop Entry]\n", encoding="utf-8")
 
@@ -209,7 +213,14 @@ class TestInstallerUX(unittest.TestCase):
 
     def test_quiet_and_verbose_output(self) -> None:
         quiet = _run_install(
-            ["--dry-run", "--quiet", "--non-interactive", "--no-deps", "--no-loopback", "--no-lsfg"],
+            [
+                "--dry-run",
+                "--quiet",
+                "--non-interactive",
+                "--no-deps",
+                "--no-loopback",
+                "--no-lsfg",
+            ],
             env={"EVERLIVE_TARGET_USER": "root", "EVERLIVE_TARGET_HOME": "/root"},
         )
         self.assertEqual(quiet.returncode, 0, quiet.stderr)
@@ -274,8 +285,6 @@ class TestInstallerUX(unittest.TestCase):
 
             mock_bin = td_path / "bin"
             mock_bin.mkdir()
-            for tool in ("pacman", "apt-get", "dnf"):
-                pass
             fake_dnf = mock_bin / "dnf"
             fake_dnf.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
             fake_dnf.chmod(0o755)
@@ -319,7 +328,9 @@ class TestInstallerUX(unittest.TestCase):
     def test_finalize_reboot_status_conditions(self) -> None:
         finalize_src = _extract_func(INSTALL_SH, "finalize_reboot_status")
 
-        def run_case(reasons: list[str], need_reboot: int, need_logout: int) -> subprocess.CompletedProcess[str]:
+        def run_case(
+            reasons: list[str], need_reboot: int, need_logout: int
+        ) -> subprocess.CompletedProcess[str]:
             reasons_lit = " ".join(f'"{r}"' for r in reasons)
             script = (
                 "#!/usr/bin/env bash\n"
@@ -334,7 +345,9 @@ class TestInstallerUX(unittest.TestCase):
                 f"{finalize_src}\n"
                 "finalize_reboot_status\n"
             )
-            return subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False)
+            return subprocess.run(
+                ["bash", "-c", script], capture_output=True, text=True, check=False
+            )
 
         ok_res = run_case([], 0, 0)
         self.assertEqual(ok_res.returncode, 0)
@@ -375,7 +388,9 @@ class TestInstallerUX(unittest.TestCase):
                 f"register_cleanup '{victim}'\n"
                 "exit 0\n"
             )
-            res = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=False)
+            res = subprocess.run(
+                ["bash", "-c", script], capture_output=True, text=True, check=False
+            )
             self.assertEqual(res.returncode, 0)
             self.assertFalse(victim.exists())
 

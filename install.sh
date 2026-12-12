@@ -477,7 +477,8 @@ detect_user_groups() {
         DETECTED_GROUPS_STATUS="root (privileged)"
         return 0
     fi
-    local user_groups=" $(id -nG "${TARGET_USER}" 2>/dev/null || true) "
+    local user_groups
+    user_groups=" $(id -nG "${TARGET_USER}" 2>/dev/null || true) "
     local grp
     for grp in video audio; do
         if [[ "${user_groups}" != *" ${grp} "* ]]; then
@@ -1505,8 +1506,10 @@ finalize_reboot_status() {
     local reason
     if [ "${NEED_REBOOT}" -eq 1 ]; then
         log_warn "Reboot required to complete hardware/module activation:"
-    else
+    elif [ "${NEED_LOGOUT}" -eq 1 ]; then
         log_warn "Log out and back in to apply user group changes:"
+    else
+        log_warn "Reboot or log out and back in to apply changes:"
     fi
     for reason in "${REBOOT_REASONS[@]}"; do
         log_warn "  - ${reason}"
