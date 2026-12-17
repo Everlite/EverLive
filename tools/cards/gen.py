@@ -39,12 +39,15 @@ HUB_SHORTCUTS = (
     ("F / F11 / Double-click", "Toggle Cinema Fullscreen"),
     ("Esc", "Exit Fullscreen"),
     ("G", "Cycle Frame Generation"),
-    ("Tab", "Toggle On-Screen Stats"),
+    ("I", "Toggle On-Screen Stats"),
     ("H", "Toggle HDR Tonemapping"),
     ("M", "Mute Or Unmute Audio"),
+    ("A", "Cycle Aspect Ratio"),
+    ("+ / -", "Volume Up / Down (5%)"),
     ("Ctrl+Shift+A", "Toggle Simple / Advanced View"),
     ("Ctrl+R", "Start / Stop Video Recording"),
     ("T", "Dock Remote Video"),
+    ("F1 / ?", "Open Keyboard Shortcuts"),
 )
 
 ENGINE_SHORTCUTS = (
@@ -77,7 +80,11 @@ DOCS_SHORTCUTS = (
         "All",
         "Toggle scaling (`fit` bilinear ↔ `integer` nearest-neighbor)",
     ),
-    ("<kbd>Tab</kbd> / <kbd>I</kbd>", "All", "Toggle the Performance Stats HUD"),
+    (
+        "<kbd>I</kbd> *(Hub/All)* · <kbd>Tab</kbd> *(pop-out)*",
+        "All",
+        "Toggle the Performance Stats HUD",
+    ),
     (
         "<kbd>Alt</kbd> + <kbd>Z</kbd>",
         "All",
@@ -89,7 +96,7 @@ DOCS_SHORTCUTS = (
         "Toggle OSD position (Top / Bottom)",
     ),
     (
-        "<kbd>F1</kbd> *(Hub/GC573)* · <kbd>?</kbd> *(GC573 pop-out)*",
+        "<kbd>F1</kbd> / <kbd>?</kbd> *(Hub/GC573)*",
         "Hub / GC573",
         "Open keyboard shortcuts dialog (Hub) or on-screen help overlay (pop-out)",
     ),

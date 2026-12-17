@@ -1068,6 +1068,8 @@ try:
         QStackedWidget,
         QScrollArea,
         QDialog,
+        QLineEdit,
+        QPlainTextEdit,
         QTextEdit,
         QGraphicsOpacityEffect,
     )
@@ -6997,64 +6999,67 @@ if HAS_QT:
             # System Tray Integration
             self._init_tray()
 
+        def _shortcut_text_input_focused(self) -> bool:
+            app = QApplication.instance()
+            if app is None:
+                return False
+            if app.activeModalWidget() is not None:
+                return True
+            fw = app.focusWidget()
+            if fw is None:
+                return False
+            if isinstance(fw, (QLineEdit, QTextEdit, QPlainTextEdit, QAbstractSpinBox)):
+                return True
+            if isinstance(fw, QComboBox) and fw.isEditable():
+                return True
+            return False
+
+        def _connect_window_shortcut(self, seq: str, slot) -> QShortcut:
+            sc = QShortcut(QKeySequence(seq), self)
+            sc.setContext(Qt.ShortcutContext.WindowShortcut)
+            sc.activated.connect(lambda: (not self._shortcut_text_input_focused()) and slot())
+            self._window_shortcuts.append(sc)
+            return sc
+
+        def _connect_app_shortcut(self, seq: str, slot) -> QShortcut:
+            sc = QShortcut(QKeySequence(seq), self)
+            sc.setContext(Qt.ShortcutContext.ApplicationShortcut)
+            sc.activated.connect(slot)
+            self._app_shortcuts.append(sc)
+            return sc
+
         def _init_shortcuts(self):
-            win_ctx = Qt.ShortcutContext.ApplicationShortcut
-            for seq in ("F11", "F"):
-                sc = QShortcut(QKeySequence(seq), self)
-                sc.setContext(win_ctx)
-                sc.activated.connect(self.toggle_cinema_fullscreen)
-            sc_esc = QShortcut(QKeySequence("Escape"), self)
-            sc_esc.setContext(win_ctx)
-            sc_esc.activated.connect(self._exit_cinema_fullscreen)
-            sc_mute = QShortcut(QKeySequence("M"), self)
-            sc_mute.setContext(win_ctx)
-            sc_mute.activated.connect(self.toggle_mute)
-            sc_osd = QShortcut(QKeySequence("Tab"), self)
-            sc_osd.setContext(win_ctx)
-            sc_osd.activated.connect(lambda: self.chk_osd.setChecked(not self.chk_osd.isChecked()))
-            sc_hdr = QShortcut(QKeySequence("H"), self)
-            sc_hdr.setContext(win_ctx)
-            sc_hdr.activated.connect(lambda: self.chk_hdr.setChecked(not self.chk_hdr.isChecked()))
-            sc_fg = QShortcut(QKeySequence("G"), self)
-            sc_fg.setContext(win_ctx)
-            sc_fg.activated.connect(self._cycle_framegen)
-            sc_mode = QShortcut(QKeySequence("Ctrl+Shift+A"), self)
-            sc_mode.setContext(win_ctx)
-            sc_mode.activated.connect(self._toggle_ui_mode)
-            sc_dock = QShortcut(QKeySequence("T"), self)
-            sc_dock.setContext(win_ctx)
-            sc_dock.activated.connect(self._remote_dock)
-            sc_rec = QShortcut(QKeySequence("Ctrl+R"), self)
-            sc_rec.setContext(win_ctx)
-            sc_rec.activated.connect(self.toggle_recording)
-            sc_osd_pos = QShortcut(QKeySequence("P"), self)
-            sc_osd_pos.setContext(win_ctx)
-            sc_osd_pos.activated.connect(self._cycle_osd_position)
-            sc_quicknav = QShortcut(QKeySequence("Alt+Z"), self)
-            sc_quicknav.setContext(win_ctx)
-            sc_quicknav.activated.connect(self._toggle_quicknav)
-            sc_aspect = QShortcut(QKeySequence("A"), self)
-            sc_aspect.setContext(win_ctx)
-            sc_aspect.activated.connect(self._cycle_aspect)
+            self._window_shortcuts: List[QShortcut] = []
+            self._app_shortcuts: List[QShortcut] = []
+
+            # Modified/global shortcuts stay ApplicationShortcut; Tab is never bound so
+            # focus traversal works across every control and dialog.
+            self._connect_app_shortcut("F11", self.toggle_cinema_fullscreen)
+            self._connect_app_shortcut("Ctrl+Shift+A", self._toggle_ui_mode)
+            self._connect_app_shortcut("Ctrl+R", self.toggle_recording)
+            self._connect_app_shortcut("Alt+Z", self._toggle_quicknav)
+
+            # Single-key shortcuts are WindowShortcut and ignore text-entry/modal focus.
+            self._connect_window_shortcut("F", self.toggle_cinema_fullscreen)
+            self._connect_window_shortcut("Escape", self._exit_cinema_fullscreen)
+            self._connect_window_shortcut("M", self.toggle_mute)
+            self._connect_window_shortcut(
+                "H", lambda: self.chk_hdr.setChecked(not self.chk_hdr.isChecked())
+            )
+            self._connect_window_shortcut("G", self._cycle_framegen)
+            self._connect_window_shortcut("T", self._remote_dock)
+            self._connect_window_shortcut("P", self._cycle_osd_position)
+            self._connect_window_shortcut("A", self._cycle_aspect)
             for seq in ("L", "1"):
-                sc_scale = QShortcut(QKeySequence(seq), self)
-                sc_scale.setContext(win_ctx)
-                sc_scale.activated.connect(self._cycle_scale)
-            sc_stats = QShortcut(QKeySequence("I"), self)
-            sc_stats.setContext(win_ctx)
-            sc_stats.activated.connect(
-                lambda: self.chk_osd.setChecked(not self.chk_osd.isChecked())
+                self._connect_window_shortcut(seq, self._cycle_scale)
+            self._connect_window_shortcut(
+                "I", lambda: self.chk_osd.setChecked(not self.chk_osd.isChecked())
             )
             for seq in ("+", "="):
-                sc_vup = QShortcut(QKeySequence(seq), self)
-                sc_vup.setContext(win_ctx)
-                sc_vup.activated.connect(lambda: self._step_volume(5))
-            sc_vdown = QShortcut(QKeySequence("-"), self)
-            sc_vdown.setContext(win_ctx)
-            sc_vdown.activated.connect(lambda: self._step_volume(-5))
-            sc_help = QShortcut(QKeySequence("F1"), self)
-            sc_help.setContext(win_ctx)
-            sc_help.activated.connect(self.on_help_clicked)
+                self._connect_window_shortcut(seq, lambda: self._step_volume(5))
+            self._connect_window_shortcut("-", lambda: self._step_volume(-5))
+            for seq in ("F1", "?"):
+                self._connect_window_shortcut(seq, self.on_help_clicked)
 
         def _cycle_osd_position(self):
             if not hasattr(self, "combo_osd_pos"):

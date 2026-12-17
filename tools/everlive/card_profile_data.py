@@ -18,12 +18,15 @@ HUB_SHORTCUTS = (
     ("F / F11 / Double-click", "Toggle Cinema Fullscreen"),
     ("Esc", "Exit Fullscreen"),
     ("G", "Cycle Frame Generation"),
-    ("Tab", "Toggle On-Screen Stats"),
+    ("I", "Toggle On-Screen Stats"),
     ("H", "Toggle HDR Tonemapping"),
     ("M", "Mute Or Unmute Audio"),
+    ("A", "Cycle Aspect Ratio"),
+    ("+ / -", "Volume Up / Down (5%)"),
     ("Ctrl+Shift+A", "Toggle Simple / Advanced View"),
     ("Ctrl+R", "Start / Stop Video Recording"),
     ("T", "Dock Remote Video"),
+    ("F1 / ?", "Open Keyboard Shortcuts"),
 )
 ENGINE_SHORTCUTS = (
     ("I", "Toggle Performance HUD"),
