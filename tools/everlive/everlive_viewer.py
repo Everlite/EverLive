@@ -1589,6 +1589,109 @@ def set_audio_mute(mute: bool):
         pass
 
 
+class _AudioControlWorker:
+    """Coalesce PipeWire/PulseAudio subprocess updates off the Qt main thread."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._wakeup = threading.Event()
+        self._stop = False
+        self._thread: Optional[threading.Thread] = None
+        self._pending_volume: Optional[int] = None
+        self._pending_mute: Optional[bool] = None
+        self._pending_unity: bool = False
+        self._pending_duo: Optional[Tuple[object, int]] = None
+        self._pending_mv: Dict[str, Tuple[object, int]] = {}
+
+    def _ensure_started(self) -> None:
+        if self._thread is not None or self._stop:
+            return
+        self._thread = threading.Thread(target=self._run, name="hub-audio-ctrl", daemon=True)
+        self._thread.start()
+
+    def set_volume(self, val: int) -> None:
+        with self._lock:
+            self._pending_volume = int(val)
+            self._ensure_started()
+        self._wakeup.set()
+
+    def set_mute(self, mute: bool) -> None:
+        with self._lock:
+            self._pending_mute = bool(mute)
+            self._ensure_started()
+        self._wakeup.set()
+
+    def set_unity(self) -> None:
+        with self._lock:
+            self._pending_unity = True
+            self._ensure_started()
+        self._wakeup.set()
+
+    def set_duo_volume(self, streamer: object, val: int) -> None:
+        with self._lock:
+            self._pending_duo = (streamer, int(val))
+            self._ensure_started()
+        self._wakeup.set()
+
+    def set_multiview_volume(self, runner: object, pci: str, percent: int) -> None:
+        with self._lock:
+            self._pending_mv[str(pci)] = (runner, int(percent))
+            self._ensure_started()
+        self._wakeup.set()
+
+    def stop(self) -> None:
+        self._stop = True
+        self._wakeup.set()
+        t = self._thread
+        if t is not None and t is not threading.current_thread():
+            t.join(timeout=0.3)
+        self._thread = None
+
+    def _run(self) -> None:
+        while True:
+            self._wakeup.wait(timeout=0.5)
+            self._wakeup.clear()
+            with self._lock:
+                if self._stop:
+                    return
+                unity = self._pending_unity
+                self._pending_unity = False
+                vol = self._pending_volume
+                self._pending_volume = None
+                mute = self._pending_mute
+                self._pending_mute = None
+                duo = self._pending_duo
+                self._pending_duo = None
+                mv = dict(self._pending_mv)
+                self._pending_mv.clear()
+
+            if unity:
+                try:
+                    set_audio_stream_unity()
+                except Exception:
+                    pass
+            if duo is not None:
+                try:
+                    duo[0].ctl("volume", str(duo[1]))
+                except Exception:
+                    pass
+            if vol is not None:
+                try:
+                    set_audio_volume(vol)
+                except Exception:
+                    pass
+            if mute is not None:
+                try:
+                    set_audio_mute(mute)
+                except Exception:
+                    pass
+            for pci, (runner, pct) in mv.items():
+                try:
+                    runner.set_volume(pci, pct)
+                except Exception:
+                    pass
+
+
 def default_sink_issue():
     """Return a hint when the default output is muted or at 0%, else None."""
     try:
@@ -1710,13 +1813,14 @@ class GameStreamer:
             "audio_underruns": 0,
             "audio_sdl_bytes": 0,
         }
-        saved_aspect = load_settings().get("aspect_ratio", "auto")
+        saved_cfg = load_settings()
+        saved_aspect = saved_cfg.get("aspect_ratio", "auto")
         self.aspect = saved_aspect if saved_aspect in ASPECT_KEYS else "auto"
         self.headless = False
         self.v4l2_device: Optional[str] = None
         self.v4l2_device_2: Optional[str] = None
         self.duo_input = 0
-        saved_signal = load_settings().get("last_signal")
+        saved_signal = saved_cfg.get("last_signal")
         self._vfio_signal = saved_signal if isinstance(saved_signal, dict) else None
 
     def _update_vfio_signal(
@@ -4015,6 +4119,7 @@ if HAS_QT:
 
         listenToggled = Signal(str, bool)
         volumeChanged = Signal(str, int)
+        volumeCommitted = Signal(str, int)
 
         def __init__(self, card: Dict[str, Optional[str]], parent=None, volume: int = 100):
             super().__init__(parent)
@@ -4069,6 +4174,7 @@ if HAS_QT:
                 "Listening volume for this card (recordings are not affected)"
             )
             self.slider_vol.valueChanged.connect(self._on_volume)
+            self.slider_vol.sliderReleased.connect(self._on_volume_released)
             bar_lay.addWidget(self.slider_vol)
             self.lbl_vol = QLabel(f"{self.slider_vol.value()}%", bar)
             self.lbl_vol.setFixedWidth(38)
@@ -4101,6 +4207,9 @@ if HAS_QT:
             if value > 0 and not self.btn_listen.isChecked():
                 self.btn_listen.setChecked(True)
 
+        def _on_volume_released(self):
+            self.volumeCommitted.emit(self.pci, int(self.slider_vol.value()))
+
         def set_state(self, text: str, rec: str = ""):
             if self.lbl_state.text() != text:
                 self.lbl_state.setText(text)
@@ -4108,6 +4217,8 @@ if HAS_QT:
                 self.lbl_rec.setText(rec)
 
     class MainWindow(QMainWindow):
+        _serviceStatusReady = Signal(object)
+
         def __init__(
             self,
             streamer: GameStreamer,
@@ -4163,6 +4274,24 @@ if HAS_QT:
             self._handoff_tries = 0
             self.recorder = everlive_recorder.EverLiveRecorder()
             self._rec_was_active = False
+            self._audio_worker = _AudioControlWorker()
+            self._service_refresh_inflight = False
+            self._serviceStatusReady.connect(self._apply_service_status)
+            self._pending_settings_save: Dict[str, object] = {}
+            self._settings_save_timer = QTimer(self)
+            self._settings_save_timer.setSingleShot(True)
+            self._settings_save_timer.setInterval(150)
+            self._settings_save_timer.timeout.connect(self._flush_pending_settings)
+            self._pending_ipc_vol: Optional[float] = None
+            self._ipc_vol_timer = QTimer(self)
+            self._ipc_vol_timer.setSingleShot(True)
+            self._ipc_vol_timer.setInterval(16)
+            self._ipc_vol_timer.timeout.connect(self._flush_ipc_volume)
+            self._pending_ipc_hdr: Optional[Tuple[bool, float]] = None
+            self._ipc_hdr_timer = QTimer(self)
+            self._ipc_hdr_timer.setSingleShot(True)
+            self._ipc_hdr_timer.setInterval(16)
+            self._ipc_hdr_timer.timeout.connect(self._flush_ipc_hdr)
             if streamer_mode:
                 self.saved_cfg["streamer_mode"] = True
             if not self.vfio_mode and self.saved_cfg.get("engine", "native") == "mpv":
@@ -5112,6 +5241,7 @@ if HAS_QT:
                 self.lbl_hdr_exposure.setText(f"{value:+.1f} EV")
 
             self.slider_hdr_exposure.valueChanged.connect(_on_exposure_slider)
+            self.slider_hdr_exposure.sliderReleased.connect(self._on_hdr_slider_released)
             self.spin_hdr_exposure.valueChanged.connect(_on_exposure_value)
             grid_video.addWidget(exposure_box, 4, 0, 1, 2)
             self._hdr_exposure_box = exposure_box
@@ -5212,7 +5342,7 @@ if HAS_QT:
             )
             self.slider_flow.setToolTip("LSFGVK_FLOW_SCALE: 50% to 100%.")
             self.slider_flow.valueChanged.connect(self.on_flow_scale_changed)
-            self.slider_flow.sliderReleased.connect(lambda: save_settings(self._framegen_config()))
+            self.slider_flow.sliderReleased.connect(self._on_flow_slider_released)
             h_flow.addWidget(self.slider_flow, 1)
 
             self.lbl_flow = QLabel(f"{self.slider_flow.value()}%")
@@ -6110,6 +6240,7 @@ if HAS_QT:
             )
             self.slider_vol.setValue(initial_vol)
             self.slider_vol.valueChanged.connect(self.on_volume_changed)
+            self.slider_vol.sliderReleased.connect(self._on_volume_slider_released)
             b_layout.addWidget(self.slider_vol, 0, Qt.AlignVCenter)
 
             self.lbl_vol = QLabel(f"{initial_vol}%")
@@ -6970,33 +7101,74 @@ if HAS_QT:
                 message += " · restart the service to apply"
             self._set_vfio_notice("Background Service", message, seconds=6.0)
 
-        def _refresh_service_status(self):
+        def _schedule_settings_save(self, data: Dict[str, object]):
+            self._pending_settings_save.update(data)
+            if hasattr(self, "_settings_save_timer"):
+                self._settings_save_timer.start()
+
+        def _flush_pending_settings(self):
+            if hasattr(self, "_settings_save_timer"):
+                self._settings_save_timer.stop()
+            pending = getattr(self, "_pending_settings_save", None)
+            if pending:
+                payload = dict(pending)
+                pending.clear()
+                save_settings(payload)
+
+        def _refresh_service_status(self, sync: bool = False):
             if self.uvc_mode:
                 return
-            status = service_manager.status()
+            if sync:
+                self._apply_service_status(service_manager.status())
+                return
+            if getattr(self, "_service_refresh_inflight", False):
+                return
+            self._service_refresh_inflight = True
+
+            def _worker():
+                try:
+                    st = service_manager.status()
+                except Exception:
+                    return
+                try:
+                    self._serviceStatusReady.emit(st)
+                except RuntimeError:
+                    pass
+
+            threading.Thread(target=_worker, name="hub-service-status", daemon=True).start()
+
+        def _apply_service_status(self, status):
+            self._service_refresh_inflight = False
+            if self.uvc_mode or status is None:
+                return
             self._background_service_status = status
             self._background_service_active = status.active
             text = status.label
             if status.detail:
                 text += f"\n{status.detail}"
-            self.lbl_background_service.setText(text)
+            if self.lbl_background_service.text() != text:
+                self.lbl_background_service.setText(text)
             if status.active:
-                self.lbl_background_service.setStyleSheet("color: #5ED4B2; font-size: 11px;")
+                _set_stylesheet_cached(
+                    self.lbl_background_service, "color: #5ED4B2; font-size: 11px;"
+                )
                 self.lbl_card_title.setToolTip(f"Status: {status.label}")
             elif status.installed:
-                self.lbl_background_service.setStyleSheet("color: #A8A1BC; font-size: 11px;")
+                _set_stylesheet_cached(
+                    self.lbl_background_service, "color: #A8A1BC; font-size: 11px;"
+                )
                 if self.lbl_card_title.toolTip().startswith("Status: Background service"):
                     self.lbl_card_title.setToolTip("Status: Standby")
             else:
-                self.lbl_background_service.setStyleSheet(
-                    f"color: {ui_theme.WARN}; font-size: 11px;"
+                _set_stylesheet_cached(
+                    self.lbl_background_service,
+                    f"color: {ui_theme.WARN}; font-size: 11px;",
                 )
                 if self.lbl_card_title.toolTip().startswith("Status: Background service"):
                     self.lbl_card_title.setToolTip("Status: Standby")
 
-            self.btn_service_install.setEnabled(
-                bool(not status.installed and service_manager.systemd_available())
-            )
+            systemd_ok = getattr(status, "systemd_available", True)
+            self.btn_service_install.setEnabled(bool(not status.installed and systemd_ok))
             self.btn_service_enable.setEnabled(bool(status.installed and not status.enabled))
             self.btn_service_disable.setEnabled(bool(status.installed and status.enabled))
             self.btn_service_start.setEnabled(bool(status.installed and not status.active))
@@ -7531,9 +7703,9 @@ if HAS_QT:
 
             # Always sync engine controls (volume, mute, aspect, scale) into the GUI
             self._sync_remote_controls(status, audio)
-            self._update_telemetry_cards(status)
 
             if not self._remote or self.streamer.is_running:
+                self._update_telemetry_cards(status)
                 return
 
             if hasattr(self, "lbl_audio_fmt"):
@@ -8017,6 +8189,7 @@ if HAS_QT:
                 tile = MultiviewTile(card, self.stage_grid_host, volume=vol)
                 tile.listenToggled.connect(self._multiview_listen)
                 tile.volumeChanged.connect(self._multiview_volume)
+                tile.volumeCommitted.connect(self._multiview_volume_committed)
                 self._mv_tiles[card["pci"]] = tile
             self._multiview_layout()
             for tile in self._mv_tiles.values():
@@ -8576,12 +8749,22 @@ if HAS_QT:
 
         def _multiview_volume(self, pci: str, percent: int):
             if self._mv_runner is not None:
-                self._mv_runner.set_volume(pci, percent)
-            volumes = load_settings().get("multiview_volumes", {})
-            if not isinstance(volumes, dict):
-                volumes = {}
+                self._audio_worker.set_multiview_volume(self._mv_runner, pci, percent)
+            volumes = dict(self.saved_cfg.get("multiview_volumes") or {})
             volumes[pci] = int(percent)
-            save_settings({"multiview_volumes": volumes})
+            self.saved_cfg["multiview_volumes"] = volumes
+            tile = self._mv_tiles.get(pci)
+            if tile is not None and tile.slider_vol.isSliderDown():
+                self._pending_settings_save["multiview_volumes"] = volumes
+            else:
+                self._schedule_settings_save({"multiview_volumes": volumes})
+
+        def _multiview_volume_committed(self, pci: str, percent: int):
+            volumes = dict(self.saved_cfg.get("multiview_volumes") or {})
+            volumes[pci] = int(percent)
+            self.saved_cfg["multiview_volumes"] = volumes
+            self._pending_settings_save["multiview_volumes"] = volumes
+            self._flush_pending_settings()
 
         def _multiview_poll(self):
             runner = self._mv_runner
@@ -8753,13 +8936,22 @@ if HAS_QT:
             audio_tap_active = bool(
                 self.vfio_mode and hasattr(self, "chk_audio_tap") and self.chk_audio_tap.isChecked()
             )
+            audio_mode = rec_audio or "everlive"
             audio_source = everlive_recorder.resolve_pulse_monitor(
                 audio_tap_active=audio_tap_active,
                 audio_tap_node=AUDIO_TAP_NODE,
-                audio_mode=rec_audio or "everlive",
+                audio_mode=audio_mode,
                 model=self.model,
                 duo_input=int(duo_inp or 0),
+                ensure_links=False,
             )
+            if audio_mode == "everlive" and not audio_tap_active and self.model != MODEL_GC570D:
+                threading.Thread(
+                    target=everlive_recorder.ensure_isolated_audio_links,
+                    args=(AUDIO_TAP_NODE,),
+                    name="hub-rec-audio-links",
+                    daemon=True,
+                ).start()
             out_dir = (
                 self.saved_cfg.get("rec_dir", "").strip()
                 or everlive_recorder.default_recording_dir()
@@ -8810,11 +9002,13 @@ if HAS_QT:
                 pip = self._webcam_recording_overlay(plan)
                 if pip is not None:
                     plan_args["pip"] = pip
+                    plan_args["resolved_encoder"] = plan.encoder
                     plan = everlive_recorder.build_recording_plan(**plan_args)
             mv = self._mv_runner
             stamp = everlive_multi.take_stamp()
             if mv is not None:
                 # One take: every card's file carries the same timestamp.
+                plan_args["resolved_encoder"] = plan.encoder
                 plan = everlive_recorder.build_recording_plan(
                     **plan_args,
                     filename=everlive_multi.take_filename_for(
@@ -8827,8 +9021,10 @@ if HAS_QT:
                     ),
                 )
 
-            ok, msg = self.recorder.start(plan)
+            ok, msg = self.recorder.start(plan, startup_check_s=0.02)
             self._rec_was_active = ok
+            if ok:
+                QTimer.singleShot(250, self._poll_recording_state)
             extra = 0
             if mv is not None and ok:
                 self._multiview_recording_settings()
@@ -9666,10 +9862,30 @@ if HAS_QT:
                 print("[*] HDR setting saved; applies on the next start.")
 
         def on_hdr_exposure_changed(self, value: float):
-            save_settings({"hdr_exposure": float(value)})
-            self.saved_cfg["hdr_exposure"] = float(value)
+            val = float(value)
+            self.saved_cfg["hdr_exposure"] = val
+            if hasattr(self, "slider_hdr_exposure") and self.slider_hdr_exposure.isSliderDown():
+                self._pending_settings_save["hdr_exposure"] = val
+            else:
+                self._schedule_settings_save({"hdr_exposure": val})
             if self._ipc is not None and self._ipc.connected:
-                self._ipc.set_hdr(self.chk_hdr.isChecked(), float(value))
+                self._pending_ipc_hdr = (self.chk_hdr.isChecked(), val)
+                if not self._ipc_hdr_timer.isActive():
+                    self._ipc_hdr_timer.start()
+
+        def _flush_ipc_hdr(self):
+            pending = getattr(self, "_pending_ipc_hdr", None)
+            if pending is not None:
+                self._pending_ipc_hdr = None
+                if self._ipc is not None and self._ipc.connected:
+                    self._ipc.set_hdr(pending[0], pending[1])
+
+        def _on_hdr_slider_released(self):
+            if hasattr(self, "_ipc_hdr_timer"):
+                self._ipc_hdr_timer.stop()
+            self._flush_ipc_hdr()
+            self._pending_settings_save["hdr_exposure"] = float(self.spin_hdr_exposure.value())
+            self._flush_pending_settings()
 
         # -----------------------------------------------------------------
         # Frame generation & CAS
@@ -9753,8 +9969,13 @@ if HAS_QT:
 
         def on_flow_scale_changed(self, value: int):
             self.lbl_flow.setText(f"{value}%")
-            # Live while dragging, persisted once the handle is released.
-            self._apply_framegen(persist=not self.slider_flow.isSliderDown())
+            self.saved_cfg["fg_flow_scale"] = max(0.5, min(1.0, value / 100.0))
+            if self.slider_flow.isSliderDown():
+                return
+            self._apply_framegen(persist=True)
+
+        def _on_flow_slider_released(self):
+            self._apply_framegen(persist=True)
 
         def _set_fg_readiness(
             self,
@@ -10244,24 +10465,27 @@ if HAS_QT:
             if hasattr(self, "lbl_sig_tag"):
                 if active_stream and is_locked:
                     self.lbl_sig_tag.setText("● LOCKED")
-                    self.lbl_sig_tag.setStyleSheet(
+                    _set_stylesheet_cached(
+                        self.lbl_sig_tag,
                         "color: #7FD8C0; background: transparent; "
                         "border: none; padding: 0px; "
-                        "font-size: 13px; font-weight: 800;"
+                        "font-size: 13px; font-weight: 800;",
                     )
                 elif active_stream:
                     self.lbl_sig_tag.setText("● NO SIGNAL")
-                    self.lbl_sig_tag.setStyleSheet(
+                    _set_stylesheet_cached(
+                        self.lbl_sig_tag,
                         "color: #E8B36B; background: transparent; "
                         "border: none; padding: 0px; "
-                        "font-size: 13px; font-weight: 800;"
+                        "font-size: 13px; font-weight: 800;",
                     )
                 else:
                     self.lbl_sig_tag.setText("● STANDBY")
-                    self.lbl_sig_tag.setStyleSheet(
+                    _set_stylesheet_cached(
+                        self.lbl_sig_tag,
                         "color: #9AA0B0; background: transparent; "
                         "border: none; padding: 0px; "
-                        "font-size: 13px; font-weight: 800;"
+                        "font-size: 13px; font-weight: 800;",
                     )
             if hasattr(self, "lbl_kv_route"):
                 want_v4l2 = hasattr(self, "chk_v4l2") and self.chk_v4l2.isChecked()
@@ -10380,9 +10604,10 @@ if HAS_QT:
                         fg_mult = int(getattr(self, "_fg_mult", 2) or 2)
                         base_fps = float(getattr(self, "_fg_present_fps", 0.0) or 0.0) or fps
                         self.lbl_fps_hero.setText(f"{fg_output_fps:.0f}")
-                        self.lbl_fps_hero.setStyleSheet(
+                        _set_stylesheet_cached(
+                            self.lbl_fps_hero,
                             f"color: #FF9EBC; font-family: {ui_theme.MONO_STACK}; "
-                            "font-size: 24px; font-weight: 800; background: transparent; border: none;"
+                            "font-size: 24px; font-weight: 800; background: transparent; border: none;",
                         )
                         if hasattr(self, "lbl_fps_unit"):
                             self.lbl_fps_unit.setText(f"fps ({fg_mult}x from {base_fps:.0f})")
@@ -10391,18 +10616,20 @@ if HAS_QT:
                         )
                     else:
                         self.lbl_fps_hero.setText(f"{fps:.1f}")
-                        self.lbl_fps_hero.setStyleSheet(
+                        _set_stylesheet_cached(
+                            self.lbl_fps_hero,
                             f"color: #7EE8C8; font-family: {ui_theme.MONO_STACK}; "
-                            "font-size: 24px; font-weight: 800; background: transparent; border: none;"
+                            "font-size: 24px; font-weight: 800; background: transparent; border: none;",
                         )
                         if hasattr(self, "lbl_fps_unit"):
                             self.lbl_fps_unit.setText("fps")
                         self.fps_sparkline.push_sample(fps, target=target_fps, accent_hex="#7EE8C8")
                 else:
                     self.lbl_fps_hero.setText("0.0")
-                    self.lbl_fps_hero.setStyleSheet(
+                    _set_stylesheet_cached(
+                        self.lbl_fps_hero,
                         f"color: #FFF6FB; font-family: {ui_theme.MONO_STACK}; "
-                        "font-size: 24px; font-weight: 800; background: transparent; border: none;"
+                        "font-size: 24px; font-weight: 800; background: transparent; border: none;",
                     )
                     if hasattr(self, "lbl_fps_unit"):
                         self.lbl_fps_unit.setText("fps")
@@ -10411,14 +10638,16 @@ if HAS_QT:
             if hasattr(self, "lbl_drops_counter"):
                 self.lbl_drops_counter.setText(f"{drops} drops · {underruns} underrun")
                 if drops > 0 or underruns > 0:
-                    self.lbl_drops_counter.setStyleSheet(
+                    _set_stylesheet_cached(
+                        self.lbl_drops_counter,
                         f"color: #F5C84B; font-family: {ui_theme.MONO_STACK}; "
-                        "font-size: 11px; font-weight: 700; background: transparent; border: none;"
+                        "font-size: 11px; font-weight: 700; background: transparent; border: none;",
                     )
                 else:
-                    self.lbl_drops_counter.setStyleSheet(
+                    _set_stylesheet_cached(
+                        self.lbl_drops_counter,
                         f"color: #ACA5C0; font-family: {ui_theme.MONO_STACK}; "
-                        "font-size: 11px; font-weight: 500; background: transparent; border: none;"
+                        "font-size: 11px; font-weight: 500; background: transparent; border: none;",
                     )
 
             if hasattr(self, "orb_budget"):
@@ -10840,17 +11069,38 @@ if HAS_QT:
 
         def on_volume_changed(self, val: int):
             self.lbl_vol.setText(f"{val}%")
-            save_settings({"volume": val / 100.0})
+            vol_norm = val / 100.0
+            self.saved_cfg["volume"] = vol_norm
+            if hasattr(self, "slider_vol") and self.slider_vol.isSliderDown():
+                self._pending_settings_save["volume"] = vol_norm
+            else:
+                self._schedule_settings_save({"volume": vol_norm})
             if self.muted:
                 return
             if self._ipc is not None and self._ipc.connected:
-                self._ipc.set_volume(val / 100.0)
+                self._pending_ipc_vol = vol_norm
+                if not self._ipc_vol_timer.isActive():
+                    self._ipc_vol_timer.start()
                 return
             if self.duo_mode and self.streamer.is_running:
-                self.streamer.ctl("volume", str(val))
-            set_audio_volume(val)
+                self._audio_worker.set_duo_volume(self.streamer, val)
+            self._audio_worker.set_volume(val)
             if self.vfio_mode:
                 self._vfio_volume_applies = 0
+
+        def _flush_ipc_volume(self):
+            pending = getattr(self, "_pending_ipc_vol", None)
+            if pending is not None:
+                self._pending_ipc_vol = None
+                if self._ipc is not None and self._ipc.connected:
+                    self._ipc.set_volume(pending)
+
+        def _on_volume_slider_released(self):
+            if hasattr(self, "_ipc_vol_timer"):
+                self._ipc_vol_timer.stop()
+            self._flush_ipc_volume()
+            self._pending_settings_save["volume"] = self.slider_vol.value() / 100.0
+            self._flush_pending_settings()
 
         def force_resync(self, *args):
             """Kernel: HPD re-sync. VFIO: restart the userspace engine."""
@@ -11055,10 +11305,10 @@ if HAS_QT:
                     # the first audio period, and the status poll is cheap.
                     if self._vfio_volume_applies < 4:
                         if self.vfio_mode:
-                            set_audio_stream_unity()
+                            self._audio_worker.set_unity()
                         else:
-                            set_audio_volume(self.slider_vol.value())
-                        set_audio_mute(self.muted)
+                            self._audio_worker.set_volume(self.slider_vol.value())
+                        self._audio_worker.set_mute(self.muted)
                         self._vfio_volume_applies += 1
                     self._show_live(info)
                 elif info.get("starting"):
@@ -11174,8 +11424,9 @@ if HAS_QT:
                 self._show_live(info)
             else:
                 self.lbl_pill.setText("○ Standby")
-                self.lbl_pill.setStyleSheet(
-                    "background-color: #1C192C; color: #ACA5C0; border: 1px solid #2A2540;"
+                _set_stylesheet_cached(
+                    self.lbl_pill,
+                    "background-color: #1C192C; color: #ACA5C0; border: 1px solid #2A2540;",
                 )
                 self.lbl_hero_signal.setText("No HDMI Signal")
                 self.lbl_hero_meta.setText(
@@ -11314,6 +11565,9 @@ if HAS_QT:
 
         def _force_quit(self):
             self._switch_pending = None
+            self._flush_pending_settings()
+            if hasattr(self, "_audio_worker"):
+                self._audio_worker.stop()
             if getattr(self, "recorder", None) and self.recorder.is_recording:
                 self.recorder.stop()
             self._release_remote_preview()
@@ -11360,6 +11614,9 @@ if HAS_QT:
                 return
 
             self._ipc_shutdown = True
+            self._flush_pending_settings()
+            if hasattr(self, "_audio_worker"):
+                self._audio_worker.stop()
             if getattr(self, "recorder", None) and self.recorder.is_recording:
                 self.recorder.stop()
             self._multiview_stop()
@@ -11419,9 +11676,34 @@ def _restart_on_card(pci: str):
         print(f"[!] Restart failed ({exc}); start EverLive again to use {pci}.")
 
 
+def _set_stylesheet_cached(widget, css: str) -> None:
+    """Apply QSS only when it changed to avoid redundant style reparses."""
+    if widget.styleSheet() != css:
+        widget.setStyleSheet(css)
+
+
+PERF_BUDGETS: Dict[str, float] = {
+    "app_start_warm_ms": 2000.0,
+    "status_poll_main_thread_ms": 20.0,
+    "recording_start_cached_ms": 300.0,
+    "slider_drag_frame_budget_ms": 16.67,
+    "slider_drag_max_dropped_frames": 0.0,
+}
+
+
 def _hub_debug_enabled() -> bool:
     """Return True when Hub debug diagnostics are enabled via EVERLIVE_DEBUG."""
     return os.environ.get("EVERLIVE_DEBUG", "").strip().lower() in ("1", "true", "yes")
+
+
+def _watchdog_threshold_ms(default: float = 50.0) -> float:
+    raw = os.environ.get("EVERLIVE_WATCHDOG_MS", "").strip()
+    if not raw:
+        return default
+    try:
+        return max(5.0, float(raw))
+    except ValueError:
+        return default
 
 
 class MainThreadWatchdog:
@@ -11437,6 +11719,26 @@ class MainThreadWatchdog:
         self._stop_event = threading.Event()
         self._on_stall = on_stall
         self._thread: Optional[threading.Thread] = None
+        self.stall_count: int = 0
+        self.max_stall_ms: float = 0.0
+        self.stalls: List[Tuple[float, str]] = []
+
+    def reset_stats(self) -> None:
+        with self._lock:
+            self.stall_count = 0
+            self.max_stall_ms = 0.0
+            self.stalls.clear()
+            self._last_beat = time.monotonic()
+            self._stalled = False
+
+    def summary(self) -> Dict[str, object]:
+        with self._lock:
+            return {
+                "threshold_ms": round(self.threshold_s * 1000.0, 2),
+                "stall_count": self.stall_count,
+                "max_stall_ms": round(self.max_stall_ms, 2),
+                "stalls": list(self.stalls),
+            }
 
     def beat(self) -> None:
         with self._lock:
@@ -11460,8 +11762,13 @@ class MainThreadWatchdog:
             if elapsed <= self.threshold_s or self._stalled:
                 return False
             self._stalled = True
-        callsite = self._format_callsite()
-        elapsed_ms = elapsed * 1000.0
+            elapsed_ms = elapsed * 1000.0
+            self.stall_count += 1
+            if elapsed_ms > self.max_stall_ms:
+                self.max_stall_ms = elapsed_ms
+            callsite = self._format_callsite()
+            if len(self.stalls) < 200:
+                self.stalls.append((round(elapsed_ms, 2), callsite))
         if self._on_stall is not None:
             self._on_stall(elapsed_ms, callsite)
         else:
@@ -11492,13 +11799,17 @@ class MainThreadWatchdog:
         self._thread = None
 
 
-def install_main_thread_watchdog(app) -> Optional[MainThreadWatchdog]:
+def install_main_thread_watchdog(
+    app, threshold_ms: Optional[float] = None
+) -> Optional[MainThreadWatchdog]:
     """Attach the main-thread stall watchdog when EVERLIVE_DEBUG=1 is set."""
     if not _hub_debug_enabled() or not HAS_QT or app is None:
         return None
-    watchdog = MainThreadWatchdog(threshold_ms=50.0, poll_interval_s=0.015)
+    eff_ms = _watchdog_threshold_ms() if threshold_ms is None else max(5.0, float(threshold_ms))
+    poll_s = min(0.015, max(0.002, eff_ms / 3000.0))
+    watchdog = MainThreadWatchdog(threshold_ms=eff_ms, poll_interval_s=poll_s)
     timer = QTimer(app)
-    timer.setInterval(15)
+    timer.setInterval(max(4, min(15, int(eff_ms // 3))))
     timer.timeout.connect(watchdog.beat)
 
     def _cleanup() -> None:

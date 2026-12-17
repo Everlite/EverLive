@@ -17,7 +17,7 @@ import stat
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional, Sequence, Tuple
+from typing import Dict, Optional, Sequence, Tuple
 
 
 UNIT_NAME = "everlive.service"
@@ -62,6 +62,7 @@ class ServiceStatus:
     unit_path: str = ""
     service_path: str = ""
     detail: str = ""
+    systemd_available: bool = True
 
     @property
     def label(self) -> str:
@@ -118,12 +119,7 @@ def _user_unit_path() -> Path:
     return USER_UNIT_DIR / UNIT_NAME
 
 
-def unit_fragment_path() -> str:
-    out = _run(["systemctl", "--user", "show", "-p", "FragmentPath", UNIT_NAME], timeout=2.0)
-    if out is not None and out.returncode == 0:
-        for line in out.stdout.splitlines():
-            if line.startswith("FragmentPath="):
-                return line.split("=", 1)[1].strip()
+def _local_unit_fragment_path() -> str:
     for candidate in (
         _user_unit_path(),
         Path("/usr/local/lib/systemd/user") / UNIT_NAME,
@@ -132,6 +128,41 @@ def unit_fragment_path() -> str:
         if candidate.is_file():
             return str(candidate)
     return ""
+
+
+def _unit_properties(unit: str = UNIT_NAME) -> Optional[Dict[str, str]]:
+    out = _run(
+        [
+            "systemctl",
+            "--user",
+            "show",
+            "-p",
+            "FragmentPath",
+            "-p",
+            "UnitFileState",
+            "-p",
+            "ActiveState",
+            unit,
+        ],
+        timeout=2.0,
+    )
+    if out is None or out.returncode != 0:
+        return None
+    props: Dict[str, str] = {}
+    for line in out.stdout.splitlines():
+        if "=" in line:
+            key, val = line.split("=", 1)
+            props[key.strip()] = val.strip()
+    return props
+
+
+def unit_fragment_path() -> str:
+    out = _run(["systemctl", "--user", "show", "-p", "FragmentPath", UNIT_NAME], timeout=2.0)
+    if out is not None and out.returncode == 0:
+        for line in out.stdout.splitlines():
+            if line.startswith("FragmentPath="):
+                return line.split("=", 1)[1].strip()
+    return _local_unit_fragment_path()
 
 
 def _is_enabled(unit: str = UNIT_NAME) -> bool:
@@ -145,21 +176,52 @@ def _is_active(unit: str = UNIT_NAME) -> bool:
 
 
 def status() -> ServiceStatus:
-    fragment = unit_fragment_path()
+    props = _unit_properties()
+    if props is not None:
+        systemd_ok = True
+        fragment = props.get("FragmentPath", "") or _local_unit_fragment_path()
+        if "UnitFileState" in props:
+            enabled = props["UnitFileState"] in (
+                "enabled",
+                "enabled-runtime",
+                "linked",
+                "linked-runtime",
+                "alias",
+                "static",
+                "indirect",
+                "generated",
+            )
+        else:
+            enabled = _is_enabled()
+        if "ActiveState" in props:
+            active = props["ActiveState"] in ("active", "reloading")
+        else:
+            active = _is_active()
+    else:
+        fragment = _local_unit_fragment_path()
+        systemd_ok = systemd_available()
+        if systemd_ok:
+            enabled = _is_enabled()
+            active = _is_active()
+        else:
+            enabled = False
+            active = False
+
     service = find_service_script() or ""
-    installed = bool(fragment) or _is_enabled() or _is_active()
+    installed = bool(fragment) or enabled or active
     detail = ""
-    if not systemd_available():
+    if not systemd_ok:
         detail = "systemd user session unavailable"
     elif not installed:
         detail = "Install the background service to keep OBS fed after the Hub closes."
     return ServiceStatus(
         installed=installed,
-        enabled=_is_enabled(),
-        active=_is_active(),
+        enabled=enabled,
+        active=active,
         unit_path=fragment,
         service_path=service,
         detail=detail,
+        systemd_available=systemd_ok,
     )
 
 

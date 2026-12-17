@@ -92,7 +92,7 @@ L := $(DESTDIR)$(EVERLIVE_LIBDIR)
 
 .PHONY: all core gc573 gc570d hwsuhd cam test check asan tsan coverage fuzz \
 	fuzz-build clean osd-theme lint lint-c lint-analyzer lint-tidy lint-shell \
-	lint-python release-check abi-check
+	lint-python release-check abi-check bench
 
 all: core gc573 gc570d cam
 
@@ -198,6 +198,9 @@ release-check:
 
 abi-check: all hwsuhd
 	$(PYTHON) tools/check_abi.py
+
+bench:
+	$(PYTHON) tools/qa/perf_bench.py --offscreen --check --markdown
 
 
 asan:

@@ -20,7 +20,7 @@ Update these tracked files for a new release:
 - [ ] `packaging/arch/everlive/PKGBUILD` (`pkgver=X.Y.Z`)
 - [ ] `tools/opengc573-userd/README.md` (example `status.get` JSON response)
 - [ ] `docs/ADDING_A_NEW_CARD.md` (example `status.get` JSON response)
-- [ ] `CHANGELOG.md`: move `## [Unreleased]` entries into `## [X.Y.Z] - YYYY-MM-DD`, add any missing PR summaries since the previous tag, and keep an empty `## [Unreleased]` section at the top.
+- [ ] `CHANGELOG.md`: move `## [Unreleased]` entries into `## [X.Y.Z] - YYYY-MM-DD`, add any missing PR summaries since the previous tag, publish updated `make bench` performance budget numbers when they change, and keep an empty `## [Unreleased]` section at the top.
 
 Verify everything matches before committing:
 
@@ -49,6 +49,7 @@ Run locally (and confirm green on GitHub Actions CI for `dev`):
   ```
 - [ ] **C unit tests:** `make -C tests clean test`
 - [ ] **Python unit tests:** `python3 -m unittest discover -s tools/everlive/tests -v`
+- [ ] **Performance budgets (P6-7):** `make bench` (`python3 tools/qa/perf_bench.py --offscreen --check --markdown`)
 - [ ] **Fuzz corpus replay:** `make -C tests fuzz-regressions`
 - [ ] **Sanitizers (ASan/UBSan + TSan):**
   ```bash
