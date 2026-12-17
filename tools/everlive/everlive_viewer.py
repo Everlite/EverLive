@@ -5006,9 +5006,10 @@ if HAS_QT:
                 return row
 
             self.inspector_tabbar = SegmentedControl(
-                [("Video && Audio", 0), ("Capture", 1), ("System", 2)],
+                [("Video", 0), ("Capture", 1), ("Integrations", 2), ("System", 3)],
                 button_height=36,
                 object_name="inspectorTabbar",
+                equal_widths=False,
             )
             self.inspector_tabbar.setFixedHeight(ui_theme.CONTROL_H)
             dock_layout.addWidget(self.inspector_tabbar)
@@ -5019,12 +5020,14 @@ if HAS_QT:
 
             tab_video, lay_video = _make_tab_page()
             tab_rec, lay_rec = _make_tab_page()
+            tab_integrations, lay_integrations = _make_tab_page()
             tab_app, lay_app = _make_tab_page()
 
             self.inspector_tabs.addWidget(tab_video)
             self.inspector_tabs.addWidget(tab_rec)
+            self.inspector_tabs.addWidget(tab_integrations)
             self.inspector_tabs.addWidget(tab_app)
-            self.inspector_tabbar.currentIndexChanged.connect(self.inspector_tabs.setCurrentIndex)
+            self.inspector_tabbar.currentIndexChanged.connect(self._on_inspector_tab_changed)
             # --- Pinned EDID & Handshake footer (always visible) ---
             card_edid, grid_edid = _section("EDID & HANDSHAKE", "#38BDF8")
             card_edid.setObjectName("edidCard")
@@ -5810,9 +5813,123 @@ if HAS_QT:
 
             lay_rec.addWidget(card_cam_ctrl)
             self._refresh_camera_controls()
+            lay_rec.addStretch(1)
 
-            # --- OBS & Capture Routing Card ---
-            card_obs, grid_obs = _section("OBS & CAPTURE ROUTING", "#5ED4B2")
+            # =============================================================
+            # INTEGRATIONS TAB: OBS, VIRTUAL CAMERA, PRELOAD & AUDIO ROUTING
+            # =============================================================
+            self.btn_int_refresh = IconButton(
+                "rotate",
+                "Re-check OBS, virtual camera, preload and audio routing status",
+                size=24,
+                icon_size=12,
+            )
+            self.btn_int_refresh.clicked.connect(
+                lambda: self._refresh_integrations_view(probe_audio=True)
+            )
+            card_int_status, grid_int_status = _section(
+                "INTEGRATIONS STATUS", "#5ED4B2", self.btn_int_refresh
+            )
+            grid_int_status.setColumnStretch(0, 1)
+            self._integration_rows = {}
+            for row_idx, (key, title) in enumerate(
+                (
+                    ("obs", "OBS Studio"),
+                    ("preload", "Preload Camera"),
+                    ("loopback", "V4L2 Loopback"),
+                    ("audio_tap", "Audio Routing"),
+                )
+            ):
+                int_row = QFrame()
+                int_row.setObjectName("integrationRow")
+                int_lay = QHBoxLayout(int_row)
+                int_lay.setContentsMargins(10, 8, 10, 8)
+                int_lay.setSpacing(8)
+
+                text_col = QVBoxLayout()
+                text_col.setContentsMargins(0, 0, 0, 0)
+                text_col.setSpacing(2)
+                lbl_name = QLabel(title)
+                lbl_name.setObjectName("integrationName")
+                lbl_detail = QLabel("Checking…")
+                lbl_detail.setObjectName("hintText")
+                lbl_detail.setWordWrap(True)
+                text_col.addWidget(lbl_name)
+                text_col.addWidget(lbl_detail)
+                int_lay.addLayout(text_col, 1)
+
+                chip = StatusChip("Checking", "idle", height=24)
+                int_lay.addWidget(chip, 0, Qt.AlignVCenter)
+                grid_int_status.addWidget(int_row, row_idx, 0)
+                self._integration_rows[key] = (lbl_detail, chip)
+            lay_integrations.addWidget(card_int_status)
+
+            # --- OBS Studio Setup Card ---
+            card_obs_setup, grid_obs_setup = _section("OBS STUDIO SETUP", "#38BDF8")
+            grid_obs_setup.setColumnStretch(0, 1)
+
+            self.lbl_obs_detected = _hint("Checking OBS installation…")
+            grid_obs_setup.addWidget(self.lbl_obs_detected, 0, 0)
+
+            self.lbl_obs_path_preload_title = QLabel("1. Preload Virtual Camera")
+            self.lbl_obs_path_preload_title.setObjectName("pathTitle")
+            self.lbl_obs_path_preload_title.setWordWrap(True)
+            grid_obs_setup.addWidget(self.lbl_obs_path_preload_title, 1, 0)
+
+            self.lbl_obs_path_preload_desc = _hint("")
+            grid_obs_setup.addWidget(self.lbl_obs_path_preload_desc, 2, 0)
+
+            self.lbl_obs_path_loopback_title = QLabel("2. V4L2 Loopback")
+            self.lbl_obs_path_loopback_title.setObjectName("pathTitle")
+            self.lbl_obs_path_loopback_title.setWordWrap(True)
+            grid_obs_setup.addWidget(self.lbl_obs_path_loopback_title, 3, 0)
+
+            self.lbl_obs_path_loopback_desc = _hint("")
+            grid_obs_setup.addWidget(self.lbl_obs_path_loopback_desc, 4, 0)
+
+            self.txt_obs_snippet = QTextEdit()
+            self.txt_obs_snippet.setObjectName("setupSnippet")
+            self.txt_obs_snippet.setReadOnly(True)
+            self.txt_obs_snippet.setLineWrapMode(QTextEdit.NoWrap)
+            self.txt_obs_snippet.setFixedHeight(104)
+            grid_obs_setup.addWidget(self.txt_obs_snippet, 5, 0)
+
+            self.btn_copy_obs_snippet = QPushButton("Copy OBS Setup Snippet")
+            self.btn_copy_obs_snippet.setObjectName("btnGhost")
+            self.btn_copy_obs_snippet.setCursor(Qt.PointingHandCursor)
+            self.btn_copy_obs_snippet.setFixedHeight(ui_theme.BUTTON_H)
+            self.btn_copy_obs_snippet.clicked.connect(self._copy_obs_snippet)
+            grid_obs_setup.addWidget(self.btn_copy_obs_snippet, 6, 0)
+
+            obs_links_row = QHBoxLayout()
+            obs_links_row.setContentsMargins(0, 0, 0, 0)
+            obs_links_row.setSpacing(6)
+            self.btn_obs_guide = QPushButton("docs/OBS.md")
+            self.btn_obs_guide.setObjectName("btnGhost")
+            self.btn_obs_guide.setCursor(Qt.PointingHandCursor)
+            self.btn_obs_guide.setFixedHeight(ui_theme.BUTTON_H)
+            self.btn_obs_guide.setToolTip("Open docs/OBS.md for full OBS and PiP workflows.")
+            self.btn_obs_guide.clicked.connect(
+                lambda: QDesktopServices.openUrl(QUrl(app_integrations.OBS_GUIDE_URL))
+            )
+            obs_links_row.addWidget(self.btn_obs_guide, 1)
+
+            self.btn_obs_troubleshooting = QPushButton("Troubleshooting")
+            self.btn_obs_troubleshooting.setObjectName("btnGhost")
+            self.btn_obs_troubleshooting.setCursor(Qt.PointingHandCursor)
+            self.btn_obs_troubleshooting.setFixedHeight(ui_theme.BUTTON_H)
+            self.btn_obs_troubleshooting.setToolTip(
+                "Open docs/TROUBLESHOOTING.md (OBS black screen & preload troubleshooting)."
+            )
+            self.btn_obs_troubleshooting.clicked.connect(
+                lambda: QDesktopServices.openUrl(QUrl(app_integrations.OBS_TROUBLESHOOTING_URL))
+            )
+            obs_links_row.addWidget(self.btn_obs_troubleshooting, 1)
+            grid_obs_setup.addLayout(obs_links_row, 7, 0)
+            lay_integrations.addWidget(card_obs_setup)
+
+            # --- Virtual Camera & Audio Routing Card ---
+            card_obs, grid_obs = _section("VIRTUAL CAMERA & AUDIO ROUTING", "#5ED4B2")
             grid_obs.setColumnStretch(0, 1)
 
             self.chk_audio_tap = QCheckBox("Virtual Audio Track (PipeWire)")
@@ -5822,37 +5939,19 @@ if HAS_QT:
                 "'Monitor of EverLive Capture Audio' as its own audio source."
             )
             self.chk_audio_tap.setChecked(bool(self.saved_cfg.get("audio_tap", False)))
-            self.chk_audio_tap.toggled.connect(lambda val: save_settings({"audio_tap": val}))
+            self.chk_audio_tap.toggled.connect(self._on_audio_tap_toggled)
             if not self.vfio_mode:
                 self.chk_audio_tap.setChecked(False)
                 self.chk_audio_tap.setEnabled(False)
             grid_obs.addWidget(_toggle(self.chk_audio_tap), 0, 0)
 
-            has_loopback_node = os.path.exists(V4L2_DEFAULT_DEVICE)
+            v4l2_nodes = tuple(getattr(self.card_profile, "v4l2_nodes", ()) or ())
+            has_loopback_node = bool(v4l2_nodes) and any(os.path.exists(n) for n in v4l2_nodes)
             self.chk_v4l2 = QCheckBox("Legacy V4L2 Loopback")
             self.chk_v4l2.setChecked(
                 bool(self.saved_cfg.get("v4l2_loopback", False) and has_loopback_node)
             )
             self.chk_v4l2.toggled.connect(self.on_v4l2_toggled)
-            preload_lib = self.card_profile.preload_library or "userspace SHM"
-            if self.vfio_mode:
-                if has_loopback_node:
-                    self.chk_v4l2.setToolTip(
-                        f"Optional system-wide v4l2loopback node ({V4L2_DEFAULT_DEVICE}) for OBS/Discord/browsers. "
-                        f"Module-free PipeWire & SHM ({preload_lib}) are always active."
-                    )
-                else:
-                    self.chk_v4l2.setEnabled(False)
-                    self.chk_v4l2.setToolTip(
-                        f"{V4L2_DEFAULT_DEVICE} is not loaded (module-free mode). "
-                        f"Use PipeWire capture or LD_PRELOAD={preload_lib} for OBS/Discord."
-                    )
-            else:
-                self.chk_v4l2.setChecked(False)
-                self.chk_v4l2.setEnabled(False)
-                self.chk_v4l2.setToolTip(
-                    "Virtual camera output requires the userspace VFIO engine."
-                )
             row_v4l2 = _toggle(self.chk_v4l2)
             v4l2_row = QHBoxLayout()
             v4l2_row.setContentsMargins(0, 0, 0, 0)
@@ -5867,19 +5966,45 @@ if HAS_QT:
             )
             v4l2_row.addWidget(lbl_v4l2_obsolete, 0, Qt.AlignVCenter)
             grid_obs.addLayout(v4l2_row, 1, 0)
-            note = QLabel()
-            note.setObjectName("hintText")
-            note.setWordWrap(True)
-            note.setText(
-                "GC553G2 exposes a native USB UVC camera — add its "
-                "/dev/videoX device directly in OBS / Discord (no "
-                "v4l2loopback or LD_PRELOAD needed)."
-                if self.uvc_mode
-                else "PipeWire video & DMA-BUF Zero-Copy are always active without kernel modules."
+
+            self.lbl_routing_note = _hint("")
+            grid_obs.addWidget(self.lbl_routing_note, 2, 0)
+            lay_integrations.addWidget(card_obs)
+
+            # --- Preload App Launchers Card ---
+            card_camera, grid_camera = _section("PRELOAD APP LAUNCHERS", "#5ED4B2")
+            grid_camera.setColumnStretch(0, 1)
+            self._card_preload_launchers = card_camera
+
+            self.lbl_preload_launcher_summary = _hint(
+                "Create separate per-app launchers for OBS, Discord and "
+                "browsers, or run the installer with --with-preload. Each "
+                "shortcut sets LD_PRELOAD for one process; session-wide "
+                "LD_PRELOAD is never used."
             )
-            grid_obs.addWidget(note, 2, 0)
-            lay_rec.addWidget(card_obs)
-            lay_rec.addStretch(1)
+            grid_camera.addWidget(self.lbl_preload_launcher_summary, 0, 0)
+
+            self.btn_obs_quick_shortcut = QPushButton("Create OBS Shortcut")
+            self.btn_obs_quick_shortcut.setObjectName("btnGhost")
+            self.btn_obs_quick_shortcut.setCursor(Qt.PointingHandCursor)
+            self.btn_obs_quick_shortcut.setFixedHeight(ui_theme.BUTTON_H)
+            self.btn_obs_quick_shortcut.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            self.btn_obs_quick_shortcut.clicked.connect(self._create_obs_shortcut)
+            grid_camera.addWidget(self.btn_obs_quick_shortcut, 1, 0)
+
+            self.btn_app_shortcuts = QPushButton("Manage App Shortcuts…")
+            self.btn_app_shortcuts.setObjectName("btnGhost")
+            self.btn_app_shortcuts.setCursor(Qt.PointingHandCursor)
+            self.btn_app_shortcuts.setFixedHeight(ui_theme.BUTTON_H)
+            self.btn_app_shortcuts.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            self.btn_app_shortcuts.setToolTip(
+                "Create reversible OBS/Discord/browser launchers that use the "
+                "module-free virtual camera."
+            )
+            self.btn_app_shortcuts.clicked.connect(self._open_app_shortcuts)
+            grid_camera.addWidget(self.btn_app_shortcuts, 2, 0)
+            lay_integrations.addWidget(card_camera)
+            lay_integrations.addStretch(1)
 
             # =============================================================
             # SYSTEM TAB: HARDWARE, APP BEHAVIOR & KEYBOARD SHORTCUTS
@@ -6066,33 +6191,6 @@ if HAS_QT:
                     "mouse cursor in the game window (Tab/'o' toggles at runtime)."
                 )
             lay_app.addWidget(card_app)
-
-            # --- Reversible per-app LD_PRELOAD camera shortcuts -----------
-            card_camera, grid_camera = _section("APP CAMERA SHORTCUTS", "#5ED4B2")
-            grid_camera.setColumnStretch(0, 1)
-
-            self.app_camera_note = _hint(
-                "Create separate per-app launchers for OBS, Discord and "
-                "browsers, or run the installer with --with-preload. Each "
-                "shortcut sets LD_PRELOAD for one process; session-wide "
-                "LD_PRELOAD is never used."
-            )
-            grid_camera.addWidget(self.app_camera_note, 0, 0)
-
-            self.btn_app_shortcuts = QPushButton("App Camera Shortcuts…")
-            self.btn_app_shortcuts.setObjectName("btnGhost")
-            self.btn_app_shortcuts.setCursor(Qt.PointingHandCursor)
-            self.btn_app_shortcuts.setFixedHeight(ui_theme.BUTTON_H)
-            self.btn_app_shortcuts.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-            self.btn_app_shortcuts.setToolTip(
-                "Create reversible OBS/Discord/browser launchers that use the "
-                "module-free virtual camera."
-            )
-            self.btn_app_shortcuts.clicked.connect(self._open_app_shortcuts)
-            grid_camera.addWidget(self.btn_app_shortcuts, 1, 0)
-            if self.uvc_mode:
-                card_camera.setVisible(False)
-            lay_app.addWidget(card_camera)
 
             # --- Background capture service ---------------------------------
             card_integrations, grid_int = _section("BACKGROUND SERVICE", "#5ED4B2")
@@ -7253,9 +7351,177 @@ if HAS_QT:
             lay.addWidget(close, 0, Qt.AlignRight)
             dialog.exec()
 
+        def _on_inspector_tab_changed(self, index: int):
+            self.inspector_tabs.setCurrentIndex(index)
+            if index == 2:
+                self._refresh_integrations_view(probe_audio=True)
+
+        def _on_audio_tap_toggled(self, val: bool):
+            save_settings({"audio_tap": bool(val)})
+            self._refresh_integrations_view(probe_audio=False)
+
+        def _copy_obs_snippet(self):
+            plan = getattr(self, "_obs_setup_plan", None)
+            text = plan.snippet if plan is not None else self.txt_obs_snippet.toPlainText()
+            if not text:
+                return
+            QApplication.clipboard().setText(text)
+            self._set_vfio_notice(
+                "OBS Setup", "Copied OBS setup snippet to the clipboard.", seconds=4.0
+            )
+
+        def _create_obs_shortcut(self):
+            plan = getattr(self, "_obs_setup_plan", None)
+            if plan is None:
+                self._refresh_integrations_view(probe_audio=False)
+                plan = getattr(self, "_obs_setup_plan", None)
+            if plan is None or not plan.obs.entry or not plan.preload_library_path:
+                self._set_vfio_notice(
+                    "OBS Shortcut",
+                    "Native OBS desktop entry or preload library not found.",
+                    seconds=5.0,
+                )
+                return
+            _ok, message = app_integrations.create_launcher(
+                plan.obs.entry, plan.preload_library_path
+            )
+            self._set_vfio_notice("OBS Shortcut", message, seconds=5.0)
+            self._refresh_integrations_view(probe_audio=False)
+
+        def _refresh_integrations_view(self, probe_audio: bool = True):
+            if not hasattr(self, "_integration_rows"):
+                return
+            if probe_audio and self.vfio_mode:
+                sink_present = app_integrations.probe_audio_tap_sink(AUDIO_TAP_NODE)
+                self._cached_audio_tap_sink = sink_present
+            else:
+                sink_present = getattr(self, "_cached_audio_tap_sink", None)
+
+            plan = app_integrations.build_obs_setup_plan(
+                self.card_profile,
+                v4l2_enabled=hasattr(self, "chk_v4l2") and self.chk_v4l2.isChecked(),
+                audio_tap_enabled=(
+                    hasattr(self, "chk_audio_tap") and self.chk_audio_tap.isChecked()
+                ),
+                audio_tap_node=AUDIO_TAP_NODE,
+                audio_tap_sink_present=sink_present,
+                vfio_mode=self.vfio_mode,
+            )
+            self._obs_setup_plan = plan
+
+            for st in plan.statuses:
+                pair = self._integration_rows.get(st.key)
+                if pair is None:
+                    continue
+                lbl_detail, chip = pair
+                lbl_detail.setText(st.detail)
+                chip.set_state(st.state, st.tone)
+
+            obs_status = plan.obs.status_label
+            if plan.recommended_path == "uvc":
+                rec_text = "Recommended: Direct USB UVC camera in OBS"
+            elif plan.recommended_path == "loopback":
+                rec_text = "Recommended: V4L2 Loopback (OBS is sandboxed or loopback active)"
+            else:
+                rec_text = "Recommended: Preload Virtual Camera (module-free)"
+            self.lbl_obs_detected.setText(
+                f"Card: {plan.card_name} · OBS: {obs_status} · {rec_text}"
+            )
+            self.lbl_obs_path_preload_title.setText(plan.preload_title)
+            self.lbl_obs_path_preload_desc.setText(plan.preload_summary)
+            self.lbl_obs_path_loopback_title.setText(plan.loopback_title)
+            self.lbl_obs_path_loopback_desc.setText(plan.loopback_summary)
+            self.txt_obs_snippet.setPlainText(plan.snippet)
+
+            preload_lib = self.card_profile.preload_library or "userspace SHM"
+            v4l2_nodes = self._v4l2_nodes()
+            v4l2_nodes_str = ", ".join(v4l2_nodes) or V4L2_DEFAULT_DEVICE
+            has_loopback = bool(v4l2_nodes) and any(os.path.exists(n) for n in v4l2_nodes)
+
+            if hasattr(self, "btn_studio"):
+                if self.vfio_mode:
+                    self.btn_studio.setToolTip(
+                        "Runs the userspace engine headless and publishes native video & audio "
+                        f"to PipeWire, Userspace SHM ({preload_lib}), and optional V4L2 "
+                        f"({v4l2_nodes_str}) for OBS/Discord."
+                    )
+                else:
+                    self.btn_studio.setToolTip(
+                        "Studio / headless mode requires the userspace VFIO engine."
+                    )
+
+            if hasattr(self, "chk_v4l2"):
+                if self.vfio_mode:
+                    if has_loopback:
+                        self.chk_v4l2.setEnabled(True)
+                        self.chk_v4l2.setToolTip(
+                            f"Optional system-wide v4l2loopback ({v4l2_nodes_str}) for "
+                            f"OBS/Discord/browsers. Module-free PipeWire & SHM "
+                            f"({preload_lib}) are always active."
+                        )
+                    else:
+                        self.chk_v4l2.setEnabled(False)
+                        self.chk_v4l2.setToolTip(
+                            f"{v4l2_nodes_str} is not loaded (module-free mode). "
+                            f"Use PipeWire capture or LD_PRELOAD={preload_lib} for OBS/Discord."
+                        )
+                else:
+                    self.chk_v4l2.setEnabled(False)
+                    self.chk_v4l2.setToolTip(
+                        "Virtual camera output requires the userspace VFIO engine."
+                    )
+
+            if hasattr(self, "chk_audio_tap"):
+                self.chk_audio_tap.setEnabled(self.vfio_mode)
+                self.chk_audio_tap.setToolTip(
+                    "Publishes the mixed HDMI audio (L-PCM and decoded AC-3/DTS) "
+                    f"to the PipeWire sink '{AUDIO_TAP_NODE}'. In OBS add "
+                    "'Monitor of EverLive Capture Audio' as its own audio source."
+                    if self.vfio_mode
+                    else "Isolated PipeWire audio routing requires the userspace VFIO engine."
+                )
+
+            if hasattr(self, "lbl_routing_note"):
+                if self.card_profile.is_uvc:
+                    self.lbl_routing_note.setText(
+                        f"{self.card_profile.display_name} exposes a native USB UVC camera — "
+                        "add its /dev/videoX device directly in OBS / Discord (no "
+                        "v4l2loopback or LD_PRELOAD needed)."
+                    )
+                else:
+                    preload_nodes = ", ".join(self.card_profile.preload_nodes) or "none"
+                    self.lbl_routing_note.setText(
+                        f"PipeWire video & DMA-BUF Zero-Copy are always active. "
+                        f"Preload ({preload_lib}): {preload_nodes} · "
+                        f"Loopback: {v4l2_nodes_str}."
+                    )
+
+            if hasattr(self, "_card_preload_launchers"):
+                self._card_preload_launchers.setVisible(not self.card_profile.is_uvc)
+            if hasattr(self, "lbl_preload_launcher_summary"):
+                nodes = ", ".join(self.card_profile.preload_nodes) or "none"
+                self.lbl_preload_launcher_summary.setText(
+                    f"{plan.launcher_summary}. Preload node(s): {nodes}."
+                )
+            if hasattr(self, "btn_obs_quick_shortcut"):
+                can_quick_obs = (
+                    not self.card_profile.is_uvc
+                    and plan.obs.installed
+                    and not plan.obs.sandboxed
+                    and plan.obs.entry is not None
+                    and bool(plan.preload_library_path)
+                )
+                self.btn_obs_quick_shortcut.setVisible(can_quick_obs)
+                self.btn_obs_quick_shortcut.setText(
+                    "Recreate OBS Shortcut"
+                    if plan.obs.launcher_installed
+                    else "Create OBS Shortcut"
+                )
+
         def _open_app_shortcuts(self):
             dialog = CameraLauncherDialog(self.card_profile, self)
             dialog.exec()
+            self._refresh_integrations_view(probe_audio=False)
 
         SHORTCUT_ROWS = HUB_SHORTCUTS
         ENGINE_SHORTCUT_ROWS = ENGINE_SHORTCUTS
@@ -9507,6 +9773,7 @@ if HAS_QT:
                 self.chk_service_audio_tap.setToolTip(tap_tip)
 
             self._update_vdev_label()
+            self._refresh_integrations_view(probe_audio=False)
             self._apply_responsive_chrome()
 
         def _card_has_hdr(self) -> bool:
@@ -9524,6 +9791,10 @@ if HAS_QT:
             if not self._card_has_edid():
                 return first
             return f"{first} · EDID: {self._edid_profile_label()}"
+
+        def _v4l2_nodes(self) -> Tuple[str, ...]:
+            nodes = getattr(self.card_profile, "v4l2_nodes", ()) or ()
+            return tuple(nodes) if nodes else (V4L2_DEFAULT_DEVICE,)
 
         def _preload_node(self) -> str:
             nodes = getattr(self.card_profile, "preload_nodes", ()) or ()
@@ -9813,13 +10084,15 @@ if HAS_QT:
             self.saved_cfg["v4l2_loopback"] = bool(enabled)
 
             if self._ipc is None or not self._ipc.connected:
+                self._refresh_integrations_view(probe_audio=False)
                 return  # applied by the next start
 
-            if enabled and not os.path.exists(V4L2_DEFAULT_DEVICE):
+            v4l2_dev = self._v4l2_nodes()[0]
+            if enabled and not os.path.exists(v4l2_dev):
                 preload_lib = self.card_profile.preload_library or "userspace SHM"
                 self._set_vfio_notice(
                     "Loopback Node Absent",
-                    f"{V4L2_DEFAULT_DEVICE} not found. PipeWire and Userspace SHM ({preload_lib}) are already active module-free.",
+                    f"{v4l2_dev} not found. PipeWire and Userspace SHM ({preload_lib}) are already active module-free.",
                     seconds=6.0,
                 )
                 self.chk_v4l2.blockSignals(True)
@@ -9827,16 +10100,13 @@ if HAS_QT:
                 self.chk_v4l2.blockSignals(False)
                 save_settings({"v4l2_loopback": False})
                 self.saved_cfg["v4l2_loopback"] = False
+                self._refresh_integrations_view(probe_audio=False)
                 return
 
-            if self._ipc.set_v4l2(bool(enabled), V4L2_DEFAULT_DEVICE):
+            if self._ipc.set_v4l2(bool(enabled), v4l2_dev):
                 self._set_vfio_notice(
                     "Virtual Camera",
-                    (
-                        f"Dynamically attached to {V4L2_DEFAULT_DEVICE}"
-                        if enabled
-                        else "Dynamically detached"
-                    ),
+                    (f"Dynamically attached to {v4l2_dev}" if enabled else "Dynamically detached"),
                     seconds=5.0,
                 )
                 print(f"[*] Virtual Camera {'attached' if enabled else 'detached'} live")
@@ -9846,6 +10116,7 @@ if HAS_QT:
                     "Live switch refused; it applies on the next start",
                     seconds=8.0,
                 )
+            self._refresh_integrations_view(probe_audio=False)
 
         def on_hdr_toggled(self, enabled: bool):
             save_settings({"hdr_tonemap": bool(enabled)})

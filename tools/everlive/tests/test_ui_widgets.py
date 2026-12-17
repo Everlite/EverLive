@@ -236,6 +236,35 @@ class WidgetTests(unittest.TestCase):
         self.assertEqual(label.text(), text)
         self.assertFalse(label.grab().isNull())  # paints the shortened text
 
+    def test_toggle_row_propagates_tooltip_changes(self):
+        from PySide6.QtWidgets import QCheckBox
+
+        checkbox = QCheckBox("Loopback")
+        checkbox.setToolTip("Initial tip")
+        row = ui_widgets.ToggleRow("Loopback", checkbox=checkbox)
+        self.assertEqual(row.toolTip(), "Initial tip")
+        checkbox.setToolTip("Updated manifest tip")
+        self.assertEqual(row.toolTip(), "Updated manifest tip")
+
+    def test_compact_status_chip_height(self):
+        chip = ui_widgets.StatusChip("Ready", "active", height=24)
+        self.assertEqual(chip.height(), 24)
+        self.assertIn("font-size: 11px", chip.styleSheet())
+
+    def test_inspector_four_tabs_fit_inspector_width(self):
+        control = ui_widgets.SegmentedControl(
+            [("Video", 0), ("Capture", 1), ("Integrations", 2), ("System", 3)],
+            button_height=36,
+            object_name="inspectorTabbar",
+            equal_widths=False,
+        )
+        control.resize(ui_theme.INSPECTOR_WIDTH, 36)
+        control.show()
+        self.app.processEvents()
+        for btn in control._buttons:
+            text_w = btn.fontMetrics().horizontalAdvance(btn.text())
+            self.assertGreaterEqual(btn.width() - text_w, 20, btn.text())
+
 
 if __name__ == "__main__":
     unittest.main()

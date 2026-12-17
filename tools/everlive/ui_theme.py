@@ -85,7 +85,7 @@ RADIUS_CSS = "12px"
 SEGMENT_RADIUS_CSS = "6px"
 HEADER_HEIGHT = 64
 BOTTOM_BAR_HEIGHT = 56
-INSPECTOR_WIDTH = 372
+INSPECTOR_WIDTH = 424
 
 # One control rhythm across the header, inspector, dialogs and bottom bar.
 CONTROL_H = 36
@@ -457,6 +457,30 @@ QLabel#numericValue {
     font-family: @MONO_STACK@;
     font-size: 13px;
 }
+QFrame#integrationRow {
+    background-color: @SURFACE_SUNKEN@;
+    border: 1px solid @BORDER@;
+    border-radius: 8px;
+}
+QTextEdit#setupSnippet {
+    background-color: @SURFACE_SUNKEN@;
+    color: @TEXT@;
+    border: 1px solid @BORDER@;
+    border-radius: 8px;
+    padding: 8px;
+    font-family: @MONO_STACK@;
+    font-size: 11.5px;
+}
+QLabel#pathTitle {
+    color: @TEXT@;
+    font-size: 13px;
+    font-weight: 700;
+}
+QLabel#integrationName {
+    color: @TEXT@;
+    font-size: 13px;
+    font-weight: 600;
+}
 
 QScrollArea#inspectorScroll, QScrollArea#inspectorScroll > QWidget > QWidget {
     background: transparent;
@@ -509,7 +533,7 @@ QWidget#inspectorTabbar {
     border-radius: @SEGMENT_RADIUS@;
 }
 QWidget#inspectorTabbar QPushButton#segmentButton {
-    padding: 0px 4px;
+    padding: 0px 8px;
     font-size: 13px;
     font-weight: 600;
 }
