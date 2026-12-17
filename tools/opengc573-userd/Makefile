@@ -72,8 +72,20 @@ TARGETS := gc573_user_probe gc573_user_streamer everlive_userd gc573_user_diag \
            libgc573-v4l2.so libeverlive-vk-pacer.so libeverlive-fg-native.so
 
 GLSLC ?= glslc
-SHADER_SRCS := src/shaders/fg_luma_down.comp src/shaders/fg_flow.comp src/shaders/fg_warp_blend.comp
+CXX ?= g++
+HAS_NCNN := $(shell test -f /usr/include/ncnn/net.h && echo 1 || echo 0)
+ifeq ($(HAS_NCNN),1)
+NCNN_CXXFLAGS := -DHAVE_NCNN=1 -I/usr/include/ncnn
+NCNN_LIBS := -lncnn -lstdc++
+RIFE_OBJS := src/everlive_fg_rife.o src/rife/warp.o
+else
+NCNN_CXXFLAGS :=
+NCNN_LIBS := -lstdc++
+RIFE_OBJS := src/everlive_fg_rife.o
+endif
+SHADER_SRCS := src/shaders/fg_luma_down.comp src/shaders/fg_flow.comp src/shaders/fg_flow_smooth.comp src/shaders/fg_warp_blend.comp src/shaders/fg_rgb_down.comp src/shaders/fg_warp_rife.comp
 SHADER_HDRS := $(SHADER_SRCS:.comp=.spv.h)
+RIFE_WARP_HDRS := src/rife/warp.comp.hex.h src/rife/warp_pack4.comp.hex.h src/rife/warp_pack8.comp.hex.h
 
 all: $(TARGETS)
 
@@ -114,9 +126,18 @@ src/shaders/%.spv.h: src/shaders/%.comp
 	python3 -c 'import pathlib, sys; spv = pathlib.Path(sys.argv[1]).read_bytes(); sym = pathlib.Path(sys.argv[1]).stem + "_spv"; out = f"static const unsigned char {sym}[] = {{\n" + ", ".join(f"0x{b:02x}" for b in spv) + f"\n}};\nstatic const unsigned int {sym}_len = {len(spv)};\n"; pathlib.Path(sys.argv[2]).write_text(out)' $(@:.spv.h=.spv) $@
 	rm -f $(@:.spv.h=.spv)
 
-libeverlive-fg-native.so: src/everlive_fg_native.c $(SHADER_HDRS)
+src/rife/%.comp.hex.h: src/rife/%.comp
+	python3 -c 'import pathlib, sys; b = pathlib.Path(sys.argv[1]).read_bytes(); sym = pathlib.Path(sys.argv[1]).stem + "_comp_data"; out = f"static const char {sym}[] = {{\n" + ", ".join(f"0x{x:02x}" for x in b) + "\n};\n"; pathlib.Path(sys.argv[2]).write_text(out)' $< $@
+
+src/rife/warp.o: src/rife/warp.cpp src/rife/rife_ops.h $(RIFE_WARP_HDRS)
+	$(CXX) -O2 -g -Wall -Wextra -Wno-unused-parameter -std=c++17 -fvisibility=hidden -fPIC $(NCNN_CXXFLAGS) -c -o $@ $<
+
+src/everlive_fg_rife.o: src/everlive_fg_rife.cpp src/everlive_fg_rife.h src/rife/rife_ops.h
+	$(CXX) -O2 -g -Wall -Wextra -std=c++17 -fvisibility=hidden -fPIC $(NCNN_CXXFLAGS) -c -o $@ $<
+
+libeverlive-fg-native.so: src/everlive_fg_native.c $(RIFE_OBJS) $(SHADER_HDRS)
 	$(CC) $(BASE_CFLAGS) -fvisibility=hidden -shared -fPIC \
-		-o $@ src/everlive_fg_native.c $(LDFLAGS) -lm
+		-o $@ src/everlive_fg_native.c $(RIFE_OBJS) $(LDFLAGS) $(NCNN_LIBS) -lm
 	@chmod 0644 $@
 
 $(CORE_LIB):

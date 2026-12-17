@@ -1,0 +1,78 @@
+#version 450
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uPrevFrame;
+layout(set = 0, binding = 1) uniform sampler2D uCurrFrame;
+layout(set = 0, binding = 2) uniform sampler2D uFlowTex;
+layout(set = 0, binding = 3) uniform sampler2D uMaskTex;
+layout(set = 0, binding = 4, rgba8) writeonly uniform image2D uOutFrame;
+
+layout(push_constant) uniform Push {
+    uint outW;
+    uint outH;
+    float alpha;
+    uint isBgra;
+} pc;
+
+void main() {
+    uint x = gl_GlobalInvocationID.x;
+    uint y = gl_GlobalInvocationID.y;
+    if (x >= pc.outW || y >= pc.outH) {
+        return;
+    }
+
+    vec2 res = vec2(float(pc.outW), float(pc.outH));
+    vec2 uv = (vec2(x, y) + 0.5) / res;
+
+    vec4 f = texture(uFlowTex, uv);
+    vec2 flow01 = f.xy; // midpoint -> prev
+    vec2 flow10 = f.zw; // midpoint -> curr
+    float mask = clamp(texture(uMaskTex, uv).r, 0.0, 1.0);
+
+    vec4 prevC = texture(uPrevFrame, uv);
+    vec4 currC = texture(uCurrFrame, uv);
+
+    // Static HUD / stationary background guard: keep crisp text and UI unwarped.
+    float flowMag = max(length(flow01 * res), length(flow10 * res));
+    float diffStatic = length(prevC.rgb - currC.rgb);
+    if (flowMag < 0.35 && diffStatic < 0.02) {
+        vec4 c = mix(prevC, currC, pc.alpha);
+        c.a = 1.0;
+        if (pc.isBgra != 0u) c = c.bgra;
+        imageStore(uOutFrame, ivec2(x, y), c);
+        return;
+    }
+
+    vec2 uvPrev = clamp(uv + flow01 * (2.0 * pc.alpha), vec2(0.0), vec2(1.0));
+    vec2 uvCurr = clamp(uv + flow10 * (2.0 * (1.0 - pc.alpha)), vec2(0.0), vec2(1.0));
+
+    vec4 wPrev = texture(uPrevFrame, uvPrev);
+    vec4 wCurr = texture(uCurrFrame, uvCurr);
+
+    // Combine RIFE's learned occlusion mask with temporal distance alpha.
+    float occStrength = abs(mask - 0.5) * 2.0;
+    float wP = clamp(mix(1.0 - pc.alpha, mask, occStrength), 0.0, 1.0);
+    vec4 warped = mix(wCurr, wPrev, wP);
+
+    // Static HUD/UI protection over scrolling camera:
+    // If the unwarped pixel is nearly identical between prev and curr (diffStatic small),
+    // but the background flow pulled a different color into wPrev/wCurr, preserve the static UI!
+    float warpDisplace = max(length(wPrev.rgb - currC.rgb), length(wCurr.rgb - prevC.rgb));
+    float hudWeight = (1.0 - smoothstep(0.018, 0.055, diffStatic))
+                    * smoothstep(0.025, 0.085, warpDisplace)
+                    * smoothstep(0.4, 1.4, flowMag);
+
+    vec4 staticBlend = mix(prevC, currC, pc.alpha);
+    vec4 finalC = mix(warped, staticBlend, hudWeight);
+
+    // Hard scene-cut protection: avoid double-exposure when both sides disagree strongly.
+    if (length(wPrev.rgb - wCurr.rgb) > 0.65 && occStrength < 0.25 && hudWeight < 0.5) {
+        finalC = (pc.alpha < 0.5) ? prevC : currC;
+    }
+
+    finalC.a = 1.0;
+    if (pc.isBgra != 0u) {
+        finalC = finalC.bgra;
+    }
+    imageStore(uOutFrame, ivec2(x, y), finalC);
+}

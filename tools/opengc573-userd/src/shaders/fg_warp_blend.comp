@@ -20,7 +20,8 @@ void main() {
         return;
     }
 
-    vec2 uv = (vec2(x, y) + 0.5) / vec2(pc.outW, pc.outH);
+    vec2 res = vec2(float(pc.outW), float(pc.outH));
+    vec2 uv = (vec2(x, y) + 0.5) / res;
     vec4 flow = texture(uFlowTex, uv);
     vec2 mv = flow.xy;
     float sadErr = flow.z;
@@ -30,19 +31,34 @@ void main() {
     vec4 currC = texture(uCurrFrame, uv);
 
     // Scene cut or static HUD/background: clean temporal blend without warping
-    float warpWeight = (1.0 - clamp(staticMask, 0.0, 1.0)) * (1.0 - smoothstep(0.08, 0.22, sadErr));
+    float staticWeight = clamp(staticMask, 0.0, 1.0);
+    float warpWeight = (1.0 - staticWeight) * (1.0 - smoothstep(0.09, 0.24, sadErr));
 
-    vec4 wPrev = texture(uPrevFrame, clamp(uv - mv * pc.alpha, vec2(0.0), vec2(1.0)));
-    vec4 wCurr = texture(uCurrFrame, clamp(uv + mv * (1.0 - pc.alpha), vec2(0.0), vec2(1.0)));
+    vec2 uvPrev = clamp(uv - mv * pc.alpha, vec2(0.0), vec2(1.0));
+    vec2 uvCurr = clamp(uv + mv * (1.0 - pc.alpha), vec2(0.0), vec2(1.0));
 
-    // Consistency weight: if warped prev & curr disagree strongly (disocclusion),
-    // attenuate warp and fall back toward clean blend.
+    vec4 wPrev = texture(uPrevFrame, uvPrev);
+    vec4 wCurr = texture(uCurrFrame, uvCurr);
+
+    // Bidirectional flow consistency & disocclusion handling:
+    // If wPrev and wCurr disagree (one side occluded), pick the unoccluded side
+    // instead of double-image ghosting.
     float diff = length(wPrev.rgb - wCurr.rgb);
-    float consistency = 1.0 - smoothstep(0.15, 0.45, diff);
+    float consistency = 1.0 - smoothstep(0.10, 0.35, diff);
 
-    vec4 warped = mix(wPrev, wCurr, pc.alpha);
-    vec4 linearBlend = mix(prevC, currC, pc.alpha);
-    vec4 finalC = mix(linearBlend, warped, warpWeight * consistency);
+    vec4 flowPrev = texture(uFlowTex, uvPrev);
+    vec4 flowCurr = texture(uFlowTex, uvCurr);
+    float errPrev = flowPrev.z + length((flowPrev.xy - mv) * res) * 0.015;
+    float errCurr = flowCurr.z + length((flowCurr.xy - mv) * res) * 0.015;
+    float pickCurr = smoothstep(-0.08, 0.08, (errPrev - errCurr) + (pc.alpha - 0.5) * 0.04);
+
+    vec4 unoccluded = mix(wPrev, wCurr, pickCurr);
+    vec4 blendedWarp = mix(wPrev, wCurr, pc.alpha);
+    vec4 warped = mix(unoccluded, blendedWarp, consistency);
+
+    // On scene cuts (high sadErr), snap to nearest real frame to prevent ghosting.
+    vec4 fallback = (sadErr > 0.20) ? ((pc.alpha < 0.5) ? prevC : currC) : mix(prevC, currC, pc.alpha);
+    vec4 finalC = mix(fallback, warped, warpWeight);
     finalC.a = 1.0;
 
     if (pc.isBgra != 0u) {

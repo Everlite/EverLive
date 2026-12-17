@@ -23,7 +23,13 @@
 
 #include "shaders/fg_luma_down.spv.h"
 #include "shaders/fg_flow.spv.h"
+#include "shaders/fg_flow_smooth.spv.h"
 #include "shaders/fg_warp_blend.spv.h"
+#include "shaders/fg_rgb_down.spv.h"
+#include "shaders/fg_warp_rife.spv.h"
+#include "everlive_fg_rife.h"
+
+#define FG_PYR_LEVELS 3
 
 #if defined(__GNUC__) || defined(__clang__)
 #define FG_EXPORT __attribute__((visibility("default")))
@@ -47,6 +53,7 @@ typedef uint64_t VkSurfaceKHR;
 typedef uint64_t VkSwapchainKHR;
 typedef uint64_t VkImage;
 typedef uint64_t VkImageView;
+typedef uint64_t VkBuffer;
 typedef uint64_t VkDeviceMemory;
 typedef uint64_t VkSampler;
 typedef uint64_t VkShaderModule;
@@ -71,6 +78,7 @@ typedef uint64_t VkFence;
 #define VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO 5
 #define VK_STRUCTURE_TYPE_FENCE_CREATE_INFO 8
 #define VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO 9
+#define VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO 12
 #define VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO 14
 #define VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO 15
 #define VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO 16
@@ -132,6 +140,13 @@ typedef uint64_t VkFence;
 #define VK_PIPELINE_STAGE_ALL_COMMANDS_BIT 0x00010000
 
 #define VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT 0x00000001
+#define VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT 0x00000002
+#define VK_MEMORY_PROPERTY_HOST_COHERENT_BIT 0x00000004
+#define VK_MEMORY_PROPERTY_HOST_CACHED_BIT 0x00000008
+#define VK_BUFFER_USAGE_TRANSFER_SRC_BIT 0x00000001
+#define VK_BUFFER_USAGE_STORAGE_BUFFER_BIT 0x00000020
+#define VK_DESCRIPTOR_TYPE_STORAGE_BUFFER 7
+#define VK_WHOLE_SIZE (~0ULL)
 #define VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT 0x00000002
 #define VK_COMMAND_BUFFER_LEVEL_PRIMARY 0
 #define VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT 0x00000001
@@ -371,6 +386,32 @@ typedef struct {
 } VkDescriptorImageInfo;
 
 typedef struct {
+	VkBuffer buffer;
+	VkDeviceSize offset;
+	VkDeviceSize range;
+} VkDescriptorBufferInfo;
+
+typedef struct {
+	VkStructureType sType;
+	const void *pNext;
+	VkFlags flags;
+	VkDeviceSize size;
+	VkFlags usage;
+	uint32_t sharingMode;
+	uint32_t queueFamilyIndexCount;
+	const uint32_t *pQueueFamilyIndices;
+} VkBufferCreateInfo;
+
+typedef struct {
+	VkDeviceSize bufferOffset;
+	uint32_t bufferRowLength;
+	uint32_t bufferImageHeight;
+	VkImageSubresourceLayers imageSubresource;
+	VkOffset3D imageOffset;
+	VkExtent3D imageExtent;
+} VkBufferImageCopy;
+
+typedef struct {
 	VkStructureType sType;
 	const void *pNext;
 	VkDescriptorSet dstSet;
@@ -565,9 +606,15 @@ typedef VkResult (*PFN_vkResetFences)(void *, uint32_t, const VkFence *);
 typedef VkResult (*PFN_vkCreateImage)(void *, const VkImageCreateInfo *, const void *, VkImage *);
 typedef void (*PFN_vkDestroyImage)(void *, VkImage, const void *);
 typedef void (*PFN_vkGetImageMemoryRequirements)(void *, VkImage, VkMemoryRequirements *);
+typedef VkResult (*PFN_vkCreateBuffer)(void *, const VkBufferCreateInfo *, const void *, VkBuffer *);
+typedef void (*PFN_vkDestroyBuffer)(void *, VkBuffer, const void *);
+typedef void (*PFN_vkGetBufferMemoryRequirements)(void *, VkBuffer, VkMemoryRequirements *);
 typedef VkResult (*PFN_vkAllocateMemory)(void *, const VkMemoryAllocateInfo *, const void *, VkDeviceMemory *);
 typedef void (*PFN_vkFreeMemory)(void *, VkDeviceMemory, const void *);
+typedef VkResult (*PFN_vkMapMemory)(void *, VkDeviceMemory, VkDeviceSize, VkDeviceSize, VkFlags, void **);
+typedef void (*PFN_vkUnmapMemory)(void *, VkDeviceMemory);
 typedef VkResult (*PFN_vkBindImageMemory)(void *, VkImage, VkDeviceMemory, VkDeviceSize);
+typedef VkResult (*PFN_vkBindBufferMemory)(void *, VkBuffer, VkDeviceMemory, VkDeviceSize);
 typedef VkResult (*PFN_vkCreateImageView)(void *, const VkImageViewCreateInfo *, const void *, VkImageView *);
 typedef void (*PFN_vkDestroyImageView)(void *, VkImageView, const void *);
 typedef VkResult (*PFN_vkCreateSampler)(void *, const VkSamplerCreateInfo *, const void *, VkSampler *);
@@ -586,6 +633,7 @@ typedef VkResult (*PFN_vkAllocateDescriptorSets)(void *, const VkDescriptorSetAl
 typedef void (*PFN_vkUpdateDescriptorSets)(void *, uint32_t, const VkWriteDescriptorSet *, uint32_t, const void *);
 typedef void (*PFN_vkCmdPipelineBarrier)(void *, VkFlags, VkFlags, VkFlags, uint32_t, const void *, uint32_t, const void *, uint32_t, const VkImageMemoryBarrier *);
 typedef void (*PFN_vkCmdCopyImage)(void *, VkImage, uint32_t, VkImage, uint32_t, uint32_t, const VkImageCopy *);
+typedef void (*PFN_vkCmdCopyBufferToImage)(void *, VkBuffer, VkImage, uint32_t, uint32_t, const VkBufferImageCopy *);
 typedef void (*PFN_vkCmdBindPipeline)(void *, uint32_t, VkPipeline);
 typedef void (*PFN_vkCmdBindDescriptorSets)(void *, uint32_t, VkPipelineLayout, uint32_t, uint32_t, const VkDescriptorSet *, uint32_t, const uint32_t *);
 typedef void (*PFN_vkCmdPushConstants)(void *, VkPipelineLayout, VkFlags, uint32_t, uint32_t, const void *);
@@ -609,6 +657,13 @@ struct fg_tex {
 	VkDeviceMemory mem;
 	VkImageView view;
 	uint32_t layout;
+};
+
+struct fg_buf {
+	VkBuffer buf;
+	VkDeviceMemory mem;
+	void *ptr;
+	VkDeviceSize size;
 };
 
 struct fg_inst {
@@ -651,9 +706,15 @@ struct fg_dev {
 	PFN_vkCreateImage create_image;
 	PFN_vkDestroyImage destroy_image;
 	PFN_vkGetImageMemoryRequirements get_img_mem_req;
+	PFN_vkCreateBuffer create_buffer;
+	PFN_vkDestroyBuffer destroy_buffer;
+	PFN_vkGetBufferMemoryRequirements get_buf_mem_req;
 	PFN_vkAllocateMemory alloc_mem;
 	PFN_vkFreeMemory free_mem;
+	PFN_vkMapMemory map_mem;
+	PFN_vkUnmapMemory unmap_mem;
 	PFN_vkBindImageMemory bind_img_mem;
+	PFN_vkBindBufferMemory bind_buf_mem;
 	PFN_vkCreateImageView create_img_view;
 	PFN_vkDestroyImageView destroy_img_view;
 	PFN_vkCreateSampler create_sampler;
@@ -672,6 +733,7 @@ struct fg_dev {
 	PFN_vkUpdateDescriptorSets update_ds;
 	PFN_vkCmdPipelineBarrier cmd_barrier;
 	PFN_vkCmdCopyImage cmd_copy_image;
+	PFN_vkCmdCopyBufferToImage cmd_copy_buf_to_img;
 	PFN_vkCmdBindPipeline cmd_bind_pipe;
 	PFN_vkCmdBindDescriptorSets cmd_bind_ds;
 	PFN_vkCmdPushConstants cmd_push;
@@ -679,20 +741,33 @@ struct fg_dev {
 
 	/* Compute resources */
 	bool pipes_ready;
+	struct fg_rife_ctx *rife;
 	VkSampler sampler;
 	VkDescriptorSetLayout dsl_luma;
 	VkDescriptorSetLayout dsl_flow;
+	VkDescriptorSetLayout dsl_smooth;
 	VkDescriptorSetLayout dsl_warp;
+	VkDescriptorSetLayout dsl_rgb_down;
+	VkDescriptorSetLayout dsl_warp_rife;
 	VkPipelineLayout pl_luma;
 	VkPipelineLayout pl_flow;
+	VkPipelineLayout pl_smooth;
 	VkPipelineLayout pl_warp;
+	VkPipelineLayout pl_rgb_down;
+	VkPipelineLayout pl_warp_rife;
 	VkPipeline pipe_luma;
 	VkPipeline pipe_flow;
+	VkPipeline pipe_smooth;
 	VkPipeline pipe_warp;
+	VkPipeline pipe_rgb_down;
+	VkPipeline pipe_warp_rife;
 	VkDescriptorPool dp;
-	VkDescriptorSet ds_luma[2];
-	VkDescriptorSet ds_flow[2];
+	VkDescriptorSet ds_luma[2][FG_PYR_LEVELS];
+	VkDescriptorSet ds_flow[2][FG_PYR_LEVELS];
+	VkDescriptorSet ds_smooth[2];
 	VkDescriptorSet ds_warp[2];
+	VkDescriptorSet ds_rgb_down[2];
+	VkDescriptorSet ds_warp_rife[2];
 	VkCommandPool cmd_pool;
 	void *cmd_prep;
 	void *cmd_gen[FG_MAX_MULT];
@@ -712,9 +787,19 @@ struct fg_dev {
 
 	uint32_t flow_w;
 	uint32_t flow_h;
+	uint32_t rife_w;
+	uint32_t rife_h;
+	uint32_t pyr_w[FG_PYR_LEVELS];
+	uint32_t pyr_h[FG_PYR_LEVELS];
 	struct fg_tex frames[2];
-	struct fg_tex lumas[2];
-	struct fg_tex flow_tex;
+	struct fg_tex lumas[2][FG_PYR_LEVELS];
+	struct fg_tex flow_pyr[FG_PYR_LEVELS];
+	struct fg_tex flow_smooth_tex;
+	struct fg_tex flow_rife_tex;
+	struct fg_tex mask_rife_tex;
+	struct fg_buf rgb_buf[2];
+	struct fg_buf flow_stage_buf;
+	struct fg_buf mask_stage_buf;
 	struct fg_tex out_tex;
 	int curr_slot;
 	bool have_prev;
@@ -848,13 +933,73 @@ static void destroy_tex(struct fg_dev *d, struct fg_tex *t)
 	memset(t, 0, sizeof(*t));
 }
 
+static bool create_buf(struct fg_dev *d, struct fg_buf *b, VkDeviceSize size, VkFlags usage)
+{
+	memset(b, 0, sizeof(*b));
+	b->size = size;
+	VkBufferCreateInfo bci = {
+		.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
+		.size = size,
+		.usage = usage,
+		.sharingMode = VK_SHARING_MODE_EXCLUSIVE,
+	};
+	if (d->create_buffer(d->device, &bci, NULL, &b->buf) != VK_SUCCESS)
+		return false;
+
+	VkMemoryRequirements req;
+	d->get_buf_mem_req(d->device, b->buf, &req);
+	uint32_t mt = find_mem_type(d, req.memoryTypeBits,
+				    VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+				    VK_MEMORY_PROPERTY_HOST_COHERENT_BIT |
+				    VK_MEMORY_PROPERTY_HOST_CACHED_BIT);
+	if (mt == UINT32_MAX) {
+		mt = find_mem_type(d, req.memoryTypeBits,
+				   VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+				   VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+	}
+	if (mt == UINT32_MAX)
+		return false;
+
+	VkMemoryAllocateInfo mai = {
+		.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
+		.allocationSize = req.size,
+		.memoryTypeIndex = mt,
+	};
+	if (d->alloc_mem(d->device, &mai, NULL, &b->mem) != VK_SUCCESS)
+		return false;
+	if (d->bind_buf_mem(d->device, b->buf, b->mem, 0) != VK_SUCCESS)
+		return false;
+	if (d->map_mem(d->device, b->mem, 0, VK_WHOLE_SIZE, 0, &b->ptr) != VK_SUCCESS)
+		return false;
+	return true;
+}
+
+static void destroy_buf(struct fg_dev *d, struct fg_buf *b)
+{
+	if (b->ptr && b->mem)
+		d->unmap_mem(d->device, b->mem);
+	if (b->buf)
+		d->destroy_buffer(d->device, b->buf, NULL);
+	if (b->mem)
+		d->free_mem(d->device, b->mem, NULL);
+	memset(b, 0, sizeof(*b));
+}
+
 static void destroy_swapchain_targets(struct fg_dev *d)
 {
 	for (int i = 0; i < 2; i++) {
 		destroy_tex(d, &d->frames[i]);
-		destroy_tex(d, &d->lumas[i]);
+		destroy_buf(d, &d->rgb_buf[i]);
+		for (int l = 0; l < FG_PYR_LEVELS; l++)
+			destroy_tex(d, &d->lumas[i][l]);
 	}
-	destroy_tex(d, &d->flow_tex);
+	for (int l = 0; l < FG_PYR_LEVELS; l++)
+		destroy_tex(d, &d->flow_pyr[l]);
+	destroy_tex(d, &d->flow_smooth_tex);
+	destroy_tex(d, &d->flow_rife_tex);
+	destroy_tex(d, &d->mask_rife_tex);
+	destroy_buf(d, &d->flow_stage_buf);
+	destroy_buf(d, &d->mask_stage_buf);
 	destroy_tex(d, &d->out_tex);
 	d->have_prev = false;
 	d->curr_slot = 0;
@@ -909,14 +1054,25 @@ static bool init_compute_pipelines(struct fg_dev *d)
 	if (d->create_dsl(d->device, &dsl_ci, NULL, &d->dsl_luma) != VK_SUCCESS)
 		return false;
 
-	VkDescriptorSetLayoutBinding flow_b[3] = {
+	VkDescriptorSetLayoutBinding flow_b[4] = {
+		{ 0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL },
+		{ 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL },
+		{ 2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL },
+		{ 3, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL },
+	};
+	dsl_ci.bindingCount = 4;
+	dsl_ci.pBindings = flow_b;
+	if (d->create_dsl(d->device, &dsl_ci, NULL, &d->dsl_flow) != VK_SUCCESS)
+		return false;
+
+	VkDescriptorSetLayoutBinding smooth_b[3] = {
 		{ 0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL },
 		{ 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL },
 		{ 2, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL },
 	};
 	dsl_ci.bindingCount = 3;
-	dsl_ci.pBindings = flow_b;
-	if (d->create_dsl(d->device, &dsl_ci, NULL, &d->dsl_flow) != VK_SUCCESS)
+	dsl_ci.pBindings = smooth_b;
+	if (d->create_dsl(d->device, &dsl_ci, NULL, &d->dsl_smooth) != VK_SUCCESS)
 		return false;
 
 	VkDescriptorSetLayoutBinding warp_b[4] = {
@@ -930,9 +1086,31 @@ static bool init_compute_pipelines(struct fg_dev *d)
 	if (d->create_dsl(d->device, &dsl_ci, NULL, &d->dsl_warp) != VK_SUCCESS)
 		return false;
 
+	VkDescriptorSetLayoutBinding rgb_down_b[2] = {
+		{ 0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL },
+		{ 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL },
+	};
+	dsl_ci.bindingCount = 2;
+	dsl_ci.pBindings = rgb_down_b;
+	if (d->create_dsl(d->device, &dsl_ci, NULL, &d->dsl_rgb_down) != VK_SUCCESS)
+		return false;
+
+	VkDescriptorSetLayoutBinding warp_rife_b[5] = {
+		{ 0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL },
+		{ 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL },
+		{ 2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL },
+		{ 3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL },
+		{ 4, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL },
+	};
+	dsl_ci.bindingCount = 5;
+	dsl_ci.pBindings = warp_rife_b;
+	if (d->create_dsl(d->device, &dsl_ci, NULL, &d->dsl_warp_rife) != VK_SUCCESS)
+		return false;
+
 	/* Pipeline layouts */
 	VkPushConstantRange pc_luma = { VK_SHADER_STAGE_COMPUTE_BIT, 0, 12 };
-	VkPushConstantRange pc_flow = { VK_SHADER_STAGE_COMPUTE_BIT, 0, 12 };
+	VkPushConstantRange pc_flow = { VK_SHADER_STAGE_COMPUTE_BIT, 0, 16 };
+	VkPushConstantRange pc_smooth = { VK_SHADER_STAGE_COMPUTE_BIT, 0, 8 };
 	VkPushConstantRange pc_warp = { VK_SHADER_STAGE_COMPUTE_BIT, 0, 16 };
 
 	VkPipelineLayoutCreateInfo pl_ci = {
@@ -950,18 +1128,45 @@ static bool init_compute_pipelines(struct fg_dev *d)
 	if (d->create_pl(d->device, &pl_ci, NULL, &d->pl_flow) != VK_SUCCESS)
 		return false;
 
+	pl_ci.pSetLayouts = &d->dsl_smooth;
+	pl_ci.pPushConstantRanges = &pc_smooth;
+	if (d->create_pl(d->device, &pl_ci, NULL, &d->pl_smooth) != VK_SUCCESS)
+		return false;
+
 	pl_ci.pSetLayouts = &d->dsl_warp;
 	pl_ci.pPushConstantRanges = &pc_warp;
 	if (d->create_pl(d->device, &pl_ci, NULL, &d->pl_warp) != VK_SUCCESS)
 		return false;
 
-	/* Shader modules & compute pipelines */
-	const void *codes[3] = { fg_luma_down_spv, fg_flow_spv, fg_warp_blend_spv };
-	size_t sizes[3] = { fg_luma_down_spv_len, fg_flow_spv_len, fg_warp_blend_spv_len };
-	VkPipelineLayout pls[3] = { d->pl_luma, d->pl_flow, d->pl_warp };
-	VkPipeline *out_pipes[3] = { &d->pipe_luma, &d->pipe_flow, &d->pipe_warp };
+	pl_ci.pSetLayouts = &d->dsl_rgb_down;
+	pl_ci.pPushConstantRanges = &pc_luma;
+	if (d->create_pl(d->device, &pl_ci, NULL, &d->pl_rgb_down) != VK_SUCCESS)
+		return false;
 
-	for (int i = 0; i < 3; i++) {
+	pl_ci.pSetLayouts = &d->dsl_warp_rife;
+	pl_ci.pPushConstantRanges = &pc_warp;
+	if (d->create_pl(d->device, &pl_ci, NULL, &d->pl_warp_rife) != VK_SUCCESS)
+		return false;
+
+	/* Shader modules & compute pipelines */
+	const void *codes[6] = {
+		fg_luma_down_spv, fg_flow_spv, fg_flow_smooth_spv,
+		fg_warp_blend_spv, fg_rgb_down_spv, fg_warp_rife_spv
+	};
+	size_t sizes[6] = {
+		fg_luma_down_spv_len, fg_flow_spv_len, fg_flow_smooth_spv_len,
+		fg_warp_blend_spv_len, fg_rgb_down_spv_len, fg_warp_rife_spv_len
+	};
+	VkPipelineLayout pls[6] = {
+		d->pl_luma, d->pl_flow, d->pl_smooth,
+		d->pl_warp, d->pl_rgb_down, d->pl_warp_rife
+	};
+	VkPipeline *out_pipes[6] = {
+		&d->pipe_luma, &d->pipe_flow, &d->pipe_smooth,
+		&d->pipe_warp, &d->pipe_rgb_down, &d->pipe_warp_rife
+	};
+
+	for (int i = 0; i < 6; i++) {
 		VkShaderModule sm = 0;
 		VkShaderModuleCreateInfo sm_ci = {
 			.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
@@ -986,40 +1191,50 @@ static bool init_compute_pipelines(struct fg_dev *d)
 			return false;
 	}
 
-	/* Descriptor pool & 6 sets (2 slots x 3 stages) */
-	VkDescriptorPoolSize pool_sz[2] = {
-		{ VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 16 },
-		{ VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 8 },
+	/* Descriptor pool & 20 sets */
+	VkDescriptorPoolSize pool_sz[3] = {
+		{ VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 52 },
+		{ VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 24 },
+		{ VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 4 },
 	};
 	VkDescriptorPoolCreateInfo dp_ci = {
 		.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
-		.maxSets = 6,
-		.poolSizeCount = 2,
+		.maxSets = 20,
+		.poolSizeCount = 3,
 		.pPoolSizes = pool_sz,
 	};
 	if (d->create_dp(d->device, &dp_ci, NULL, &d->dp) != VK_SUCCESS)
 		return false;
 
-	VkDescriptorSetLayout layouts[6] = {
-		d->dsl_luma, d->dsl_luma,
-		d->dsl_flow, d->dsl_flow,
+	VkDescriptorSetLayout layouts[20] = {
+		d->dsl_luma, d->dsl_luma, d->dsl_luma,
+		d->dsl_luma, d->dsl_luma, d->dsl_luma,
+		d->dsl_flow, d->dsl_flow, d->dsl_flow,
+		d->dsl_flow, d->dsl_flow, d->dsl_flow,
+		d->dsl_smooth, d->dsl_smooth,
 		d->dsl_warp, d->dsl_warp,
+		d->dsl_rgb_down, d->dsl_rgb_down,
+		d->dsl_warp_rife, d->dsl_warp_rife,
 	};
-	VkDescriptorSet sets[6];
+	VkDescriptorSet sets[20];
 	VkDescriptorSetAllocateInfo ds_ai = {
 		.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
 		.descriptorPool = d->dp,
-		.descriptorSetCount = 6,
+		.descriptorSetCount = 20,
 		.pSetLayouts = layouts,
 	};
 	if (d->alloc_ds(d->device, &ds_ai, sets) != VK_SUCCESS)
 		return false;
-	d->ds_luma[0] = sets[0];
-	d->ds_luma[1] = sets[1];
-	d->ds_flow[0] = sets[2];
-	d->ds_flow[1] = sets[3];
-	d->ds_warp[0] = sets[4];
-	d->ds_warp[1] = sets[5];
+	for (int s = 0; s < 2; s++) {
+		for (int l = 0; l < FG_PYR_LEVELS; l++) {
+			d->ds_luma[s][l] = sets[s * FG_PYR_LEVELS + l];
+			d->ds_flow[s][l] = sets[6 + s * FG_PYR_LEVELS + l];
+		}
+		d->ds_smooth[s] = sets[12 + s];
+		d->ds_warp[s] = sets[14 + s];
+		d->ds_rgb_down[s] = sets[16 + s];
+		d->ds_warp_rife[s] = sets[18 + s];
+	}
 
 	/* Command pool, command buffers, sync primitives */
 	VkCommandPoolCreateInfo cp_pool = {
@@ -1059,6 +1274,7 @@ static bool init_compute_pipelines(struct fg_dev *d)
 	if (d->create_fence(d->device, &f_ci, NULL, &d->fence_frame) != VK_SUCCESS)
 		return false;
 
+	d->rife = everlive_fg_rife_create(NULL);
 	d->pipes_ready = true;
 	return true;
 }
@@ -1069,27 +1285,43 @@ static void update_swapchain_descriptors(struct fg_dev *d)
 		int prev = 1 - s;
 		int curr = s;
 
-		VkDescriptorImageInfo luma_in = { d->sampler, d->frames[curr].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
-		VkDescriptorImageInfo luma_out = { 0, d->lumas[curr].view, VK_IMAGE_LAYOUT_GENERAL };
-		VkWriteDescriptorSet wl[2] = {
-			{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, d->ds_luma[s], 0, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &luma_in, NULL, NULL },
-			{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, d->ds_luma[s], 1, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &luma_out, NULL, NULL },
-		};
-		d->update_ds(d->device, 2, wl, 0, NULL);
+		for (int l = 0; l < FG_PYR_LEVELS; l++) {
+			VkImageView src_view = (l == 0) ? d->frames[curr].view : d->lumas[curr][l - 1].view;
+			VkDescriptorImageInfo luma_in = { d->sampler, src_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+			VkDescriptorImageInfo luma_out = { 0, d->lumas[curr][l].view, VK_IMAGE_LAYOUT_GENERAL };
+			VkWriteDescriptorSet wl[2] = {
+				{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, d->ds_luma[s][l], 0, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &luma_in, NULL, NULL },
+				{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, d->ds_luma[s][l], 1, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &luma_out, NULL, NULL },
+			};
+			d->update_ds(d->device, 2, wl, 0, NULL);
 
-		VkDescriptorImageInfo flow_p = { d->sampler, d->lumas[prev].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
-		VkDescriptorImageInfo flow_c = { d->sampler, d->lumas[curr].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
-		VkDescriptorImageInfo flow_o = { 0, d->flow_tex.view, VK_IMAGE_LAYOUT_GENERAL };
-		VkWriteDescriptorSet wf[3] = {
-			{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, d->ds_flow[s], 0, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &flow_p, NULL, NULL },
-			{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, d->ds_flow[s], 1, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &flow_c, NULL, NULL },
-			{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, d->ds_flow[s], 2, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &flow_o, NULL, NULL },
+			VkImageView coarse_view = (l < FG_PYR_LEVELS - 1) ? d->flow_pyr[l + 1].view : d->lumas[curr][l].view;
+			VkDescriptorImageInfo flow_p = { d->sampler, d->lumas[prev][l].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+			VkDescriptorImageInfo flow_c = { d->sampler, d->lumas[curr][l].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+			VkDescriptorImageInfo flow_coarse = { d->sampler, coarse_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+			VkDescriptorImageInfo flow_o = { 0, d->flow_pyr[l].view, VK_IMAGE_LAYOUT_GENERAL };
+			VkWriteDescriptorSet wf[4] = {
+				{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, d->ds_flow[s][l], 0, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &flow_p, NULL, NULL },
+				{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, d->ds_flow[s][l], 1, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &flow_c, NULL, NULL },
+				{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, d->ds_flow[s][l], 2, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &flow_coarse, NULL, NULL },
+				{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, d->ds_flow[s][l], 3, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &flow_o, NULL, NULL },
+			};
+			d->update_ds(d->device, 4, wf, 0, NULL);
+		}
+
+		VkDescriptorImageInfo sm_raw = { d->sampler, d->flow_pyr[0].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+		VkDescriptorImageInfo sm_luma = { d->sampler, d->lumas[curr][0].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+		VkDescriptorImageInfo sm_out = { 0, d->flow_smooth_tex.view, VK_IMAGE_LAYOUT_GENERAL };
+		VkWriteDescriptorSet ws[3] = {
+			{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, d->ds_smooth[s], 0, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &sm_raw, NULL, NULL },
+			{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, d->ds_smooth[s], 1, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &sm_luma, NULL, NULL },
+			{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, d->ds_smooth[s], 2, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &sm_out, NULL, NULL },
 		};
-		d->update_ds(d->device, 3, wf, 0, NULL);
+		d->update_ds(d->device, 3, ws, 0, NULL);
 
 		VkDescriptorImageInfo wp = { d->sampler, d->frames[prev].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
 		VkDescriptorImageInfo wc = { d->sampler, d->frames[curr].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
-		VkDescriptorImageInfo wfl = { d->sampler, d->flow_tex.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+		VkDescriptorImageInfo wfl = { d->sampler, d->flow_smooth_tex.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
 		VkDescriptorImageInfo wo = { 0, d->out_tex.view, VK_IMAGE_LAYOUT_GENERAL };
 		VkWriteDescriptorSet ww[4] = {
 			{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, d->ds_warp[s], 0, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &wp, NULL, NULL },
@@ -1098,7 +1330,32 @@ static void update_swapchain_descriptors(struct fg_dev *d)
 			{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, d->ds_warp[s], 3, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &wo, NULL, NULL },
 		};
 		d->update_ds(d->device, 4, ww, 0, NULL);
+
+		VkDescriptorImageInfo rgbd_in = { d->sampler, d->frames[curr].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+		VkDescriptorBufferInfo rgbd_out = { d->rgb_buf[curr].buf, 0, d->rgb_buf[curr].size };
+		VkWriteDescriptorSet wrd[2] = {
+			{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, d->ds_rgb_down[s], 0, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &rgbd_in, NULL, NULL },
+			{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, d->ds_rgb_down[s], 1, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, NULL, &rgbd_out, NULL },
+		};
+		d->update_ds(d->device, 2, wrd, 0, NULL);
+
+		VkDescriptorImageInfo rfl = { d->sampler, d->flow_rife_tex.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+		VkDescriptorImageInfo rms = { d->sampler, d->mask_rife_tex.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+		VkWriteDescriptorSet wwr[5] = {
+			{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, d->ds_warp_rife[s], 0, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &wp, NULL, NULL },
+			{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, d->ds_warp_rife[s], 1, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &wc, NULL, NULL },
+			{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, d->ds_warp_rife[s], 2, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &rfl, NULL, NULL },
+			{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, d->ds_warp_rife[s], 3, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &rms, NULL, NULL },
+			{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, d->ds_warp_rife[s], 4, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &wo, NULL, NULL },
+		};
+		d->update_ds(d->device, 5, wwr, 0, NULL);
 	}
+}
+
+static uint32_t align_down_32(uint32_t v)
+{
+	uint32_t a = (v / 32U) * 32U;
+	return (a < 128U) ? 128U : a;
 }
 
 static bool ensure_swapchain_targets(struct fg_dev *d, uint32_t w, uint32_t h, uint32_t fmt)
@@ -1120,16 +1377,50 @@ static bool ensure_swapchain_targets(struct fg_dev *d, uint32_t w, uint32_t h, u
 	if (d->flow_w < 64) d->flow_w = 64;
 	if (d->flow_h < 64) d->flow_h = 64;
 
+	float rfs = (g_cfg_perf || g_cfg_flow_scale <= 0.65f) ? 0.25f : 0.35f;
+	d->rife_w = align_down_32((uint32_t)((float)w * rfs));
+	d->rife_h = align_down_32((uint32_t)((float)h * rfs));
+
+	for (int l = 0; l < FG_PYR_LEVELS; l++) {
+		uint32_t pw = d->flow_w >> l;
+		uint32_t ph = d->flow_h >> l;
+		d->pyr_w[l] = (pw < 16) ? 16 : pw;
+		d->pyr_h[l] = (ph < 16) ? 16 : ph;
+	}
+
+	uint32_t frame_fmt = d->is_bgra ? VK_FORMAT_B8G8R8A8_UNORM : VK_FORMAT_R8G8B8A8_UNORM;
 	for (int i = 0; i < 2; i++) {
-		if (!create_tex(d, &d->frames[i], w, h, fmt,
+		if (!create_tex(d, &d->frames[i], w, h, frame_fmt,
 				VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT))
 			return false;
-		if (!create_tex(d, &d->lumas[i], d->flow_w, d->flow_h, VK_FORMAT_R16F,
+		if (!create_buf(d, &d->rgb_buf[i], (VkDeviceSize)d->rife_w * d->rife_h * 4ULL,
+				VK_BUFFER_USAGE_STORAGE_BUFFER_BIT))
+			return false;
+		for (int l = 0; l < FG_PYR_LEVELS; l++) {
+			if (!create_tex(d, &d->lumas[i][l], d->pyr_w[l], d->pyr_h[l], VK_FORMAT_R16F,
+					VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT))
+				return false;
+		}
+	}
+	for (int l = 0; l < FG_PYR_LEVELS; l++) {
+		if (!create_tex(d, &d->flow_pyr[l], d->pyr_w[l], d->pyr_h[l], VK_FORMAT_R16G16B16A16_SFLOAT,
 				VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT))
 			return false;
 	}
-	if (!create_tex(d, &d->flow_tex, d->flow_w, d->flow_h, VK_FORMAT_R16G16B16A16_SFLOAT,
+	if (!create_tex(d, &d->flow_smooth_tex, d->pyr_w[0], d->pyr_h[0], VK_FORMAT_R16G16B16A16_SFLOAT,
 			VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT))
+		return false;
+	if (!create_tex(d, &d->flow_rife_tex, d->rife_w, d->rife_h, VK_FORMAT_R16G16B16A16_SFLOAT,
+			VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT))
+		return false;
+	if (!create_tex(d, &d->mask_rife_tex, d->rife_w, d->rife_h, VK_FORMAT_R16F,
+			VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT))
+		return false;
+	if (!create_buf(d, &d->flow_stage_buf, (VkDeviceSize)d->rife_w * d->rife_h * 8ULL,
+			VK_BUFFER_USAGE_TRANSFER_SRC_BIT))
+		return false;
+	if (!create_buf(d, &d->mask_stage_buf, (VkDeviceSize)d->rife_w * d->rife_h * 2ULL,
+			VK_BUFFER_USAGE_TRANSFER_SRC_BIT))
 		return false;
 	if (!create_tex(d, &d->out_tex, w, h, VK_FORMAT_R8G8B8A8_UNORM,
 			VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT))
@@ -1255,38 +1546,71 @@ static VkResult hooked_queue_present(void *queue, const VkPresentInfoKHR *pPrese
 			 VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
 	d->frames[s].layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 
-	/* Luma downsample */
-	transition_image(d, d->cmd_prep, d->lumas[s].img,
-			 d->lumas[s].layout, VK_IMAGE_LAYOUT_GENERAL,
-			 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-			 0, VK_ACCESS_SHADER_WRITE_BIT);
-	d->cmd_bind_pipe(d->cmd_prep, VK_PIPELINE_BIND_POINT_COMPUTE, d->pipe_luma);
-	d->cmd_bind_ds(d->cmd_prep, VK_PIPELINE_BIND_POINT_COMPUTE, d->pl_luma, 0, 1, &d->ds_luma[s], 0, NULL);
-	uint32_t pc_luma[3] = { d->flow_w, d->flow_h, 0U };
-	d->cmd_push(d->cmd_prep, d->pl_luma, VK_SHADER_STAGE_COMPUTE_BIT, 0, 12, pc_luma);
-	d->cmd_dispatch(d->cmd_prep, (d->flow_w + 15) / 16, (d->flow_h + 15) / 16, 1);
+	bool use_rife = (d->rife != NULL);
+	if (use_rife) {
+		/* Downsample current frame into host-visible RGBA buffer for RIFE ncnn */
+		d->cmd_bind_pipe(d->cmd_prep, VK_PIPELINE_BIND_POINT_COMPUTE, d->pipe_rgb_down);
+		d->cmd_bind_ds(d->cmd_prep, VK_PIPELINE_BIND_POINT_COMPUTE, d->pl_rgb_down, 0, 1, &d->ds_rgb_down[s], 0, NULL);
+		uint32_t pc_rgbd[3] = { d->rife_w, d->rife_h, d->is_bgra ? 1U : 0U };
+		d->cmd_push(d->cmd_prep, d->pl_rgb_down, VK_SHADER_STAGE_COMPUTE_BIT, 0, 12, pc_rgbd);
+		d->cmd_dispatch(d->cmd_prep, (d->rife_w + 15) / 16, (d->rife_h + 15) / 16, 1);
+	} else {
+		/* Fallback: 3-level Luma pyramid + coarse-to-fine shader flow */
+		d->cmd_bind_pipe(d->cmd_prep, VK_PIPELINE_BIND_POINT_COMPUTE, d->pipe_luma);
+		for (int l = 0; l < FG_PYR_LEVELS; l++) {
+			transition_image(d, d->cmd_prep, d->lumas[s][l].img,
+					 d->lumas[s][l].layout, VK_IMAGE_LAYOUT_GENERAL,
+					 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+					 0, VK_ACCESS_SHADER_WRITE_BIT);
+			d->cmd_bind_ds(d->cmd_prep, VK_PIPELINE_BIND_POINT_COMPUTE, d->pl_luma, 0, 1, &d->ds_luma[s][l], 0, NULL);
+			uint32_t mode = (l == 0) ? (d->is_bgra ? 1U : 0U) : 2U;
+			uint32_t pc_luma[3] = { d->pyr_w[l], d->pyr_h[l], mode };
+			d->cmd_push(d->cmd_prep, d->pl_luma, VK_SHADER_STAGE_COMPUTE_BIT, 0, 12, pc_luma);
+			d->cmd_dispatch(d->cmd_prep, (d->pyr_w[l] + 15) / 16, (d->pyr_h[l] + 15) / 16, 1);
 
-	transition_image(d, d->cmd_prep, d->lumas[s].img,
-			 VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-			 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-			 VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
-	d->lumas[s].layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+			transition_image(d, d->cmd_prep, d->lumas[s][l].img,
+					 VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+					 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+					 VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+			d->lumas[s][l].layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+		}
 
-	if (d->have_prev) {
-		transition_image(d, d->cmd_prep, d->flow_tex.img,
-				 d->flow_tex.layout, VK_IMAGE_LAYOUT_GENERAL,
-				 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-				 0, VK_ACCESS_SHADER_WRITE_BIT);
-		d->cmd_bind_pipe(d->cmd_prep, VK_PIPELINE_BIND_POINT_COMPUTE, d->pipe_flow);
-		d->cmd_bind_ds(d->cmd_prep, VK_PIPELINE_BIND_POINT_COMPUTE, d->pl_flow, 0, 1, &d->ds_flow[s], 0, NULL);
-		uint32_t pc_flow[3] = { d->flow_w, d->flow_h, (uint32_t)g_cfg_perf };
-		d->cmd_push(d->cmd_prep, d->pl_flow, VK_SHADER_STAGE_COMPUTE_BIT, 0, 12, pc_flow);
-		d->cmd_dispatch(d->cmd_prep, (d->flow_w + 15) / 16, (d->flow_h + 15) / 16, 1);
-		transition_image(d, d->cmd_prep, d->flow_tex.img,
-				 VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-				 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-				 VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
-		d->flow_tex.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+		if (d->have_prev) {
+			d->cmd_bind_pipe(d->cmd_prep, VK_PIPELINE_BIND_POINT_COMPUTE, d->pipe_flow);
+			for (int l = FG_PYR_LEVELS - 1; l >= 0; l--) {
+				transition_image(d, d->cmd_prep, d->flow_pyr[l].img,
+						 d->flow_pyr[l].layout, VK_IMAGE_LAYOUT_GENERAL,
+						 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+						 0, VK_ACCESS_SHADER_WRITE_BIT);
+				d->cmd_bind_ds(d->cmd_prep, VK_PIPELINE_BIND_POINT_COMPUTE, d->pl_flow, 0, 1, &d->ds_flow[s][l], 0, NULL);
+				uint32_t has_coarse = (l < FG_PYR_LEVELS - 1) ? 1U : 0U;
+				uint32_t pc_flow[4] = { d->pyr_w[l], d->pyr_h[l], has_coarse, (uint32_t)g_cfg_perf };
+				d->cmd_push(d->cmd_prep, d->pl_flow, VK_SHADER_STAGE_COMPUTE_BIT, 0, 16, pc_flow);
+				d->cmd_dispatch(d->cmd_prep, (d->pyr_w[l] + 15) / 16, (d->pyr_h[l] + 15) / 16, 1);
+
+				transition_image(d, d->cmd_prep, d->flow_pyr[l].img,
+						 VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+						 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+						 VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+				d->flow_pyr[l].layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+			}
+
+			transition_image(d, d->cmd_prep, d->flow_smooth_tex.img,
+					 d->flow_smooth_tex.layout, VK_IMAGE_LAYOUT_GENERAL,
+					 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+					 0, VK_ACCESS_SHADER_WRITE_BIT);
+			d->cmd_bind_pipe(d->cmd_prep, VK_PIPELINE_BIND_POINT_COMPUTE, d->pipe_smooth);
+			d->cmd_bind_ds(d->cmd_prep, VK_PIPELINE_BIND_POINT_COMPUTE, d->pl_smooth, 0, 1, &d->ds_smooth[s], 0, NULL);
+			uint32_t pc_smooth[2] = { d->pyr_w[0], d->pyr_h[0] };
+			d->cmd_push(d->cmd_prep, d->pl_smooth, VK_SHADER_STAGE_COMPUTE_BIT, 0, 8, pc_smooth);
+			d->cmd_dispatch(d->cmd_prep, (d->pyr_w[0] + 15) / 16, (d->pyr_h[0] + 15) / 16, 1);
+
+			transition_image(d, d->cmd_prep, d->flow_smooth_tex.img,
+					 VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+					 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+					 VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+			d->flow_smooth_tex.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+		}
 	}
 	d->end_cmd(d->cmd_prep);
 
@@ -1303,44 +1627,90 @@ static VkResult hooked_queue_present(void *queue, const VkPresentInfoKHR *pPrese
 		.pWaitDstStageMask = wc ? wait_stages : NULL,
 		.commandBufferCount = 1,
 		.pCommandBuffers = &d->cmd_prep,
-		.signalSemaphoreCount = 1,
-		.pSignalSemaphores = &d->sem_prep,
+		.signalSemaphoreCount = (!d->have_prev || !use_rife) ? 1U : 0U,
+		.pSignalSemaphores = (!d->have_prev || !use_rife) ? &d->sem_prep : NULL,
 	};
-	d->queue_submit(queue, 1, &sub_prep, d->have_prev ? 0 : d->fence_frame);
+	d->queue_submit(queue, 1, &sub_prep, (!d->have_prev || use_rife) ? d->fence_frame : 0);
+
+	bool rife_ok = false;
+	if (use_rife && d->have_prev) {
+		d->wait_fences(d->device, 1, &d->fence_frame, 1, 2000000000ULL);
+		d->reset_fences(d->device, 1, &d->fence_frame);
+		rife_ok = everlive_fg_rife_run(
+			d->rife,
+			(const uint8_t *)d->rgb_buf[prev].ptr,
+			(const uint8_t *)d->rgb_buf[s].ptr,
+			d->rife_w, d->rife_h,
+			(uint16_t *)d->flow_stage_buf.ptr,
+			(uint16_t *)d->mask_stage_buf.ptr);
+		if (!rife_ok) {
+			VkSubmitInfo empty = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO };
+			d->queue_submit(queue, 1, &empty, d->fence_frame);
+		}
+	}
 
 	/* 2. Generate and present (mult - 1) intermediate frames */
-	if (d->have_prev) {
+	if (d->have_prev && (!use_rife || rife_ok)) {
+		bool signaled_fence = false;
 		for (int k = 1; k < mult; k++) {
 			uint32_t gen_idx = 0;
 			VkResult ar = d->next_acquire_next_image(
 				d->device, d->swapchain, 20000000ULL, d->sem_acq, 0, &gen_idx);
-			if ((ar != VK_SUCCESS && ar != VK_SUBOPTIMAL_KHR) || gen_idx >= d->sw_img_count) {
-				if (k == 1) {
-					/* Ensure fence_frame gets signaled if no gen frames ran */
-					VkSubmitInfo empty = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO };
-					d->queue_submit(queue, 1, &empty, d->fence_frame);
-				}
+			if ((ar != VK_SUCCESS && ar != VK_SUBOPTIMAL_KHR) || gen_idx >= d->sw_img_count)
 				break;
-			}
 
 			void *cmd = d->cmd_gen[k - 1];
 			d->reset_cmd(cmd, 0);
 			d->begin_cmd(cmd, &bi);
+
+			if (use_rife && k == 1) {
+				VkBufferImageCopy bic = {
+					.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
+					.imageExtent = { d->rife_w, d->rife_h, 1 },
+				};
+				transition_image(d, cmd, d->flow_rife_tex.img,
+						 d->flow_rife_tex.layout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+						 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+						 0, VK_ACCESS_TRANSFER_WRITE_BIT);
+				transition_image(d, cmd, d->mask_rife_tex.img,
+						 d->mask_rife_tex.layout, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+						 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+						 0, VK_ACCESS_TRANSFER_WRITE_BIT);
+				d->cmd_copy_buf_to_img(cmd, d->flow_stage_buf.buf, d->flow_rife_tex.img,
+						       VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bic);
+				d->cmd_copy_buf_to_img(cmd, d->mask_stage_buf.buf, d->mask_rife_tex.img,
+						       VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bic);
+				transition_image(d, cmd, d->flow_rife_tex.img,
+						 VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+						 VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+						 VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+				transition_image(d, cmd, d->mask_rife_tex.img,
+						 VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+						 VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+						 VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+				d->flow_rife_tex.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+				d->mask_rife_tex.layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+			}
 
 			transition_image(d, cmd, d->out_tex.img,
 					 d->out_tex.layout, VK_IMAGE_LAYOUT_GENERAL,
 					 VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
 					 0, VK_ACCESS_SHADER_WRITE_BIT);
 
-			d->cmd_bind_pipe(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, d->pipe_warp);
-			d->cmd_bind_ds(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, d->pl_warp, 0, 1, &d->ds_warp[s], 0, NULL);
+			if (use_rife) {
+				d->cmd_bind_pipe(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, d->pipe_warp_rife);
+				d->cmd_bind_ds(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, d->pl_warp_rife, 0, 1, &d->ds_warp_rife[s], 0, NULL);
+			} else {
+				d->cmd_bind_pipe(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, d->pipe_warp);
+				d->cmd_bind_ds(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, d->pl_warp, 0, 1, &d->ds_warp[s], 0, NULL);
+			}
 			struct {
 				uint32_t outW;
 				uint32_t outH;
 				float alpha;
 				uint32_t isBgra;
 			} pc_warp = { d->sw_w, d->sw_h, (float)k / (float)mult, d->is_bgra ? 1U : 0U };
-			d->cmd_push(cmd, d->pl_warp, VK_SHADER_STAGE_COMPUTE_BIT, 0, 16, &pc_warp);
+			d->cmd_push(cmd, use_rife ? d->pl_warp_rife : d->pl_warp, VK_SHADER_STAGE_COMPUTE_BIT, 0, 16, &pc_warp);
 			d->cmd_dispatch(cmd, (d->sw_w + 15) / 16, (d->sw_h + 15) / 16, 1);
 
 			transition_image(d, cmd, d->out_tex.img,
@@ -1367,7 +1737,7 @@ static VkResult hooked_queue_present(void *queue, const VkPresentInfoKHR *pPrese
 
 			VkSemaphore wait_sems[2] = { d->sem_acq, d->sem_prep };
 			VkFlags w_masks[2] = { VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT };
-			uint32_t n_wait = (k == 1) ? 2U : 1U;
+			uint32_t n_wait = (!use_rife && k == 1) ? 2U : 1U;
 			VkSubmitInfo sub_gen = {
 				.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
 				.waitSemaphoreCount = n_wait,
@@ -1378,7 +1748,10 @@ static VkResult hooked_queue_present(void *queue, const VkPresentInfoKHR *pPrese
 				.signalSemaphoreCount = 1,
 				.pSignalSemaphores = &d->sem_gen[k - 1],
 			};
-			d->queue_submit(queue, 1, &sub_gen, (k == mult - 1) ? d->fence_frame : 0);
+			VkFence f_sig = (k == mult - 1) ? d->fence_frame : 0;
+			if (f_sig)
+				signaled_fence = true;
+			d->queue_submit(queue, 1, &sub_gen, f_sig);
 
 			VkPresentInfoKHR gen_pi = {
 				.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR,
@@ -1389,6 +1762,10 @@ static VkResult hooked_queue_present(void *queue, const VkPresentInfoKHR *pPrese
 				.pImageIndices = &gen_idx,
 			};
 			d->next_queue_present(queue, &gen_pi);
+		}
+		if (!signaled_fence) {
+			VkSubmitInfo empty = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO };
+			d->queue_submit(queue, 1, &empty, d->fence_frame);
 		}
 	}
 
@@ -1536,9 +1913,15 @@ static VkResult hooked_create_device(void *physicalDevice, const VkDeviceCreateI
 			LOAD_DEV(create_image, "vkCreateImage");
 			LOAD_DEV(destroy_image, "vkDestroyImage");
 			LOAD_DEV(get_img_mem_req, "vkGetImageMemoryRequirements");
+			LOAD_DEV(create_buffer, "vkCreateBuffer");
+			LOAD_DEV(destroy_buffer, "vkDestroyBuffer");
+			LOAD_DEV(get_buf_mem_req, "vkGetBufferMemoryRequirements");
 			LOAD_DEV(alloc_mem, "vkAllocateMemory");
 			LOAD_DEV(free_mem, "vkFreeMemory");
+			LOAD_DEV(map_mem, "vkMapMemory");
+			LOAD_DEV(unmap_mem, "vkUnmapMemory");
 			LOAD_DEV(bind_img_mem, "vkBindImageMemory");
+			LOAD_DEV(bind_buf_mem, "vkBindBufferMemory");
 			LOAD_DEV(create_img_view, "vkCreateImageView");
 			LOAD_DEV(destroy_img_view, "vkDestroyImageView");
 			LOAD_DEV(create_sampler, "vkCreateSampler");
@@ -1557,6 +1940,7 @@ static VkResult hooked_create_device(void *physicalDevice, const VkDeviceCreateI
 			LOAD_DEV(update_ds, "vkUpdateDescriptorSets");
 			LOAD_DEV(cmd_barrier, "vkCmdPipelineBarrier");
 			LOAD_DEV(cmd_copy_image, "vkCmdCopyImage");
+			LOAD_DEV(cmd_copy_buf_to_img, "vkCmdCopyBufferToImage");
 			LOAD_DEV(cmd_bind_pipe, "vkCmdBindPipeline");
 			LOAD_DEV(cmd_bind_ds, "vkCmdBindDescriptorSets");
 			LOAD_DEV(cmd_push, "vkCmdPushConstants");
@@ -1578,6 +1962,10 @@ static void hooked_destroy_device(void *device, const void *pAllocator)
 		if (d->device_wait_idle)
 			d->device_wait_idle(device);
 		destroy_swapchain_targets(d);
+		if (d->rife) {
+			everlive_fg_rife_destroy(d->rife);
+			d->rife = NULL;
+		}
 		if (d->pipes_ready) {
 			if (d->fence_frame) d->destroy_fence(device, d->fence_frame, NULL);
 			if (d->sem_prep) d->destroy_sem(device, d->sem_prep, NULL);
@@ -1589,13 +1977,22 @@ static void hooked_destroy_device(void *device, const void *pAllocator)
 			if (d->dp) d->destroy_dp(device, d->dp, NULL);
 			if (d->pipe_luma) d->destroy_pipe(device, d->pipe_luma, NULL);
 			if (d->pipe_flow) d->destroy_pipe(device, d->pipe_flow, NULL);
+			if (d->pipe_smooth) d->destroy_pipe(device, d->pipe_smooth, NULL);
 			if (d->pipe_warp) d->destroy_pipe(device, d->pipe_warp, NULL);
+			if (d->pipe_rgb_down) d->destroy_pipe(device, d->pipe_rgb_down, NULL);
+			if (d->pipe_warp_rife) d->destroy_pipe(device, d->pipe_warp_rife, NULL);
 			if (d->pl_luma) d->destroy_pl(device, d->pl_luma, NULL);
 			if (d->pl_flow) d->destroy_pl(device, d->pl_flow, NULL);
+			if (d->pl_smooth) d->destroy_pl(device, d->pl_smooth, NULL);
 			if (d->pl_warp) d->destroy_pl(device, d->pl_warp, NULL);
+			if (d->pl_rgb_down) d->destroy_pl(device, d->pl_rgb_down, NULL);
+			if (d->pl_warp_rife) d->destroy_pl(device, d->pl_warp_rife, NULL);
 			if (d->dsl_luma) d->destroy_dsl(device, d->dsl_luma, NULL);
 			if (d->dsl_flow) d->destroy_dsl(device, d->dsl_flow, NULL);
+			if (d->dsl_smooth) d->destroy_dsl(device, d->dsl_smooth, NULL);
 			if (d->dsl_warp) d->destroy_dsl(device, d->dsl_warp, NULL);
+			if (d->dsl_rgb_down) d->destroy_dsl(device, d->dsl_rgb_down, NULL);
+			if (d->dsl_warp_rife) d->destroy_dsl(device, d->dsl_warp_rife, NULL);
 			if (d->sampler) d->destroy_sampler(device, d->sampler, NULL);
 		}
 		next_d = d->next_destroy;

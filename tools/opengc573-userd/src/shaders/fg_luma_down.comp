@@ -4,10 +4,11 @@ layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
 layout(set = 0, binding = 0) uniform sampler2D uSrc;
 layout(set = 0, binding = 1, r16f) writeonly uniform image2D uLuma;
 
+// mode: 0 = RGBA color -> luma, 1 = BGRA color -> luma, 2 = R16F luma -> 2x2 box downsample
 layout(push_constant) uniform Push {
     uint dstW;
     uint dstH;
-    uint isBgra;
+    uint mode;
 } pc;
 
 void main() {
@@ -16,11 +17,27 @@ void main() {
     if (x >= pc.dstW || y >= pc.dstH) {
         return;
     }
-    vec2 uv = (vec2(x, y) + 0.5) / vec2(pc.dstW, pc.dstH);
-    vec3 c = texture(uSrc, uv).rgb;
-    if (pc.isBgra != 0u) {
-        c = c.bgr;
+
+    vec2 dstTexel = 1.0 / vec2(float(pc.dstW), float(pc.dstH));
+    vec2 uv = (vec2(x, y) + 0.5) * dstTexel;
+
+    float luma;
+    if (pc.mode == 2u) {
+        // 4-tap tent/box downsample of single-channel luma
+        vec2 off = dstTexel * 0.25;
+        luma = (
+            texture(uSrc, uv + vec2(-off.x, -off.y)).r +
+            texture(uSrc, uv + vec2( off.x, -off.y)).r +
+            texture(uSrc, uv + vec2(-off.x,  off.y)).r +
+            texture(uSrc, uv + vec2( off.x,  off.y)).r
+        ) * 0.25;
+    } else {
+        vec3 c = texture(uSrc, uv).rgb;
+        if (pc.mode == 1u) {
+            c = c.bgr;
+        }
+        luma = dot(c, vec3(0.299, 0.587, 0.114));
     }
-    float luma = dot(c, vec3(0.299, 0.587, 0.114));
+
     imageStore(uLuma, ivec2(x, y), vec4(luma, 0.0, 0.0, 1.0));
 }
