@@ -196,5 +196,193 @@ class LauncherTests(unittest.TestCase):
             self.assertEqual(found, str(library))
 
 
+class ObsDetectionTests(unittest.TestCase):
+    def _entry(
+        self,
+        *,
+        desktop_id: str = "com.obsproject.Studio.desktop",
+        name: str = "OBS Studio",
+        exec_line: str = "obs %F",
+        flatpak: bool = False,
+        snap: bool = False,
+    ) -> ai.AppEntry:
+        return ai.AppEntry(
+            desktop_id=desktop_id,
+            name=name,
+            exec_line=exec_line,
+            icon="obs",
+            desktop_path=f"/usr/share/applications/{desktop_id}",
+            flatpak=flatpak,
+            snap=snap,
+        )
+
+    def test_detect_native_obs_with_and_without_shortcut(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            obs_entry = self._entry()
+            with mock.patch.object(Path, "home", return_value=home):
+                info = ai.detect_obs(apps=[obs_entry])
+                self.assertTrue(info.installed)
+                self.assertEqual(info.packaging, "native")
+                self.assertFalse(info.sandboxed)
+                self.assertFalse(info.launcher_installed)
+                self.assertEqual(info.status_label, "Native")
+
+                library = home / "libgc573-v4l2.so"
+                library.write_bytes(b"\x7fELF")
+                ok, msg = ai.create_launcher(obs_entry, str(library))
+                self.assertTrue(ok, msg)
+
+                info_after = ai.detect_obs(apps=[obs_entry])
+                self.assertTrue(info_after.launcher_installed)
+                self.assertEqual(info_after.status_label, "Native · Shortcut")
+
+    def test_detect_flatpak_and_snap_obs(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            flatpak_obs = self._entry(
+                exec_line="/usr/bin/flatpak run com.obsproject.Studio",
+                flatpak=True,
+            )
+            snap_obs = self._entry(
+                desktop_id="obs-studio.desktop",
+                exec_line="snap run obs-studio",
+                snap=True,
+            )
+            with mock.patch.object(Path, "home", return_value=home):
+                fp = ai.detect_obs(apps=[flatpak_obs])
+                self.assertTrue(fp.installed)
+                self.assertEqual(fp.packaging, "flatpak")
+                self.assertTrue(fp.sandboxed)
+                self.assertEqual(fp.status_label, "Flatpak (sandbox)")
+
+                sn = ai.detect_obs(apps=[snap_obs])
+                self.assertTrue(sn.installed)
+                self.assertEqual(sn.packaging, "snap")
+                self.assertTrue(sn.sandboxed)
+
+    def test_prefers_native_over_flatpak(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            flatpak_obs = self._entry(
+                exec_line="/usr/bin/flatpak run com.obsproject.Studio",
+                flatpak=True,
+            )
+            native_obs = self._entry(desktop_id="obs.desktop", exec_line="obs")
+            with mock.patch.object(Path, "home", return_value=home):
+                info = ai.detect_obs(apps=[flatpak_obs, native_obs])
+                self.assertEqual(info.packaging, "native")
+                self.assertFalse(info.sandboxed)
+
+    def test_falls_back_to_path_binary_or_missing(self) -> None:
+        info = ai.detect_obs(apps=[], which=lambda name: "/usr/bin/obs" if name == "obs" else None)
+        self.assertTrue(info.installed)
+        self.assertEqual(info.packaging, "native")
+        self.assertEqual(info.binary, "/usr/bin/obs")
+
+        missing = ai.detect_obs(apps=[], which=lambda _name: None)
+        self.assertFalse(missing.installed)
+        self.assertEqual(missing.packaging, "missing")
+        self.assertEqual(missing.status_label, "Not detected")
+
+
+class ObsSetupPlanTests(unittest.TestCase):
+    def test_clean_exec_command_strips_desktop_field_codes(self) -> None:
+        self.assertEqual(ai._clean_exec_command("obs %F"), "obs")
+        self.assertEqual(
+            ai._clean_exec_command("/usr/bin/obs --startstreaming %U"),
+            "/usr/bin/obs --startstreaming",
+        )
+
+    def test_plan_for_all_four_manifest_profiles(self) -> None:
+        import card_profile
+
+        native_obs = ai.ObsInfo(
+            installed=True,
+            packaging="native",
+            entry=ai.AppEntry(
+                desktop_id="com.obsproject.Studio.desktop",
+                name="OBS Studio",
+                exec_line="obs %F",
+                icon="obs",
+                desktop_path="/usr/share/applications/com.obsproject.Studio.desktop",
+                flatpak=False,
+                snap=False,
+            ),
+            launcher_installed=False,
+        )
+
+        for slug in ("gc573", "gc570d", "hwsuhd", "gc553g2"):
+            prof = card_profile.static_profile(slug)
+            lib_path = f"/usr/local/lib/{prof.preload_library}" if prof.preload_library else ""
+            plan = ai.build_obs_setup_plan(
+                prof,
+                obs=native_obs,
+                apps=[native_obs.entry],
+                preload_library_path=lib_path,
+                path_exists=lambda _p: False,
+            )
+            self.assertEqual(
+                [s.key for s in plan.statuses],
+                ["obs", "preload", "loopback", "audio_tap"],
+            )
+            if prof.is_uvc:
+                self.assertEqual(plan.recommended_path, "uvc")
+                self.assertIn("USB UVC", plan.snippet)
+            else:
+                self.assertEqual(plan.recommended_path, "preload")
+                self.assertIn(prof.preload_library, plan.snippet)
+                for node in prof.preload_nodes:
+                    self.assertIn(node, plan.snippet)
+                self.assertIn(ai.DEFAULT_AUDIO_TAP_NODE, plan.snippet)
+
+    def test_sandboxed_obs_recommends_loopback(self) -> None:
+        import card_profile
+
+        prof = card_profile.static_profile("gc573")
+        flatpak_obs = ai.ObsInfo(
+            installed=True,
+            packaging="flatpak",
+            entry=ai.AppEntry(
+                desktop_id="com.obsproject.Studio.desktop",
+                name="OBS Studio",
+                exec_line="/usr/bin/flatpak run com.obsproject.Studio",
+                icon="obs",
+                desktop_path=(
+                    "/var/lib/flatpak/exports/share/applications/"
+                    "com.obsproject.Studio.desktop"
+                ),
+                flatpak=True,
+                snap=False,
+            ),
+            launcher_installed=False,
+        )
+        plan = ai.build_obs_setup_plan(
+            prof,
+            obs=flatpak_obs,
+            apps=[flatpak_obs.entry],
+            preload_library_path="/usr/local/lib/libgc573-v4l2.so",
+            v4l2_enabled=True,
+            audio_tap_enabled=True,
+            audio_tap_sink_present=True,
+            path_exists=lambda p: p in prof.v4l2_nodes,
+        )
+        self.assertEqual(plan.recommended_path, "loopback")
+        for node in prof.v4l2_nodes:
+            self.assertIn(node, plan.snippet)
+        statuses = {s.key: s for s in plan.statuses}
+        self.assertEqual(statuses["obs"].tone, "warn")
+        self.assertEqual(statuses["loopback"].state, "Enabled")
+        self.assertEqual(statuses["audio_tap"].state, "Active")
+
+    def test_doc_links_point_to_existing_repo_docs(self) -> None:
+        repo_root = Path(__file__).resolve().parents[3]
+        obs_md = repo_root / ai.DOCS_OBS_RELPATH
+        ts_md = repo_root / ai.DOCS_TROUBLESHOOTING_RELPATH
+        self.assertTrue(obs_md.is_file())
+        self.assertTrue(ts_md.is_file())
+        self.assertIn("OBS Shows Black Screen on Startup", ts_md.read_text(encoding="utf-8"))
+
+
 if __name__ == "__main__":
     unittest.main()
