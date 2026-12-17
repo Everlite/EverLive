@@ -28,7 +28,10 @@ STREAMER = REPO_ROOT / "tools" / "opengc573-userd" / "src" / "gc573_user_streame
 GC570D = REPO_ROOT / "tools" / "opengc570d-userd" / "src" / "gc570d_everlive.c"
 
 KBD_RE = re.compile(r"<kbd>(.*?)</kbd>", re.IGNORECASE)
-QKEY_RE = re.compile(r'QKeySequence\("([^"]+)"\)')
+QKEY_RE = re.compile(r'(?:QKeySequence|_connect_(?:app|window)_shortcut)\(\s*"([^"]+)"')
+QKEY_LOOP_RE = re.compile(
+    r"for\s+seq\s+in\s+\(([^)]+)\):\s*\n\s*self\._connect_(?:app|window)_shortcut"
+)
 SDLK_RE = re.compile(r"\bSDLK_([A-Za-z0-9_]+)")
 SCANCODE_RE = re.compile(r"\bSDL_SCANCODE_([A-Za-z0-9_]+)")
 
@@ -121,6 +124,9 @@ def source_universe() -> set[str]:
         text = path.read_text(encoding="utf-8")
         for raw in QKEY_RE.findall(text):
             universe.add(command_shortcut_name(raw))
+        for tuple_body in QKEY_LOOP_RE.findall(text):
+            for raw in re.findall(r'"([^"]+)"', tuple_body):
+                universe.add(command_shortcut_name(raw))
 
     for path in (DISPLAY, STREAMER):
         text = path.read_text(encoding="utf-8")
