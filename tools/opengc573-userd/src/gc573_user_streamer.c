@@ -800,7 +800,7 @@ static void print_usage(const char *prog)
 	printf("  --fg-low-latency  Preserve the minimal Vulkan swapchain image count\n");
 	printf("                    (LSFGVK_PRESERVE_SWAPCHAIN_IMAGE_COUNT=1, default).\n");
 	printf("  --no-fg-low-latency  Let lsfg-vk add its default buffering.\n");
-	printf("  --fg-backend MODE Frame generation backend: lsfg (accepted for parity).\n");
+	printf("  --fg-backend MODE Frame generation backend: lsfg | native.\n");
 	printf("  -V, --version     Print version information and exit.\n");
 	printf("  -h, --help        Show this help message and exit.\n");
 	printf("  Hotkeys: g cycles frame generation Off -> 2x -> 3x -> 4x -> Off.\n");
@@ -5758,10 +5758,14 @@ static void framegen_sync_pacer(void)
 
 static void framegen_apply_config(void)
 {
+	struct gc573_fg_config cfg;
+
 	pthread_mutex_lock(&g_framegen_lock);
+	cfg = g_fg_config;
 	if (g_framegen)
 		gc573_framegen_set_config(g_framegen, &g_fg_config);
 	pthread_mutex_unlock(&g_framegen_lock);
+	gc573_fg_update_native_config(&cfg);
 	framegen_sync_pacer();
 }
 
@@ -5793,24 +5797,25 @@ static void framegen_describe(char *out, size_t len)
 		return;
 
 	int mult = st.multiplier > 1 ? st.multiplier : 2;
+	const char *tag = st.native_backend ? "Native FG" : "LSFG";
 	ready = st.layer_found && st.dll_found && st.vulkan_active;
 	if (!ready) {
 		const char *why = !st.layer_found ? "LAYER" :
 				  (!st.dll_found ? "DLL" : "VULKAN");
 
-		snprintf(out, len, "LSFG %dx [MISSING %s]", mult, why);
+		snprintf(out, len, "%s %dx [MISSING %s]", tag, mult, why);
 		return;
 	}
 
 	if (st.deduplicator_active)
-		snprintf(out, len, "LSFG %dx (30p): %.1f -> %.1f FPS | Flow %d%%",
-			 mult,
+		snprintf(out, len, "%s %dx (30p): %.1f -> %.1f FPS | Flow %d%%",
+			 tag, mult,
 			 st.unique_fps > 0.5 ? st.unique_fps : st.present_fps,
 			 st.output_fps,
 			 (int)(st.flow_scale * 100.0f + 0.5f));
 	else
-		snprintf(out, len, "LSFG %dx: %.1f -> %.1f FPS",
-			 mult, st.present_fps, st.output_fps);
+		snprintf(out, len, "%s %dx: %.1f -> %.1f FPS",
+			 tag, mult, st.present_fps, st.output_fps);
 }
 
 static void framegen_teardown(void)
@@ -6489,11 +6494,11 @@ static void publish_ipc_stats(bool have_signal, bool streaming,
 	st.framegen_layer_found = fgst.layer_found;
 	st.framegen_dll_found = fgst.dll_found;
 	st.framegen_vulkan_active = fgst.vulkan_active;
-	st.framegen_native_backend = false;
+	st.framegen_native_backend = fgst.native_backend;
 	st.framegen_dedup_active = fgst.deduplicator_active;
 	if (fgst.deduplicator_active && fgst.unique_fps > 0.5) {
 		st.framegen_present_fps = fgst.unique_fps;
-		if (fgst.layer_found && fgst.dll_found && fgst.vulkan_active)
+		if (fgst.layer_found && (fgst.dll_found || fgst.native_backend) && fgst.vulkan_active)
 			st.framegen_output_fps = fgst.unique_fps *
 						 (double)st.framegen_multiplier;
 	}
@@ -6748,27 +6753,37 @@ static void apply_ipc_command(const struct gc573_ipc_cmd *cmd,
 			settings_changed = true;
 		}
 
+		bool native_backend = g_fg_config.native_backend;
+
+		if (cmd->mode[0]) {
+			bool next_native = (strcmp(cmd->mode, "native") == 0);
+			if (next_native != native_backend) {
+				native_backend = next_native;
+				settings_changed = true;
+			}
+		}
 		if (mode != g_fg_config.mode) {
 			/* A mode change retries Vulkan or switches to OpenGL. */
 			g_fg_fallback = false;
 			g_present_rebuild = true;
 		}
-		/* Swapchain/layer settings only take effect on a fresh lsfg-vk instance. */
+		/* Swapchain/layer settings only take effect on a fresh Vulkan instance. */
 		if (settings_changed && mode != GC573_FG_OFF)
 			g_present_rebuild = true;
 
 		pthread_mutex_lock(&g_framegen_lock);
 		g_fg_config.mode = mode;
 		g_fg_config.multiplier = mult;
-		g_fg_config.native_backend = false;
+		g_fg_config.native_backend = native_backend;
 		g_fg_config.flow_scale = flow;
 		g_fg_config.perf_mode = perf;
 		g_fg_config.low_latency = low_latency;
 		pthread_mutex_unlock(&g_framegen_lock);
 
 		framegen_apply_config();
-		printf("[IPC] Frame generation: %s %dx (lsfg, flow %d%%, perf %s, low-latency %s)\n",
+		printf("[IPC] Frame generation: %s %dx (%s, flow %d%%, perf %s, low-latency %s)\n",
 		       framegen_mode_name(mode), mult,
+		       native_backend ? "native" : "lsfg",
 		       (int)(flow * 100.0f + 0.5f),
 		       perf ? "on" : "off",
 		       low_latency ? "on" : "off");
@@ -7060,10 +7075,11 @@ int main(int argc, char *argv[])
 		} else if (strncmp(argv[i], "--fg-mult=", 10) == 0) {
 			g_fg_config.multiplier = gc573_fg_clamp_multiplier(atoi(argv[i] + 10));
 		} else if (strcmp(argv[i], "--fg-backend") == 0 && i + 1 < argc) {
-			++i;
-			g_fg_config.native_backend = false;
+			const char *be = argv[++i];
+			g_fg_config.native_backend = (strcasecmp(be, "native") == 0);
 		} else if (strncmp(argv[i], "--fg-backend=", 13) == 0) {
-			g_fg_config.native_backend = false;
+			const char *be = argv[i] + 13;
+			g_fg_config.native_backend = (strcasecmp(be, "native") == 0);
 		} else if (strcmp(argv[i], "--fg-dedup") == 0) {
 			if (g_fg_config.mode == GC573_FG_60_TO_120)
 				g_fg_config.mode = GC573_FG_30_TO_60;

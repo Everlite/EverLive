@@ -224,6 +224,7 @@ bool gc573_fg_prepare_pacer(const struct gc573_fg_config *cfg,
  * gc573_fg_update_pacer_hz - Update Vulkan pacer target Hz live and in env
  */
 void gc573_fg_update_pacer_hz(double target_hz);
+void gc573_fg_update_native_config(const struct gc573_fg_config *cfg);
 
 /* ------------------------------------------------------------------ */
 /* Phase-locked 2:1 HDMI parity deduplicator                           */

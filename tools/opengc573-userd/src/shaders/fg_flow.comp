@@ -1,0 +1,73 @@
+#version 450
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uPrevLuma;
+layout(set = 0, binding = 1) uniform sampler2D uCurrLuma;
+layout(set = 0, binding = 2, rgba16f) writeonly uniform image2D uFlowOut;
+
+layout(push_constant) uniform Push {
+    uint flowW;
+    uint flowH;
+    uint perfMode;
+} pc;
+
+// Fast 5-tap cross SAD (5 samples instead of 25): ~5x faster with linear filtering.
+float fastCrossSad(vec2 uv0, vec2 uv1, vec2 texel) {
+    float s = abs(texture(uPrevLuma, uv0).r - texture(uCurrLuma, uv1).r) * 2.0;
+    s += abs(texture(uPrevLuma, uv0 + vec2(texel.x, 0.0)).r - texture(uCurrLuma, uv1 + vec2(texel.x, 0.0)).r);
+    s += abs(texture(uPrevLuma, uv0 - vec2(texel.x, 0.0)).r - texture(uCurrLuma, uv1 - vec2(texel.x, 0.0)).r);
+    s += abs(texture(uPrevLuma, uv0 + vec2(0.0, texel.y)).r - texture(uCurrLuma, uv1 + vec2(0.0, texel.y)).r);
+    s += abs(texture(uPrevLuma, uv0 - vec2(0.0, texel.y)).r - texture(uCurrLuma, uv1 - vec2(0.0, texel.y)).r);
+    return s * (1.0 / 6.0);
+}
+
+void main() {
+    uint x = gl_GlobalInvocationID.x;
+    uint y = gl_GlobalInvocationID.y;
+    if (x >= pc.flowW || y >= pc.flowH) {
+        return;
+    }
+
+    vec2 texel = 1.0 / vec2(float(pc.flowW), float(pc.flowH));
+    vec2 uv = (vec2(x, y) + 0.5) * texel;
+    float zeroSad = fastCrossSad(uv, uv, texel);
+
+    if (zeroSad < 0.01) {
+        imageStore(uFlowOut, ivec2(x, y), vec4(0.0, 0.0, zeroSad, 1.0));
+        return;
+    }
+
+    vec2 bestMv = vec2(0.0);
+    float bestSad = zeroSad;
+
+    // Iterative diamond search: 3 scales (8 px -> 4 px -> 2 px -> 1 px) = ~16 evals total!
+    const float steps[4] = float[4](8.0, 4.0, 2.0, 1.0);
+    const vec2 dirs[4] = vec2[4](
+        vec2(1.0, 0.0), vec2(-1.0, 0.0),
+        vec2(0.0, 1.0), vec2(0.0, -1.0)
+    );
+
+    int maxLevel = (pc.perfMode != 0u) ? 3 : 4;
+    for (int lvl = 0; lvl < maxLevel; lvl++) {
+        float st = steps[lvl];
+        vec2 center = bestMv;
+        for (int d = 0; d < 4; d++) {
+            vec2 mv = center + dirs[d] * st * texel;
+            float s = fastCrossSad(uv - mv * 0.5, uv + mv * 0.5, texel);
+            s += 0.0005 * length(mv / texel);
+            if (s < bestSad) {
+                bestSad = s;
+                bestMv = mv;
+            }
+        }
+    }
+
+    float staticMask = 0.0;
+    if (bestSad > zeroSad * 0.85) {
+        bestMv = vec2(0.0);
+        bestSad = zeroSad;
+        staticMask = 1.0;
+    }
+
+    imageStore(uFlowOut, ivec2(x, y), vec4(bestMv, bestSad, staticMask));
+}

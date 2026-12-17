@@ -1,0 +1,52 @@
+#version 450
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uPrevFrame;
+layout(set = 0, binding = 1) uniform sampler2D uCurrFrame;
+layout(set = 0, binding = 2) uniform sampler2D uFlowTex;
+layout(set = 0, binding = 3, rgba8) writeonly uniform image2D uOutFrame;
+
+layout(push_constant) uniform Push {
+    uint outW;
+    uint outH;
+    float alpha;
+    uint isBgra;
+} pc;
+
+void main() {
+    uint x = gl_GlobalInvocationID.x;
+    uint y = gl_GlobalInvocationID.y;
+    if (x >= pc.outW || y >= pc.outH) {
+        return;
+    }
+
+    vec2 uv = (vec2(x, y) + 0.5) / vec2(pc.outW, pc.outH);
+    vec4 flow = texture(uFlowTex, uv);
+    vec2 mv = flow.xy;
+    float sadErr = flow.z;
+    float staticMask = flow.w;
+
+    vec4 prevC = texture(uPrevFrame, uv);
+    vec4 currC = texture(uCurrFrame, uv);
+
+    // Scene cut or static HUD/background: clean temporal blend without warping
+    float warpWeight = (1.0 - clamp(staticMask, 0.0, 1.0)) * (1.0 - smoothstep(0.08, 0.22, sadErr));
+
+    vec4 wPrev = texture(uPrevFrame, clamp(uv - mv * pc.alpha, vec2(0.0), vec2(1.0)));
+    vec4 wCurr = texture(uCurrFrame, clamp(uv + mv * (1.0 - pc.alpha), vec2(0.0), vec2(1.0)));
+
+    // Consistency weight: if warped prev & curr disagree strongly (disocclusion),
+    // attenuate warp and fall back toward clean blend.
+    float diff = length(wPrev.rgb - wCurr.rgb);
+    float consistency = 1.0 - smoothstep(0.15, 0.45, diff);
+
+    vec4 warped = mix(wPrev, wCurr, pc.alpha);
+    vec4 linearBlend = mix(prevC, currC, pc.alpha);
+    vec4 finalC = mix(linearBlend, warped, warpWeight * consistency);
+    finalC.a = 1.0;
+
+    if (pc.isBgra != 0u) {
+        finalC = finalC.bgra;
+    }
+    imageStore(uOutFrame, ivec2(x, y), finalC);
+}

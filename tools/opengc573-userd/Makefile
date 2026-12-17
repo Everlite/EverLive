@@ -69,7 +69,11 @@ ENTRY_OBJS := \
 	src/gc573_user_diag.o
 
 TARGETS := gc573_user_probe gc573_user_streamer everlive_userd gc573_user_diag \
-           libgc573-v4l2.so libeverlive-vk-pacer.so
+           libgc573-v4l2.so libeverlive-vk-pacer.so libeverlive-fg-native.so
+
+GLSLC ?= glslc
+SHADER_SRCS := src/shaders/fg_luma_down.comp src/shaders/fg_flow.comp src/shaders/fg_warp_blend.comp
+SHADER_HDRS := $(SHADER_SRCS:.comp=.spv.h)
 
 all: $(TARGETS)
 
@@ -103,6 +107,16 @@ libgc573-v4l2.so: src/gc573-v4l2.c \
 libeverlive-vk-pacer.so: src/everlive_vk_pacer.c
 	$(CC) $(BASE_CFLAGS) -fvisibility=hidden -shared -fPIC \
 		-o $@ $< $(LDFLAGS)
+	@chmod 0644 $@
+
+src/shaders/%.spv.h: src/shaders/%.comp
+	$(GLSLC) -O $< -o $(@:.spv.h=.spv)
+	python3 -c 'import pathlib, sys; spv = pathlib.Path(sys.argv[1]).read_bytes(); sym = pathlib.Path(sys.argv[1]).stem + "_spv"; out = f"static const unsigned char {sym}[] = {{\n" + ", ".join(f"0x{b:02x}" for b in spv) + f"\n}};\nstatic const unsigned int {sym}_len = {len(spv)};\n"; pathlib.Path(sys.argv[2]).write_text(out)' $(@:.spv.h=.spv) $@
+	rm -f $(@:.spv.h=.spv)
+
+libeverlive-fg-native.so: src/everlive_fg_native.c $(SHADER_HDRS)
+	$(CC) $(BASE_CFLAGS) -fvisibility=hidden -shared -fPIC \
+		-o $@ src/everlive_fg_native.c $(LDFLAGS) -lm
 	@chmod 0644 $@
 
 $(CORE_LIB):
@@ -139,7 +153,7 @@ framegen-selftest:
 -include $(HW_OBJS:.o=.d) $(STREAM_OBJS:.o=.d) $(ENTRY_OBJS:.o=.d) $(OSD_OBJ:.o=.d) $(AUDIO_TAP_OBJ:.o=.d)
 
 clean:
-	rm -f src/*.o src/*.d $(OSD_OBJ) $(OSD_OBJ:.o=.d) $(AUDIO_TAP_OBJ) $(AUDIO_TAP_OBJ:.o=.d) $(TARGETS)
+	rm -f src/*.o src/*.d src/shaders/*.spv src/shaders/*.spv.h $(OSD_OBJ) $(OSD_OBJ:.o=.d) $(AUDIO_TAP_OBJ) $(AUDIO_TAP_OBJ:.o=.d) $(TARGETS)
 
 PREFIX     ?= /usr/local
 DESTDIR    ?=
@@ -149,7 +163,7 @@ LIBDIR     ?= $(PREFIX)/lib
 install-bin: all
 	install -d $(DESTDIR)$(BINDIR) $(DESTDIR)$(LIBDIR)
 	install -m 0755 gc573_user_streamer everlive_userd gc573_user_probe gc573_user_diag $(DESTDIR)$(BINDIR)/
-	install -m 0644 libgc573-v4l2.so libeverlive-vk-pacer.so $(DESTDIR)$(LIBDIR)/
+	install -m 0644 libgc573-v4l2.so libeverlive-vk-pacer.so libeverlive-fg-native.so $(DESTDIR)$(LIBDIR)/
 
 uninstall-bin:
 	rm -f $(DESTDIR)$(BINDIR)/gc573_user_streamer \
@@ -157,7 +171,8 @@ uninstall-bin:
 		$(DESTDIR)$(BINDIR)/gc573_user_probe \
 		$(DESTDIR)$(BINDIR)/gc573_user_diag \
 		$(DESTDIR)$(LIBDIR)/libgc573-v4l2.so \
-		$(DESTDIR)$(LIBDIR)/libeverlive-vk-pacer.so
+		$(DESTDIR)$(LIBDIR)/libeverlive-vk-pacer.so \
+		$(DESTDIR)$(LIBDIR)/libeverlive-fg-native.so
 
 print-install-files:
 	@printf '%s\n' \
@@ -166,6 +181,7 @@ print-install-files:
 		$(BINDIR)/gc573_user_probe \
 		$(BINDIR)/gc573_user_diag \
 		$(LIBDIR)/libgc573-v4l2.so \
-		$(LIBDIR)/libeverlive-vk-pacer.so
+		$(LIBDIR)/libeverlive-vk-pacer.so \
+		$(LIBDIR)/libeverlive-fg-native.so
 
 .PHONY: all test selftest framegen-selftest clean install-bin uninstall-bin print-install-files

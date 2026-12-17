@@ -50,6 +50,7 @@ SYSTEM_INSTALL_PATHS := \
 	$(SYSLIBDIR)/systemd/user/everlive.service \
 	$(SYSLIBDIR)/systemd/user/opengc570d-userd.service \
 	$(SYSDATADIR)/pipewire/pipewire.conf.d/50-everlive-capture.conf \
+	$(SYSDATADIR)/vulkan/implicit_layer.d/VkLayer_EVERLIVE_fg_native.json \
 	$(DOCDIR)/README.md \
 	$(DOCDIR)/CHANGELOG.md \
 	$(DOCDIR)/gc570d.conf.example
@@ -171,6 +172,12 @@ install-system: all
 	chmod 0644 $(DESTDIR)$(SYSLIBDIR)/systemd/user/opengc570d-userd.service
 	# PipeWire dedicated capture sink (EverLive Capture Audio)
 	install -Dm0644 $(PKG_DIR)/50-everlive-capture.conf $(DESTDIR)$(SYSDATADIR)/pipewire/pipewire.conf.d/50-everlive-capture.conf
+	# Native Vulkan framegen implicit layer manifest (gated on EVERLIVE_FG_NATIVE=1)
+	install -d $(DESTDIR)$(SYSDATADIR)/vulkan/implicit_layer.d
+	sed 's|/usr/local/lib/libeverlive-fg-native.so|$(LIBDIR)/libeverlive-fg-native.so|g' \
+		$(GC573_DIR)/VkLayer_EVERLIVE_fg_native.json \
+		> $(DESTDIR)$(SYSDATADIR)/vulkan/implicit_layer.d/VkLayer_EVERLIVE_fg_native.json
+	chmod 0644 $(DESTDIR)$(SYSDATADIR)/vulkan/implicit_layer.d/VkLayer_EVERLIVE_fg_native.json
 	# Documentation
 	install -Dm0644 README.md $(DESTDIR)$(DOCDIR)/README.md
 	install -Dm0644 CHANGELOG.md $(DESTDIR)$(DOCDIR)/CHANGELOG.md

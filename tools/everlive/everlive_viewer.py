@@ -215,6 +215,7 @@ FRAMEGEN_KEYS = {key for _, key in FRAMEGEN_OPTIONS}
 
 FRAMEGEN_BACKEND_OPTIONS = [
     ("LSFG-VK (External, Beta)", "lsfg"),
+    ("EverLive Native (Vulkan Compute, Experimental)", "native"),
 ]
 
 # Older settings files / scripts used 60to120/30to60 or shader-pipeline names.
@@ -11639,8 +11640,43 @@ if HAS_QT:
                 "into the 'lsfg-vk' Beta in Steam, then press Re-check."
             )
 
+        def _probe_native_fg_lib(self) -> Optional[str]:
+            tools_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+            for cand in (
+                os.path.join(tools_dir, "opengc573-userd", "libeverlive-fg-native.so"),
+                "/usr/local/lib/libeverlive-fg-native.so",
+                "/usr/lib/libeverlive-fg-native.so",
+            ):
+                if os.path.isfile(cand):
+                    return cand
+            return None
+
         def _refresh_fg_readiness(self):
             """Offline probe so readiness is visible before any stream starts."""
+            backend = (
+                self.combo_fg_backend.currentData()
+                if hasattr(self, "combo_fg_backend")
+                else self.saved_cfg.get("fg_backend", "lsfg")
+            )
+            if str(backend or "").lower() == "native":
+                lib = self._probe_native_fg_lib()
+                self._fg_ready_ok = bool(lib)
+                if hasattr(self, "lbl_fg_ready"):
+                    if lib:
+                        self.lbl_fg_ready.setText("✓ Native Ready")
+                        self.lbl_fg_ready.setStyleSheet(
+                            "color: #5ED4B2; font-size: 11px; font-weight: 700;"
+                        )
+                        self.lbl_fg_ready.setToolTip(f"Native Vulkan Compute FG ready\n{lib}")
+                    else:
+                        self.lbl_fg_ready.setText("⚠ Build Native Lib")
+                        self.lbl_fg_ready.setStyleSheet(
+                            "color: #F5C84B; font-size: 11px; font-weight: 700;"
+                        )
+                        self.lbl_fg_ready.setToolTip(
+                            "Build libeverlive-fg-native.so in tools/opengc573-userd"
+                        )
+                return
             try:
                 probe = probe_lsfg_vk()
             except Exception:

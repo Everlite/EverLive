@@ -5,3 +5,6 @@ gc573_user_streamer
 gc573_user_diag
 everlive_userd
 libeverlive-vk-pacer.so
+libeverlive-fg-native.so
+src/shaders/*.spv
+src/shaders/*.spv.h

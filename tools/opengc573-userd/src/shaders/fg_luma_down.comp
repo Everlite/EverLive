@@ -1,0 +1,26 @@
+#version 450
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uSrc;
+layout(set = 0, binding = 1, r16f) writeonly uniform image2D uLuma;
+
+layout(push_constant) uniform Push {
+    uint dstW;
+    uint dstH;
+    uint isBgra;
+} pc;
+
+void main() {
+    uint x = gl_GlobalInvocationID.x;
+    uint y = gl_GlobalInvocationID.y;
+    if (x >= pc.dstW || y >= pc.dstH) {
+        return;
+    }
+    vec2 uv = (vec2(x, y) + 0.5) / vec2(pc.dstW, pc.dstH);
+    vec3 c = texture(uSrc, uv).rgb;
+    if (pc.isBgra != 0u) {
+        c = c.bgr;
+    }
+    float luma = dot(c, vec3(0.299, 0.587, 0.114));
+    imageStore(uLuma, ivec2(x, y), vec4(luma, 0.0, 0.0, 1.0));
+}

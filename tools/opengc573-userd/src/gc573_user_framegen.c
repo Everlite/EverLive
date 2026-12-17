@@ -529,6 +529,83 @@ void gc573_fg_probe_system(struct gc573_fg_probe *out)
 		out->dll_found = true;
 }
 
+static bool fg_resolve_layer_lib(const char *soname, char *out, size_t out_len);
+static void fg_env_append_token(const char *env_name, const char *token);
+static void fg_write_json_escaped(FILE *f, const char *s);
+
+static bool fg_prepare_native_layer(const struct gc573_fg_config *cfg,
+				    struct gc573_fg_probe *out)
+{
+	char lib_path[PATH_MAX];
+	char layer_dir[PATH_MAX];
+	char json_path[PATH_MAX];
+	char xdg_fallback[PATH_MAX];
+	char scale[16];
+	char mult_str[8];
+	const char *xdg_cfg = getenv("XDG_CONFIG_HOME");
+	int mult = gc573_fg_clamp_multiplier(cfg->multiplier);
+	FILE *f;
+
+	memset(out, 0, sizeof(*out));
+	if (!fg_resolve_layer_lib("libeverlive-fg-native.so", lib_path, sizeof(lib_path)))
+		return false;
+
+	if (!xdg_cfg || !*xdg_cfg) {
+		char home[PATH_MAX];
+		fg_home_dir(home, sizeof(home));
+		fg_path(xdg_fallback, sizeof(xdg_fallback), home, "/.config", NULL);
+		xdg_cfg = xdg_fallback;
+	}
+
+	fg_path(layer_dir, sizeof(layer_dir), xdg_cfg, "/everlive/vk_layers", NULL);
+	fg_mkdir_p(layer_dir);
+	fg_path(json_path, sizeof(json_path), layer_dir,
+		"/VkLayer_EVERLIVE_fg_native.json", NULL);
+
+	f = fopen(json_path, "w");
+	if (!f)
+		return false;
+
+	fprintf(f, "{\n");
+	fprintf(f, "  \"file_format_version\": \"1.1.0\",\n");
+	fprintf(f, "  \"layer\": {\n");
+	fprintf(f, "    \"name\": \"VK_LAYER_EVERLIVE_fg_native\",\n");
+	fprintf(f, "    \"description\": \"EverLive Native Vulkan Compute Frame Generation\",\n");
+	fprintf(f, "    \"implementation_version\": \"1\",\n");
+	fprintf(f, "    \"library_path\": \"");
+	fg_write_json_escaped(f, lib_path);
+	fprintf(f, "\",\n");
+	fprintf(f, "    \"type\": \"GLOBAL\",\n");
+	fprintf(f, "    \"api_version\": \"1.1.0\"\n");
+	fprintf(f, "  }\n");
+	fprintf(f, "}\n");
+	fclose(f);
+
+	snprintf(mult_str, sizeof(mult_str), "%d", mult);
+	gc573_fg_format_scale(cfg->flow_scale, scale, sizeof(scale));
+	setenv("EVERLIVE_FG_NATIVE_MULT", mult_str, 1);
+	setenv("EVERLIVE_FG_NATIVE_FLOW_SCALE", scale, 1);
+	setenv("EVERLIVE_FG_NATIVE_PERF", cfg->perf_mode ? "1" : "0", 1);
+
+	void (*set_cfg)(int, float, int) =
+		(void (*)(int, float, int))dlsym(RTLD_DEFAULT, "everlive_fg_native_set_config");
+	if (set_cfg)
+		set_cfg(mult, cfg->flow_scale, cfg->perf_mode ? 1 : 0);
+
+	/* Ensure lsfg-vk does not also attach when native backend is chosen. */
+	setenv("DISABLE_LSFGVK", "1", 1);
+	unsetenv("DISABLE_EVERLIVE_FG_NATIVE");
+	setenv("EVERLIVE_FG_NATIVE", "1", 1);
+	fg_env_append_token("VK_ADD_LAYER_PATH", layer_dir);
+	fg_env_append_token("VK_INSTANCE_LAYERS", "VK_LAYER_EVERLIVE_fg_native");
+
+	out->layer_found = true;
+	out->dll_found = true;
+	fg_copy(out->layer_dir, sizeof(out->layer_dir), layer_dir);
+	fg_copy(out->dll_path, sizeof(out->dll_path), lib_path);
+	return true;
+}
+
 bool gc573_fg_apply_env(const struct gc573_fg_config *cfg,
 			struct gc573_fg_probe *out)
 {
@@ -541,6 +618,12 @@ bool gc573_fg_apply_env(const struct gc573_fg_config *cfg,
 		return false;
 	if (!out)
 		out = &local;
+
+	if (cfg->native_backend)
+		return fg_prepare_native_layer(cfg, out);
+
+	unsetenv("EVERLIVE_FG_NATIVE");
+	setenv("DISABLE_EVERLIVE_FG_NATIVE", "1", 1);
 
 	/* Re-probe: the user may have just installed lsfg-vk or the game. */
 	gc573_fg_probe_system(out);
@@ -666,7 +749,7 @@ static void fg_env_append_token(const char *env_name, const char *token)
 	free(joined);
 }
 
-static bool fg_resolve_pacer_lib(char *out, size_t out_len)
+static bool fg_resolve_layer_lib(const char *soname, char *out, size_t out_len)
 {
 	char exe_path[PATH_MAX];
 	char exe_dir[PATH_MAX] = "";
@@ -684,17 +767,21 @@ static bool fg_resolve_pacer_lib(char *out, size_t out_len)
 
 	char cand1[PATH_MAX] = "";
 	char cand2[PATH_MAX] = "";
+	char cand3[PATH_MAX] = "";
+	char cand4[PATH_MAX] = "";
 
 	if (exe_dir[0]) {
-		fg_path(cand1, sizeof(cand1), exe_dir, "/libeverlive-vk-pacer.so", NULL);
-		fg_path(cand2, sizeof(cand2), exe_dir, "/../lib/libeverlive-vk-pacer.so", NULL);
+		fg_path(cand1, sizeof(cand1), exe_dir, "/", soname);
+		fg_path(cand2, sizeof(cand2), exe_dir, "/../lib/", soname);
 	}
+	fg_path(cand3, sizeof(cand3), "/usr/local/lib/", soname, NULL);
+	fg_path(cand4, sizeof(cand4), "/usr/lib/", soname, NULL);
 
 	const char *candidates[] = {
 		cand1[0] ? cand1 : NULL,
 		cand2[0] ? cand2 : NULL,
-		"/usr/local/lib/libeverlive-vk-pacer.so",
-		"/usr/lib/libeverlive-vk-pacer.so",
+		cand3,
+		cand4,
 	};
 
 	for (size_t i = 0; i < sizeof(candidates) / sizeof(candidates[0]); i++) {
@@ -708,6 +795,11 @@ static bool fg_resolve_pacer_lib(char *out, size_t out_len)
 		}
 	}
 	return false;
+}
+
+static bool fg_resolve_pacer_lib(char *out, size_t out_len)
+{
+	return fg_resolve_layer_lib("libeverlive-vk-pacer.so", out, out_len);
 }
 
 static void fg_write_json_escaped(FILE *f, const char *s)
@@ -724,13 +816,27 @@ double gc573_fg_target_output_hz(const struct gc573_fg_config *cfg,
 {
 	double base_hz;
 
-	if (!cfg || cfg->mode == GC573_FG_OFF || cfg->native_backend)
+	if (!cfg || cfg->mode == GC573_FG_OFF)
 		return 0.0;
 
 	base_hz = (source_hz >= 20.0 && source_hz <= 250.0) ? source_hz : 60.0;
 	if (cfg->mode == GC573_FG_30_TO_60 && base_hz > 45.0)
 		base_hz *= 0.5;
 	return base_hz * (double)gc573_fg_clamp_multiplier(cfg->multiplier);
+}
+
+void gc573_fg_update_native_config(const struct gc573_fg_config *cfg)
+{
+	if (!cfg || !cfg->native_backend)
+		return;
+	void (*set_cfg)(int, float, int) =
+		(void (*)(int, float, int))dlsym(RTLD_DEFAULT, "everlive_fg_native_set_config");
+	if (set_cfg) {
+		int mult = (cfg->mode == GC573_FG_OFF)
+				   ? 1
+				   : gc573_fg_clamp_multiplier(cfg->multiplier);
+		set_cfg(mult, cfg->flow_scale, cfg->perf_mode ? 1 : 0);
+	}
 }
 
 void gc573_fg_update_pacer_hz(double target_hz)
@@ -1599,6 +1705,7 @@ void gc573_framegen_get_stats(struct gc573_framegen *fg,
 
 	out->mode = fg->cfg.mode;
 	out->multiplier = gc573_fg_clamp_multiplier(fg->cfg.multiplier);
+	out->native_backend = fg->cfg.native_backend;
 	out->layer_found = fg->probe.layer_found;
 	out->dll_found = fg->probe.dll_found;
 	snprintf(out->dll_path, sizeof(out->dll_path), "%s", fg->probe.dll_path);
@@ -1623,7 +1730,8 @@ void gc573_framegen_get_stats(struct gc573_framegen *fg,
 	 * the layer, the DLL and the live Vulkan renderer are all present;
 	 * otherwise report the raw present rate so the UI can warn instead of lie.
 	 */
-	if (fg->probe.layer_found && fg->probe.dll_found && fg->vulkan_active)
+	if (fg->probe.layer_found && (fg->probe.dll_found || fg->cfg.native_backend) &&
+	    fg->vulkan_active)
 		out->output_fps = fg->present_fps * (double)out->multiplier;
 	else
 		out->output_fps = fg->present_fps;
