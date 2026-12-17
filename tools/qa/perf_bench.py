@@ -174,10 +174,7 @@ def format_markdown_table(
             "Slider drag (60 Hz frame budget)",
             "0 drops (< 16.67 ms)",
             "slider_drag",
-            lambda d: (
-                f"{d.get('dropped_frames', 0)} drops "
-                f"(max step {d.get('max_ms', 0):.2f} ms)"
-            ),
+            lambda d: f"{d.get('dropped_frames', 0)} drops (max step {d.get('max_ms', 0):.2f} ms)",
             lambda d: float(d.get("max_ms", 0.0)),
             "ms",
         ),
