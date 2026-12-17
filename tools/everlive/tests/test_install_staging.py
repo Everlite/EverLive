@@ -403,6 +403,54 @@ class InstallStagingTests(unittest.TestCase):
                 for token in forbidden_tokens:
                     self.assertNotIn(token, text)
 
+    def test_print_install_files_matches_manifest_paths(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            stage_base = td_path / "base"
+            _run(["make", "-C", str(REPO_ROOT), "install", f"DESTDIR={stage_base}", "PREFIX=/usr"])
+            base_manifest_paths = {e[0] for e in _parse_manifest(stage_base / MANIFEST_REL)}
+            printed_base = set(
+                _run(
+                    [
+                        "make",
+                        "--no-print-directory",
+                        "-s",
+                        "-C",
+                        str(REPO_ROOT),
+                        "print-install-files",
+                        "PREFIX=/usr",
+                    ]
+                ).stdout.splitlines()
+            )
+            self.assertEqual(printed_base, base_manifest_paths)
+
+            stage_hws = td_path / "hws"
+            _run(
+                [
+                    "make",
+                    "-C",
+                    str(REPO_ROOT),
+                    "install-hws",
+                    f"DESTDIR={stage_hws}",
+                    "PREFIX=/usr",
+                ]
+            )
+            hws_manifest_paths = {e[0] for e in _parse_manifest(stage_hws / MANIFEST_REL)}
+            printed_hws = set(
+                _run(
+                    [
+                        "make",
+                        "--no-print-directory",
+                        "-s",
+                        "-C",
+                        str(REPO_ROOT),
+                        "print-install-hws-files",
+                        "PREFIX=/usr",
+                    ]
+                ).stdout.splitlines()
+            )
+            self.assertEqual(printed_hws, hws_manifest_paths)
+
 
 if __name__ == "__main__":
     unittest.main()

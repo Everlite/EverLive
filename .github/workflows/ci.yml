@@ -389,3 +389,20 @@ jobs:
             echo "Uninstall left files behind: $left" >&2
             exit 1
           fi
+
+      - name: Dry-run and live non-interactive container install/uninstall (${{ matrix.distro }})
+        shell: bash
+        run: |
+          set -euo pipefail
+          dry_out="$(./install.sh --dry-run --non-interactive --no-deps --no-loopback --no-lsfg --prefix=/usr)"
+          while IFS= read -r expected_path; do
+            [ -n "$expected_path" ] || continue
+            printf '%s\n' "$dry_out" | grep -Fq "[everlive] DRY-RUN: [install] $expected_path"
+          done < <(make --no-print-directory -s print-install-files PREFIX=/usr)
+          ./install.sh --non-interactive --no-deps --no-loopback --no-lsfg --prefix=/usr
+          test -x /usr/bin/everlive
+          test -x /usr/bin/everlive-ctl
+          test -f /usr/lib/everlive/install-manifest.txt
+          ./uninstall.sh --non-interactive --prefix=/usr
+          test ! -e /usr/bin/everlive
+          test ! -e /usr/lib/everlive/install-manifest.txt
