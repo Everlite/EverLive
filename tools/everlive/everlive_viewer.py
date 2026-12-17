@@ -1073,6 +1073,9 @@ try:
     )
     from PySide6.QtCore import (
         Qt,
+        QObject,
+        QRunnable,
+        QThreadPool,
         QTimer,
         Signal,
         QEvent,
@@ -3573,6 +3576,154 @@ class GameStreamer:
 
 if HAS_QT:
 
+    class _TaskSignals(QObject):
+        finished = Signal(str, int, object)
+        error = Signal(str, int, object)
+        cancelled = Signal(str, int)
+
+    class _FunctionRunnable(QRunnable):
+        def __init__(
+            self,
+            key: str,
+            token: int,
+            fn,
+            cancel_event: threading.Event,
+            signals: _TaskSignals,
+            cancel_aware: bool = False,
+        ) -> None:
+            super().__init__()
+            self.setAutoDelete(True)
+            self._key = key
+            self._token = token
+            self._fn = fn
+            self._cancel_event = cancel_event
+            self._signals = signals
+            self._cancel_aware = cancel_aware
+
+        def run(self) -> None:
+            if self._cancel_event.is_set():
+                try:
+                    self._signals.cancelled.emit(self._key, self._token)
+                except RuntimeError:
+                    pass
+                return
+            try:
+                res = self._fn(self._cancel_event) if self._cancel_aware else self._fn()
+            except Exception as exc:
+                try:
+                    if self._cancel_event.is_set():
+                        self._signals.cancelled.emit(self._key, self._token)
+                    else:
+                        self._signals.error.emit(self._key, self._token, exc)
+                except RuntimeError:
+                    pass
+                return
+            try:
+                if self._cancel_event.is_set():
+                    self._signals.cancelled.emit(self._key, self._token)
+                else:
+                    self._signals.finished.emit(self._key, self._token, res)
+            except RuntimeError:
+                pass
+
+    class TaskRunner(QObject):
+        """Lightweight QThreadPool task runner with single-flight keys and cancellation."""
+
+        def __init__(self, parent: Optional[QObject] = None, max_threads: int = 4) -> None:
+            super().__init__(parent)
+            self._pool = QThreadPool(self)
+            self._pool.setMaxThreadCount(max(1, int(max_threads)))
+            self._signals = _TaskSignals(self)
+            self._signals.finished.connect(self._on_finished)
+            self._signals.error.connect(self._on_error)
+            self._signals.cancelled.connect(self._on_cancelled)
+            self._next_token = 0
+            self._active: Dict[str, Tuple[int, threading.Event, object, object, object]] = {}
+
+        def is_running(self, key: str) -> bool:
+            return key in self._active
+
+        def cancel(self, key: str) -> bool:
+            entry = self._active.pop(key, None)
+            if entry is None:
+                return False
+            _token, cancel_ev, _on_ok, _on_err, on_cancel = entry
+            cancel_ev.set()
+            if on_cancel is not None:
+                try:
+                    on_cancel()
+                except Exception:
+                    pass
+            return True
+
+        def submit(
+            self,
+            key: str,
+            fn,
+            *,
+            on_success=None,
+            on_error=None,
+            on_cancel=None,
+            single_flight: bool = True,
+            cancel_aware: bool = False,
+        ) -> Optional[int]:
+            if key in self._active:
+                if single_flight:
+                    return None
+                self.cancel(key)
+
+            self._next_token += 1
+            token = self._next_token
+            cancel_ev = threading.Event()
+            self._active[key] = (token, cancel_ev, on_success, on_error, on_cancel)
+            runnable = _FunctionRunnable(
+                key,
+                token,
+                fn,
+                cancel_ev,
+                self._signals,
+                cancel_aware=cancel_aware,
+            )
+            self._pool.start(runnable)
+            return token
+
+        def _pop_matching(self, key: str, token: int):
+            entry = self._active.get(key)
+            if entry is None or entry[0] != token:
+                return None
+            return self._active.pop(key)
+
+        def _on_finished(self, key: str, token: int, result: object) -> None:
+            entry = self._pop_matching(key, token)
+            if entry is None:
+                return
+            _tok, cancel_ev, on_ok, _on_err, _on_cancel = entry
+            if cancel_ev.is_set():
+                return
+            if on_ok is not None:
+                on_ok(result)
+
+        def _on_error(self, key: str, token: int, exc: object) -> None:
+            entry = self._pop_matching(key, token)
+            if entry is None:
+                return
+            _tok, cancel_ev, _on_ok, on_err, _on_cancel = entry
+            if cancel_ev.is_set():
+                return
+            if on_err is not None:
+                on_err(exc)
+
+        def _on_cancelled(self, key: str, token: int) -> None:
+            entry = self._pop_matching(key, token)
+            if entry is None:
+                return
+            _tok, _cancel_ev, _on_ok, _on_err, on_cancel = entry
+            if on_cancel is not None:
+                on_cancel()
+
+        def wait_for_done(self, timeout_ms: int = 5000) -> bool:
+            return self._pool.waitForDone(timeout_ms)
+
     class VeyraPerfOrb(QWidget):
         """Veyra-style circular ring gauge (ProPerfOrb) with neon glow."""
 
@@ -4563,6 +4714,7 @@ if HAS_QT:
             self._mv_seen_rec_errors: Dict[str, str] = {}
             self._card_refresh_tick: int = 0
             self._audio_worker = _AudioControlWorker()
+            self._task_runner = TaskRunner(self)
             self._service_refresh_inflight = False
             self._serviceStatusReady.connect(self._apply_service_status)
             self._pending_settings_save: Dict[str, object] = {}
@@ -6496,6 +6648,14 @@ if HAS_QT:
                 )
                 self.btn_gc553_60.clicked.connect(self._on_gc553_restore_60hz)
                 btn_uvc_row.addWidget(self.btn_gc553_60)
+
+                self.btn_gc553_cancel = QPushButton("Cancel")
+                self.btn_gc553_cancel.setObjectName("btnGhost")
+                self.btn_gc553_cancel.setFixedHeight(ui_theme.BUTTON_H)
+                self.btn_gc553_cancel.setVisible(False)
+                self.btn_gc553_cancel.setToolTip("Cancel pending GC553G2 USB/AT operation.")
+                self.btn_gc553_cancel.clicked.connect(self._cancel_gc553_task)
+                btn_uvc_row.addWidget(self.btn_gc553_cancel)
                 grid_uvc.addLayout(btn_uvc_row, 1, 0, 1, 2)
 
                 self.combo_gc553_preset = _shrinkable(QComboBox())
@@ -8053,34 +8213,38 @@ if HAS_QT:
             ctl_bin = os.path.join(tools_dir, "libeverlive-core", "everlive-ctl")
             if not (os.path.isfile(ctl_bin) and os.access(ctl_bin, os.X_OK)):
                 ctl_bin = shutil.which("everlive-ctl") or "everlive-ctl"
-            try:
-                res = subprocess.run(
-                    [ctl_bin, "doctor", "--verbose"],
-                    capture_output=True,
-                    text=True,
-                    timeout=6.0,
-                )
-                output = (res.stdout or "") + (("\n" + res.stderr) if res.stderr else "")
-                output = output.strip() or f"everlive-ctl exited with {res.returncode}"
-            except (OSError, subprocess.SubprocessError) as exc:
-                output = f"Failed to run {ctl_bin} doctor: {exc}"
+
+            def _exec_doctor() -> str:
+                try:
+                    res = subprocess.run(
+                        [ctl_bin, "doctor", "--verbose"],
+                        capture_output=True,
+                        text=True,
+                        timeout=6.0,
+                    )
+                    output = (res.stdout or "") + (("\n" + res.stderr) if res.stderr else "")
+                    return output.strip() or f"everlive-ctl exited with {res.returncode}"
+                except (OSError, subprocess.SubprocessError) as exc:
+                    return f"Failed to run {ctl_bin} doctor: {exc}"
 
             dlg = QDialog(self)
             dlg.setWindowTitle("EverLive Diagnostics (everlive-ctl doctor)")
             dlg.resize(680, 440)
+            dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
             lay = QVBoxLayout(dlg)
             view = QTextEdit(dlg)
             view.setReadOnly(True)
             view.setFontFamily("monospace")
-            view.setPlainText(output)
+            view.setPlainText("Running everlive-ctl doctor --verbose…")
             lay.addWidget(view, 1)
 
             row = QHBoxLayout()
             row.addStretch(1)
             btn_copy = QPushButton("Copy Report", dlg)
+            btn_copy.setEnabled(False)
             btn_copy.clicked.connect(
                 lambda: (
-                    QApplication.clipboard().setText(output),
+                    QApplication.clipboard().setText(view.toPlainText()),
                     self._set_vfio_notice(
                         "Diagnostics Copied",
                         "everlive-ctl doctor output copied to clipboard.",
@@ -8093,7 +8257,29 @@ if HAS_QT:
             row.addWidget(btn_copy)
             row.addWidget(btn_close)
             lay.addLayout(row)
-            dlg.exec()
+            self._doctor_dlg = dlg
+
+            def _apply_output(text: str) -> None:
+                try:
+                    view.setPlainText(text)
+                    btn_copy.setEnabled(True)
+                except RuntimeError:
+                    pass
+
+            runner = getattr(self, "_task_runner", None)
+            if isinstance(runner, TaskRunner):
+                dlg.finished.connect(lambda _code: runner.cancel("doctor_diagnostics"))
+                runner.submit(
+                    "doctor_diagnostics",
+                    _exec_doctor,
+                    on_success=_apply_output,
+                    on_error=lambda exc: _apply_output(f"Failed to run {ctl_bin} doctor: {exc}"),
+                    single_flight=False,
+                )
+                dlg.open()
+            else:
+                _apply_output(_exec_doctor())
+                dlg.exec()
 
         def _background_service_blocks_local_start(self) -> bool:
             if not self._background_service_active:
@@ -9974,7 +10160,16 @@ if HAS_QT:
             else:
                 self.start_recording()
 
-        def start_recording(self) -> bool:
+        def _set_record_checking_ui(self, checking: bool) -> None:
+            btn = getattr(self, "btn_record", None)
+            if btn is not None:
+                btn.setEnabled(not checking)
+                if checking:
+                    btn.setToolTip("Checking available video encoder…")
+                else:
+                    self._sync_recording_ui()
+
+        def start_recording(self, _resolved_encoder: Optional[str] = None) -> bool:
             if self._is_any_recording():
                 return True
             mv = getattr(self, "_mv_runner", None)
@@ -9994,6 +10189,48 @@ if HAS_QT:
                     "Capture Inactive",
                     "Start Gaming or Studio first before recording.",
                     seconds=5.0,
+                )
+                return False
+
+            enc_setting = (
+                self.combo_rec_encoder.currentData()
+                if hasattr(self, "combo_rec_encoder")
+                else "auto"
+            )
+            runner = getattr(self, "_task_runner", None)
+            probe_may_block = getattr(
+                everlive_recorder.resolve_encoder, "__module__", ""
+            ) == "everlive_recorder" and not everlive_recorder.is_encoder_probe_cached(enc_setting)
+            if (
+                primary_ready
+                and _resolved_encoder is None
+                and isinstance(runner, TaskRunner)
+                and probe_may_block
+            ):
+                if runner.is_running("encoder_probe"):
+                    return False
+                self._set_record_checking_ui(True)
+                self._set_vfio_notice(
+                    "Checking Encoder",
+                    "Checking available video encoder…",
+                    seconds=4.0,
+                )
+                runner.submit(
+                    "encoder_probe",
+                    lambda: everlive_recorder.warm_probe_cache(enc_setting),
+                    on_success=lambda info: (
+                        self._set_record_checking_ui(False),
+                        self.start_recording(
+                            _resolved_encoder=str((info or {}).get("encoder") or "libx264")
+                        ),
+                    ),
+                    on_error=lambda exc: (
+                        self._set_record_checking_ui(False),
+                        self._set_vfio_notice(
+                            "Recording Failed", f"Encoder probe failed: {exc}", seconds=6.0
+                        ),
+                    ),
+                    on_cancel=lambda: self._set_record_checking_ui(False),
                 )
                 return False
 
@@ -10114,6 +10351,8 @@ if HAS_QT:
                     window_rect=win_rect,
                     audio_source=audio_source,
                 )
+                if _resolved_encoder is not None:
+                    plan_args["resolved_encoder"] = _resolved_encoder
                 plan = everlive_recorder.build_recording_plan(**plan_args)
                 if plan.stop_signal is None:
                     pip = self._webcam_recording_overlay(plan)
@@ -11643,12 +11882,7 @@ if HAS_QT:
                 tip="Negotiated USB link speed",
             )
             interval = 1000 / fps if fps else None
-            self.bar_latency.set_metric(
-                render_ms / interval if render_ms and interval else 0.0,
-                f"{render_ms:.2f} ms" if render_ms else "—",
-                known=bool(render_ms),
-                tip="mpv GPU render passes for a new video frame",
-            )
+            self.bar_latency.set_metric()
             interval_label = f"Frame interval {interval:.1f} ms" if interval else "Frame interval —"
             self.lbl_budget_note.setText(f"{interval_label} · HDMI latency —")
             if (
@@ -12225,21 +12459,24 @@ if HAS_QT:
             if selected in presets:
                 self.combo_presets.setCurrentText(selected)
 
-        def _refresh_gc553_status(self, include_at: bool = True):
-            if not (
-                self.uvc_mode and _gc553g2_control is not None and hasattr(self, "lbl_gc553_status")
-            ):
-                return
-            # libusb AT reads temporarily detach uvcvideo: never during playback.
-            at_skipped = include_at and self.streamer.is_running
-            include_at = include_at and not at_skipped
-            try:
-                st = _gc553g2_control.query_device_status(
-                    port=self._gc553_usb_port(), include_at=include_at
-                )
-            except Exception as exc:
-                self.lbl_gc553_status.setText(f"GC553G2 query error: {exc}")
-                return
+        def _set_gc553_busy(self, busy: bool, status_text: Optional[str] = None) -> None:
+            for attr in ("btn_gc553_refresh", "btn_gc553_144", "btn_gc553_60"):
+                btn = getattr(self, attr, None)
+                if btn is not None:
+                    btn.setEnabled(not busy)
+            cancel_btn = getattr(self, "btn_gc553_cancel", None)
+            if cancel_btn is not None:
+                cancel_btn.setVisible(busy)
+                cancel_btn.setEnabled(busy)
+            if status_text and hasattr(self, "lbl_gc553_status"):
+                self.lbl_gc553_status.setText(status_text)
+
+        def _cancel_gc553_task(self) -> None:
+            runner = getattr(self, "_task_runner", None)
+            if isinstance(runner, TaskRunner):
+                runner.cancel("gc553")
+
+        def _apply_gc553_status_result(self, st: Dict, include_at: bool, at_skipped: bool) -> None:
             if include_at:
                 self._gc553_settings = st
             else:
@@ -12282,6 +12519,42 @@ if HAS_QT:
             self.lbl_gc553_status.setText(" · ".join(parts))
             self._apply_gc553_settings(st)
 
+        def _refresh_gc553_status(self, include_at: bool = True):
+            if not (
+                self.uvc_mode and _gc553g2_control is not None and hasattr(self, "lbl_gc553_status")
+            ):
+                return
+            # libusb AT reads temporarily detach uvcvideo: never during playback.
+            at_skipped = include_at and self.streamer.is_running
+            include_at = include_at and not at_skipped
+            port = self._gc553_usb_port()
+            runner = getattr(self, "_task_runner", None)
+            if isinstance(runner, TaskRunner):
+                self._set_gc553_busy(True, "Refreshing GC553G2 status…")
+                runner.submit(
+                    "gc553",
+                    lambda: _gc553g2_control.query_device_status(port=port, include_at=include_at),
+                    on_success=lambda st: (
+                        self._set_gc553_busy(False),
+                        self._apply_gc553_status_result(st, include_at, at_skipped),
+                    ),
+                    on_error=lambda exc: (
+                        self._set_gc553_busy(False),
+                        self.lbl_gc553_status.setText(f"GC553G2 query error: {exc}"),
+                    ),
+                    on_cancel=lambda: self._set_gc553_busy(
+                        False, "GC553G2 status refresh cancelled."
+                    ),
+                )
+                return
+
+            try:
+                st = _gc553g2_control.query_device_status(port=port, include_at=include_at)
+            except Exception as exc:
+                self.lbl_gc553_status.setText(f"GC553G2 query error: {exc}")
+                return
+            MainWindow._apply_gc553_status_result(self, st, include_at, at_skipped)
+
         def _apply_gc553_settings(self, st):
             for combo, key in (
                 (getattr(self, "combo_gc553_preset", None), st.get("hdmi_preset")),
@@ -12303,29 +12576,61 @@ if HAS_QT:
                     chk.setChecked(bool(st[key]))
                     chk.blockSignals(False)
 
-        def _run_gc553_op(self, fn, *args):
+        def _format_gc553_op_error(self, exc: Exception) -> str:
+            if isinstance(exc, PermissionError):
+                return "USB/HID permission denied. Run 'sudo ./install.sh' to install udev rules for 07ca:2553 / 07ca:d553."
+            msg = str(exc)
+            if "LIBUSB_ERROR_ACCESS" in msg:
+                return "USB permission denied (LIBUSB_ERROR_ACCESS). Run 'sudo ./install.sh' for 07ca:2553 udev rules."
+            return f"GC553G2 error: {msg}"
+
+        def _run_gc553_op(self, fn, *args, on_complete=None):
             if not (self.uvc_mode and _gc553g2_control is not None):
-                return
+                return None
             if self.streamer.is_running and fn is not _gc553g2_control.set_rgb_mode:
-                self.lbl_gc553_status.setText("Stop the stream before changing USB/AT settings.")
-                return
+                self.lbl_gc553_status.setText(
+                    "Stop the stream before changing USB/AT settings (USB/AT commands temporarily detach uvcvideo)."
+                )
+                return None
+            port = self._gc553_usb_port()
+            runner = getattr(self, "_task_runner", None)
+            if isinstance(runner, TaskRunner):
+                self._set_gc553_busy(True, "Applying GC553G2 USB/AT setting…")
+
+                def _on_ok(res):
+                    self._set_gc553_busy(False)
+                    self._gc553_settings.update(res)
+                    if on_complete is not None:
+                        on_complete(res)
+                    self._refresh_gc553_status(include_at=False)
+
+                def _on_err(exc):
+                    self._set_gc553_busy(False)
+                    self.lbl_gc553_status.setText(self._format_gc553_op_error(exc))
+                    self._apply_gc553_settings(self._gc553_settings)
+
+                def _on_cancel():
+                    self._set_gc553_busy(False, "GC553G2 operation cancelled.")
+                    self._apply_gc553_settings(self._gc553_settings)
+
+                runner.submit(
+                    "gc553",
+                    lambda: fn(*args, port=port),
+                    on_success=_on_ok,
+                    on_error=_on_err,
+                    on_cancel=_on_cancel,
+                )
+                return None
+
             try:
-                res = fn(*args, port=self._gc553_usb_port())
+                res = fn(*args, port=port)
                 self._gc553_settings.update(res)
+                if on_complete is not None:
+                    on_complete(res)
                 self._refresh_gc553_status(include_at=False)
                 return res
-            except PermissionError:
-                self.lbl_gc553_status.setText(
-                    "USB/HID permission denied. Run 'sudo ./install.sh' to install udev rules for 07ca:2553 / 07ca:d553."
-                )
             except Exception as exc:
-                msg = str(exc)
-                if "LIBUSB_ERROR_ACCESS" in msg:
-                    self.lbl_gc553_status.setText(
-                        "USB permission denied (LIBUSB_ERROR_ACCESS). Run 'sudo ./install.sh' for 07ca:2553 udev rules."
-                    )
-                else:
-                    self.lbl_gc553_status.setText(f"GC553G2 error: {msg}")
+                self.lbl_gc553_status.setText(self._format_gc553_op_error(exc))
             self._apply_gc553_settings(self._gc553_settings)
             return None
 
@@ -12341,12 +12646,18 @@ if HAS_QT:
                 )
 
         def _on_gc553_enable_high_fps(self):
-            res = self._run_gc553_op(_gc553g2_control.set_descriptor_index, 1)
-            self._apply_gc553_descriptor_result(1, res)
+            self._run_gc553_op(
+                _gc553g2_control.set_descriptor_index,
+                1,
+                on_complete=lambda res: self._apply_gc553_descriptor_result(1, res),
+            )
 
         def _on_gc553_restore_60hz(self):
-            res = self._run_gc553_op(_gc553g2_control.set_descriptor_index, 0)
-            self._apply_gc553_descriptor_result(0, res)
+            self._run_gc553_op(
+                _gc553g2_control.set_descriptor_index,
+                0,
+                on_complete=lambda res: self._apply_gc553_descriptor_result(0, res),
+            )
 
         def _on_gc553_hdmi_preset(self):
             preset = self.combo_gc553_preset.currentData()

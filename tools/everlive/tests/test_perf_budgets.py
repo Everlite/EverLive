@@ -358,7 +358,10 @@ class HubQtPerfBudgetTests(unittest.TestCase):
                 )
                 wd.start()
                 try:
-                    with mock.patch.object(rec, "build_recording_plan", side_effect=fake_plan):
+                    with (
+                        mock.patch.object(rec, "build_recording_plan", side_effect=fake_plan),
+                        mock.patch.object(rec, "is_encoder_probe_cached", return_value=True),
+                    ):
                         wd.beat()
                         t0 = time.perf_counter()
                         ok = win.start_recording()

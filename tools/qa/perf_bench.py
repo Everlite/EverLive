@@ -395,8 +395,9 @@ def _bench_recording_start(win: Any, app: Any, runs: int, rec_dir: str) -> Dict[
                 poll_interval_s=0.005,
                 on_stall=lambda _ms, _site: None,
             )
-            with mock.patch.object(
-                everlive_recorder, "build_recording_plan", side_effect=fast_plan
+            with (
+                mock.patch.object(everlive_recorder, "build_recording_plan", side_effect=fast_plan),
+                mock.patch.object(everlive_recorder, "is_encoder_probe_cached", return_value=True),
             ):
                 wd.start()
                 try:

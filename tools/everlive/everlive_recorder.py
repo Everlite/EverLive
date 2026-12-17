@@ -290,6 +290,32 @@ def probe_encoder_available(encoder: str, vaapi_device: Optional[str] = None) ->
     return ok
 
 
+def is_encoder_probe_cached(requested: str, vaapi_device: Optional[str] = None) -> bool:
+    """Return True if resolving ``requested`` will not need a blocking ffmpeg probe."""
+    req = str(requested or "auto").strip()
+    dev = vaapi_device if vaapi_device is not None else find_vaapi_device()
+
+    if req != "auto" and req in REC_ENCODER_KEYS:
+        is_vaapi = req.endswith("_vaapi")
+        if is_vaapi and not dev:
+            return True
+        if (req, dev or "") not in _ENCODER_PROBE_CACHE:
+            return False
+        if _ENCODER_PROBE_CACHE[(req, dev or "")]:
+            return True
+
+    for cand in ("h264_nvenc", "h264_vaapi", "libx264"):
+        is_vaapi = cand.endswith("_vaapi")
+        cdev = (dev or "") if is_vaapi else ""
+        if is_vaapi and not cdev:
+            continue
+        if (cand, cdev) not in _ENCODER_PROBE_CACHE:
+            return False
+        if _ENCODER_PROBE_CACHE[(cand, cdev)]:
+            return True
+    return True
+
+
 def resolve_encoder(requested: str, vaapi_device: Optional[str] = None) -> str:
     """Resolve a working video encoder with automatic HW -> SW fallback."""
     req = str(requested or "auto").strip()
