@@ -9,7 +9,7 @@ import json
 import os
 import re
 import shutil
-import subprocess
+import subprocess  # nosec B404
 from typing import Dict, List, Optional, Sequence, Tuple
 
 import app_integrations
@@ -81,7 +81,7 @@ def run_doctor_json(
     """Run ``everlive-ctl doctor --json`` and return ``(ok, checks, error)``."""
     exe = ctl_bin or resolve_everlive_ctl()
     try:
-        res = subprocess.run(
+        res = subprocess.run(  # nosec B603
             [exe, "doctor", "--json"],
             capture_output=True,
             text=True,
