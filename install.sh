@@ -1,15 +1,20 @@
 #!/usr/bin/env bash
 # ==============================================================================
-# EverLive - 1-Click Installer für AVerMedia Live Gamer 4K (GC573) & Live Gamer DUO (GC570D)
+# EverLive - Installer for AVerMedia Live Gamer 4K (GC573) & DUO (GC570D)
 # ==============================================================================
-# Installiert den 100% blob-freien Userspace VFIO-Treiber, udev-Hardware-Rechte,
-# cap_ipc_lock für die Engines und die EverLive Desktop-App für HDMI Console Gaming.
+# Installs the 100% blob-free userspace VFIO engine, udev hardware permissions,
+# cap_ipc_lock for the capture engines, and the EverLive Console Hub.
 #
-# Kein DKMS, keine Kernel-Header, kein Kernel-Neukompilieren für EverLive selbst!
-# Optional (nur Virtual Camera): v4l2loopback aus dem Distributions-Repo.
-# 100% Secure Boot & Anti-Cheat (EAC v2) kompatibel.
+# No DKMS, no kernel headers, and no kernel rebuild required for EverLive itself.
+# Optional (Virtual Camera only): v4l2loopback from the distribution repository.
+# 100% Secure Boot and anti-cheat (EAC v2) compatible.
 # ==============================================================================
 set -euo pipefail
+
+EXIT_OK=0
+EXIT_FAILED=1
+EXIT_USAGE=2
+EXIT_REBOOT_REQUIRED=3
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 USERD_DIR="${SCRIPT_DIR}/tools/opengc573-userd"
@@ -17,117 +22,181 @@ GC570D_DIR="${SCRIPT_DIR}/tools/opengc570d-userd"
 HWS_DIR="${SCRIPT_DIR}/tools/openhws-userd"
 VIEWER_DIR="${SCRIPT_DIR}/tools/everlive"
 
-# System-wide application copy produced by `make install-app`.  Both the
-# `everlive` launcher and the menu entry point here, so re-running install.sh
-# always replaces a previously installed Hub instead of leaving it stale.
 PREFIX="${PREFIX:-/usr/local}"
 DESTDIR="${DESTDIR:-}"
+DRY_RUN=0
 NON_INTERACTIVE=0
 NO_DEPS=0
+LOG_LEVEL=1 # 0=quiet, 1=normal, 2=verbose
+
+WANT_LOOPBACK=1
+WANT_LSFG="ask"
+WANT_PRELOAD="ask"
+WANT_HWS=0
+
 APP_LIBDIR="${PREFIX}/lib/everlive"
 APP_BINDIR="${PREFIX}/bin"
 APP_VIEWER_DIR="${APP_LIBDIR}/tools/everlive"
 LIBEXECDIR="${PREFIX}/libexec"
 
-# ANSI Farben
-GREEN='\033[0;32m'
-BLUE='\033[0;34m'
-YELLOW='\033[1;33m'
-RED='\033[0;31m'
-NC='\033[0m' # No Color
+if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
+    GREEN='\033[0;32m'
+    BLUE='\033[0;34m'
+    YELLOW='\033[1;33m'
+    RED='\033[0;31m'
+    NC='\033[0m'
+else
+    GREEN=''
+    BLUE=''
+    YELLOW=''
+    RED=''
+    NC=''
+fi
+
+declare -a CLEANUP_PATHS=()
+
+register_cleanup() {
+    local path="${1:-}"
+    [ -n "${path}" ] || return 0
+    CLEANUP_PATHS+=("${path}")
+}
+
+cleanup() {
+    local rc=$?
+    local path
+    if [ "${#CLEANUP_PATHS[@]}" -gt 0 ]; then
+        for path in "${CLEANUP_PATHS[@]}"; do
+            if [ -e "${path}" ] || [ -L "${path}" ]; then
+                rm -rf -- "${path}" 2>/dev/null || true
+            fi
+        done
+    fi
+    exit "${rc}"
+}
+
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+log_info() {
+    if [ "${LOG_LEVEL}" -ge 1 ]; then
+        printf '%b\n' "[everlive] $*"
+    fi
+}
+
+log_ok() {
+    if [ "${LOG_LEVEL}" -ge 1 ]; then
+        printf '%b\n' "${GREEN}[everlive] $*${NC}"
+    fi
+}
+
+log_step() {
+    if [ "${LOG_LEVEL}" -ge 1 ]; then
+        printf '%b\n' "${BLUE}[everlive] $*${NC}"
+    fi
+}
+
+log_warn() {
+    printf '%b\n' "${YELLOW}[everlive] WARN: $*${NC}" >&2
+}
+
+log_err() {
+    printf '%b\n' "${RED}[everlive] ERROR: $*${NC}" >&2
+}
+
+log_debug() {
+    if [ "${LOG_LEVEL}" -ge 2 ]; then
+        printf '%b\n' "[everlive] DEBUG: $*"
+    fi
+}
+
+log_dry() {
+    printf '%b\n' "${BLUE}[everlive] DRY-RUN:${NC} $*"
+}
 
 EVERLIVE_VERSION="unknown"
 if [ -r "${SCRIPT_DIR}/VERSION" ]; then
     EVERLIVE_VERSION="$(tr -d '[:space:]' < "${SCRIPT_DIR}/VERSION")"
 fi
 
-echo -e "${BLUE}===================================================================${NC}"
-echo -e "${BLUE}   EverLive (${EVERLIVE_VERSION}) - GC573 & GC570D Gaming Suite Installer   ${NC}"
-echo -e "${BLUE}===================================================================${NC}"
-
-# Optionale Virtual Camera: standardmäßig ja, per --no-loopback abschaltbar.
-WANT_LOOPBACK=1
-# Optionale 2x Frame Generation (lsfg-vk 2.0): standardmäßig interaktiv [y/N],
-# in nicht-interaktiven Läufen aus (oder explizit per --with-framegen).
-WANT_FRAMEGEN="ask"
-# Optionale LD_PRELOAD-Kamera-Starter für Discord, OBS und Browser:
-# standardmäßig interaktiv [y/N] (oder explizit per --with-preload).
-WANT_PRELOAD="ask"
-# Opt-in HWS UHD engine (ACASIS VS2583 / AVMatrix VC12-4K): off by default.
-WANT_HWS=0
-
 usage() {
     cat <<EOF
 Usage: sudo ./install.sh [OPTIONS]
+
+Options:
+  --dry-run, -n
+      Run preflight checks and list every path and action that would be touched
+      without modifying the system or building binaries.
+
+  --non-interactive
+      Never prompt; use non-interactive defaults (skip optional lsfg-vk and
+      LD_PRELOAD launchers unless explicitly enabled).
+
+  --quiet, -q
+      Suppress informational output (errors and warnings are still shown).
+
+  --verbose, -v
+      Print detailed diagnostic output during preflight and installation.
+
+  --no-deps
+      Skip distribution package installation and Python venv setup (assumes
+      build and runtime dependencies are already installed).
+
+  --prefix=<dir>, --prefix <dir>
+      Install prefix (default: /usr/local; e.g. --prefix=/usr). Respects
+      DESTDIR for staged installs.
 
   --with-hws
       Build and install the optional HWS UHD (ACASIS VS2583 / AVMatrix
       VC12-4K) userspace VFIO engine and its udev rules.
 
-  --no-loopback, --skip-loopback
-      Do not install or configure v4l2loopback. The optional Virtual Camera
-      (/dev/video10 for OBS) stays disabled and the system remains free of
-      DKMS modules and kernel headers.
+  --with-preload, --preload-apps
+      Create reversible "(EverLive Camera)" application-menu launchers for
+      Discord, OBS, Chrome, Chromium, Brave, Firefox, and Zoom.
 
-  --with-framegen
+  --no-preload, --skip-preload
+      Skip LD_PRELOAD app launchers without prompting.
+
+  --no-lsfg, --no-framegen, --skip-framegen
+      Skip installing the optional lsfg-vk 2.0 Vulkan layer without prompting.
+
+  --with-lsfg, --with-framegen
       Install the optional lsfg-vk 2.0 Vulkan layer for 2x Console Frame
       Generation (60->120 / 30->60 FPS) without prompting.
 
-  --no-framegen, --skip-framegen
-      Skip installing the optional lsfg-vk 2.0 Vulkan layer without prompting.
+  --no-loopback, --skip-loopback
+      Do not install or configure v4l2loopback. The optional Virtual Camera
+      (/dev/video10 and /dev/video11) stays disabled and no DKMS module is added.
 
-  --with-preload, --preload-apps
-      Create reversible "(EverLive Camera)" application-menu launchers for
-      Discord, OBS, Chrome, Chromium, Brave, Firefox and Zoom. Each launcher
-      starts that app with the card-specific LD_PRELOAD virtual camera.
-
-  --no-preload, --skip-preload
-      Skip the LD_PRELOAD app launchers without prompting. Print manual
-      terminal launch instructions instead.
-
-  --non-interactive
-      Never prompt; use non-interactive defaults (skip optional framegen/preload
-      unless explicitly requested).
-
-  --no-deps
-      Skip distribution package installation (assumes build/runtime deps are
-      already installed).
-
-  --prefix=<dir>
-      Install prefix (default: /usr/local; e.g. --prefix=/usr). Respects
-      DESTDIR for staged installs.
+  --with-loopback
+      Install and configure the optional v4l2loopback virtual camera (default).
 
   -h, --help
       Show this help and exit.
+
+Exit codes:
+  0  Installation (or dry-run) completed successfully
+  1  Installation failed
+  2  Invalid CLI usage or arguments
+  3  Installation succeeded, but a reboot or logout/login is required
 EOF
 }
 
 parse_args() {
     while [ $# -gt 0 ]; do
         local arg="$1"
-        case "$arg" in
-            --with-hws)
-                WANT_HWS=1
-                ;;
-            --no-loopback|--skip-loopback)
-                WANT_LOOPBACK=0
-                ;;
-            --with-framegen)
-                WANT_FRAMEGEN=1
-                ;;
-            --no-framegen|--skip-framegen)
-                WANT_FRAMEGEN=0
-                ;;
-            --with-preload|--preload-apps)
-                WANT_PRELOAD=1
-                ;;
-            --no-preload|--skip-preload)
-                WANT_PRELOAD=0
+        case "${arg}" in
+            --dry-run|-n)
+                DRY_RUN=1
                 ;;
             --non-interactive)
                 NON_INTERACTIVE=1
-                [ "$WANT_FRAMEGEN" = "ask" ] && WANT_FRAMEGEN=0
-                [ "$WANT_PRELOAD" = "ask" ] && WANT_PRELOAD=0
+                ;;
+            --quiet|-q)
+                LOG_LEVEL=0
+                ;;
+            --verbose|-v)
+                LOG_LEVEL=2
                 ;;
             --no-deps)
                 NO_DEPS=1
@@ -138,199 +207,501 @@ parse_args() {
             --prefix)
                 shift
                 if [ $# -eq 0 ]; then
-                    echo "--prefix requires a directory argument" >&2
-                    exit 2
+                    log_err "--prefix requires a directory argument"
+                    exit "${EXIT_USAGE}"
                 fi
                 PREFIX="$1"
                 ;;
+            --with-hws)
+                WANT_HWS=1
+                ;;
+            --with-preload|--preload-apps)
+                WANT_PRELOAD=1
+                ;;
+            --no-preload|--skip-preload)
+                WANT_PRELOAD=0
+                ;;
+            --no-lsfg|--no-framegen|--skip-framegen)
+                WANT_LSFG=0
+                ;;
+            --with-lsfg|--with-framegen)
+                WANT_LSFG=1
+                ;;
+            --no-loopback|--skip-loopback)
+                WANT_LOOPBACK=0
+                ;;
+            --with-loopback)
+                WANT_LOOPBACK=1
+                ;;
             -h|--help)
                 usage
-                exit 0
+                exit "${EXIT_OK}"
                 ;;
             *)
-                echo "Unbekannte Option: $arg" >&2
+                log_err "Unknown option: ${arg}"
                 usage >&2
-                exit 2
+                exit "${EXIT_USAGE}"
                 ;;
         esac
         shift
     done
+
+    if [ -z "${PREFIX}" ] || [[ "${PREFIX}" != /* ]]; then
+        log_err "--prefix must be an absolute path (got: '${PREFIX}')"
+        usage >&2
+        exit "${EXIT_USAGE}"
+    fi
+    if [ "${PREFIX}" != "/" ]; then
+        PREFIX="${PREFIX%/}"
+    fi
+
+    if [ "${NON_INTERACTIVE}" -eq 1 ] || [ "${DRY_RUN}" -eq 1 ]; then
+        [ "${WANT_LSFG}" = "ask" ] && WANT_LSFG=0
+        [ "${WANT_PRELOAD}" = "ask" ] && WANT_PRELOAD=0
+    fi
+
     APP_LIBDIR="${PREFIX}/lib/everlive"
     APP_BINDIR="${PREFIX}/bin"
     APP_VIEWER_DIR="${APP_LIBDIR}/tools/everlive"
     LIBEXECDIR="${PREFIX}/libexec"
 }
 
-# Interaktive Abfrage (nur mit TTY). Piped/CI-Läufe behalten den Default.
-ask_virtual_camera() {
-    if [ "$WANT_LOOPBACK" -ne 1 ] || [ "$NON_INTERACTIVE" -eq 1 ] || [ ! -t 0 ]; then
+# Parse CLI flags before privilege escalation so --help and --dry-run do not require sudo.
+parse_args "$@"
+
+# 1. Privilege check / sudo re-exec (skipped for staged DESTDIR or --dry-run)
+if [ -z "${DESTDIR}" ] && [ "${DRY_RUN}" -eq 0 ] && [ "${EUID}" -ne 0 ]; then
+    log_warn "Root privileges are required for system and hardware permission setup."
+    log_info "Re-launching with sudo..."
+    if ! command -v sudo >/dev/null 2>&1; then
+        log_err "sudo is not installed. Please run this installer as root."
+        exit "${EXIT_FAILED}"
+    fi
+    exec sudo env \
+        "EVERLIVE_TARGET_USER=${USER:-$(id -un)}" \
+        "EVERLIVE_TARGET_HOME=${HOME:-}" \
+        bash -- "$0" "$@"
+fi
+
+# Resolve the target non-root user safely without failing on containers or unset env vars.
+CURRENT_USER="$(id -un)"
+TARGET_USER="${EVERLIVE_TARGET_USER:-${SUDO_USER:-$(logname 2>/dev/null || true)}}"
+if [ -z "${TARGET_USER}" ] || { [ "${TARGET_USER}" = "root" ] && \
+        [ -z "${EVERLIVE_TARGET_USER:-}" ] && [ -z "${SUDO_USER:-}" ]; }; then
+    CHECKOUT_OWNER="$(stat -c '%U' "${SCRIPT_DIR}" 2>/dev/null || true)"
+    if [ -n "${CHECKOUT_OWNER}" ] && [ "${CHECKOUT_OWNER}" != "root" ] && \
+            [ "${CHECKOUT_OWNER}" != "UNKNOWN" ] && \
+            id -u "${CHECKOUT_OWNER}" >/dev/null 2>&1; then
+        TARGET_USER="${CHECKOUT_OWNER}"
+    fi
+fi
+[ -n "${TARGET_USER}" ] || TARGET_USER="${CURRENT_USER}"
+if ! id -u "${TARGET_USER}" >/dev/null 2>&1; then
+    TARGET_USER="${CURRENT_USER}"
+fi
+
+TARGET_HOME="${EVERLIVE_TARGET_HOME:-}"
+if [ -z "${TARGET_HOME}" ]; then
+    TARGET_HOME="$(getent passwd "${TARGET_USER}" 2>/dev/null | cut -d: -f6 || true)"
+fi
+[ -n "${TARGET_HOME}" ] || TARGET_HOME="${HOME:-/root}"
+
+run_as_target() {
+    if [ "${TARGET_USER}" = "${CURRENT_USER}" ]; then
+        env "HOME=${TARGET_HOME}" "$@"
+    elif command -v sudo >/dev/null 2>&1; then
+        sudo -u "${TARGET_USER}" -- env "HOME=${TARGET_HOME}" "$@"
+    elif command -v runuser >/dev/null 2>&1; then
+        runuser -u "${TARGET_USER}" -- env "HOME=${TARGET_HOME}" "$@"
+    else
+        log_err "Cannot switch to user '${TARGET_USER}' (neither sudo nor runuser is available)."
+        return 1
+    fi
+}
+
+# Read-only host inspection paths (test overrides are ignored for live privileged installs).
+if [ -n "${DESTDIR}" ] || [ "${DRY_RUN}" -eq 1 ] || [ "${EUID}" -ne 0 ]; then
+    OS_RELEASE_FILE="${EVERLIVE_OS_RELEASE:-/etc/os-release}"
+    SYS_ROOT="${EVERLIVE_SYS_ROOT:-/sys}"
+    DEV_ROOT="${EVERLIVE_DEV_ROOT:-/dev}"
+    UDEV_CONTROL="${EVERLIVE_UDEV_CONTROL:-/run/udev/control}"
+    ETC_ROOT="${EVERLIVE_ETC_ROOT:-/etc}"
+else
+    OS_RELEASE_FILE="/etc/os-release"
+    SYS_ROOT="/sys"
+    DEV_ROOT="/dev"
+    UDEV_CONTROL="/run/udev/control"
+    ETC_ROOT="/etc"
+fi
+
+USER_APPS_DIR="${TARGET_HOME}/.local/share/applications"
+USER_ICONS_BASE="${TARGET_HOME}/.local/share/icons/hicolor"
+SYSTEM_DESKTOP="${PREFIX}/share/applications/everlive.desktop"
+
+LEGACY_CLEANUP_PATHS=(
+    "${ETC_ROOT}/modules-load.d/everlive.conf"
+    "${ETC_ROOT}/modules-load.d/everlive-vfio.conf"
+    "${ETC_ROOT}/modules-load.d/everlive-v4l2loopback.conf"
+    "${ETC_ROOT}/modprobe.d/everlive-vfio.conf"
+    "/usr/lib/modprobe.d/everlive-vfio.conf"
+    "${ETC_ROOT}/modprobe.d/blacklist-everlive-legacy.conf"
+    "${ETC_ROOT}/pipewire/pipewire.conf.d/50-everlive-capture.conf"
+    "${ETC_ROOT}/udev/rules.d/70-everlive.rules"
+    "${ETC_ROOT}/udev/rules.d/70-everlive-vfio.rules"
+    "${ETC_ROOT}/udev/rules.d/99-gc570d-vfio.rules"
+    "${ETC_ROOT}/udev/rules.d/99-hwsuhd-vfio.rules"
+    "${APP_BINDIR}/vfio_pci_bind.sh"
+    "${APP_BINDIR}/gc570d-vfio-bind.sh"
+)
+
+USER_SHADOW_DESKTOP_PATHS=(
+    "${USER_APPS_DIR}/everlive.desktop"
+    "${USER_APPS_DIR}/everlive-experimental.desktop"
+    "${USER_APPS_DIR}/everlive-intern.desktop"
+)
+
+log_step "==================================================================="
+log_step "  EverLive (${EVERLIVE_VERSION}) - Userspace VFIO Installer"
+log_step "==================================================================="
+log_info "Target user  : ${TARGET_USER}"
+log_info "Target home  : ${TARGET_HOME}"
+log_info "Install prefix: ${PREFIX}${DESTDIR:+ (DESTDIR=${DESTDIR})}"
+log_info "Kernel       : $(uname -r)"
+
+# ------------------------------------------------------------------------------
+# 2. Preflight detection & reporting
+# ------------------------------------------------------------------------------
+DETECTED_DISTRO="unknown"
+DETECTED_DISTRO_ID="unknown"
+DETECTED_PKG_MGR="none"
+DETECTED_SECURE_BOOT="unknown"
+DETECTED_IOMMU="disabled or unavailable"
+DETECTED_IOMMU_GROUPS=0
+DETECTED_GROUPS_STATUS="unknown"
+declare -a MISSING_GROUPS=()
+declare -a STALE_ITEMS=()
+declare -a CONFLICTING_VIDEO_NODES=()
+declare -a EXISTING_VIDEO_NODES=()
+declare -a DETECTED_PCIE_CARDS=()
+
+_strip_os_release_value() {
+    local val="$1"
+    if [[ "${val}" == \"*\" ]] && [ "${#val}" -ge 2 ]; then
+        val="${val:1:${#val}-2}"
+    elif [[ "${val}" == \'*\' ]] && [ "${#val}" -ge 2 ]; then
+        val="${val:1:${#val}-2}"
+    fi
+    printf '%s' "${val}"
+}
+
+detect_distro() {
+    local line key val pretty="" name="" id_val=""
+    if [ -r "${OS_RELEASE_FILE}" ]; then
+        while IFS= read -r line || [ -n "${line}" ]; do
+            case "${line}" in
+                ''|'#'*) continue ;;
+                *=*)
+                    key="${line%%=*}"
+                    val="${line#*=}"
+                    case "${key}" in
+                        PRETTY_NAME) pretty="$(_strip_os_release_value "${val}")" ;;
+                        NAME)        name="$(_strip_os_release_value "${val}")" ;;
+                        ID)          id_val="$(_strip_os_release_value "${val}")" ;;
+                    esac
+                    ;;
+            esac
+        done < "${OS_RELEASE_FILE}"
+    fi
+    DETECTED_DISTRO="${pretty:-${name:-unknown}}"
+    DETECTED_DISTRO_ID="${id_val:-unknown}"
+}
+
+detect_pkg_mgr() {
+    if command -v pacman >/dev/null 2>&1; then
+        DETECTED_PKG_MGR="pacman"
+    elif command -v apt-get >/dev/null 2>&1; then
+        DETECTED_PKG_MGR="apt"
+    elif command -v dnf >/dev/null 2>&1; then
+        DETECTED_PKG_MGR="dnf"
+    else
+        DETECTED_PKG_MGR="none"
+    fi
+}
+
+detect_secure_boot() {
+    local efivar="" sb_byte="" mok_out=""
+    for efivar in "${SYS_ROOT}"/firmware/efi/efivars/SecureBoot-*; do
+        if [ -r "${efivar}" ]; then
+            sb_byte="$(od -An -tx1 -j4 -N1 "${efivar}" 2>/dev/null | tr -d '[:space:]' || true)"
+            case "${sb_byte}" in
+                01) DETECTED_SECURE_BOOT="enabled"; return 0 ;;
+                00) DETECTED_SECURE_BOOT="disabled"; return 0 ;;
+            esac
+        fi
+    done
+    if command -v mokutil >/dev/null 2>&1; then
+        mok_out="$(mokutil --sb-state 2>/dev/null || true)"
+        case "${mok_out}" in
+            *SecureBoot\ enabled*)  DETECTED_SECURE_BOOT="enabled"; return 0 ;;
+            *SecureBoot\ disabled*) DETECTED_SECURE_BOOT="disabled"; return 0 ;;
+        esac
+    fi
+    if [ -d "${SYS_ROOT}/firmware/efi" ]; then
+        DETECTED_SECURE_BOOT="unknown (EFI present)"
+    else
+        DETECTED_SECURE_BOOT="disabled (legacy BIOS or container)"
+    fi
+}
+
+detect_iommu() {
+    local group_dir="${SYS_ROOT}/kernel/iommu_groups"
+    local count=0
+    local entry
+    if [ -d "${group_dir}" ]; then
+        for entry in "${group_dir}"/*; do
+            [ -e "${entry}" ] || continue
+            count=$((count + 1))
+        done
+    fi
+    DETECTED_IOMMU_GROUPS="${count}"
+    if [ "${count}" -gt 0 ]; then
+        DETECTED_IOMMU="enabled (${count} groups)"
+    else
+        DETECTED_IOMMU="disabled or unavailable"
+    fi
+}
+
+detect_user_groups() {
+    MISSING_GROUPS=()
+    if [ "${TARGET_USER}" = "root" ]; then
+        DETECTED_GROUPS_STATUS="root (privileged)"
         return 0
     fi
+    local user_groups
+    user_groups=" $(id -nG "${TARGET_USER}" 2>/dev/null || true) "
+    local grp
+    for grp in video audio; do
+        if [[ "${user_groups}" != *" ${grp} "* ]]; then
+            MISSING_GROUPS+=("${grp}")
+        fi
+    done
+    if [ "${#MISSING_GROUPS[@]}" -eq 0 ]; then
+        DETECTED_GROUPS_STATUS="video, audio (ok)"
+    else
+        DETECTED_GROUPS_STATUS="missing: ${MISSING_GROUPS[*]}"
+    fi
+}
 
+detect_stale_install() {
+    STALE_ITEMS=()
+    local p other_prefix other_ver current_ver
+    for p in "${LEGACY_CLEANUP_PATHS[@]}" "${USER_SHADOW_DESKTOP_PATHS[@]}"; do
+        if [ -e "${p}" ] || [ -L "${p}" ]; then
+            STALE_ITEMS+=("${p}")
+        fi
+    done
+    if [ -d "${SYS_ROOT}/module/open_gc573" ]; then
+        STALE_ITEMS+=("kernel module: open_gc573")
+    fi
+    for p in /usr/src/everlive-*; do
+        if [ -e "${p}" ]; then
+            STALE_ITEMS+=("${p}")
+        fi
+    done
+    if [ "${PREFIX}" = "/usr/local" ]; then
+        other_prefix="/usr"
+    else
+        other_prefix="/usr/local"
+    fi
+    if [ -e "${other_prefix}/bin/everlive" ]; then
+        STALE_ITEMS+=("other prefix install: ${other_prefix}/bin/everlive")
+    fi
+    if [ -r "${DESTDIR}${APP_LIBDIR}/VERSION" ]; then
+        other_ver="$(tr -d '[:space:]' < "${DESTDIR}${APP_LIBDIR}/VERSION")"
+        current_ver="${EVERLIVE_VERSION}"
+        if [ -n "${other_ver}" ] && [ "${other_ver}" != "${current_ver}" ]; then
+            STALE_ITEMS+=("existing version ${other_ver} at ${APP_LIBDIR}")
+        fi
+    fi
+}
+
+detect_conflicting_video_nodes() {
+    CONFLICTING_VIDEO_NODES=()
+    EXISTING_VIDEO_NODES=()
+    local nr node sys_node label conf mod_line
+    for nr in 10 11; do
+        node="${DEV_ROOT}/video${nr}"
+        sys_node="${SYS_ROOT}/class/video4linux/video${nr}"
+        if [ -e "${node}" ] || [ -d "${sys_node}" ]; then
+            label=""
+            if [ -r "${sys_node}/name" ]; then
+                label="$(tr -d '\r\n' < "${sys_node}/name")"
+            fi
+            if [[ "${label}" == EverLive\ Capture* ]]; then
+                EXISTING_VIDEO_NODES+=("/dev/video${nr} (${label})")
+            else
+                CONFLICTING_VIDEO_NODES+=("/dev/video${nr} (owner: ${label:-unknown})")
+            fi
+        fi
+    done
+    if [ -d "${ETC_ROOT}/modprobe.d" ]; then
+        for conf in "${ETC_ROOT}"/modprobe.d/*.conf; do
+            [ -r "${conf}" ] || continue
+            [ "${conf##*/}" = "everlive-v4l2loopback.conf" ] && continue
+            while IFS= read -r mod_line || [ -n "${mod_line}" ]; do
+                case "${mod_line}" in
+                    ''|'#'*) continue ;;
+                    *v4l2loopback*video_nr*)
+                        if printf '%s\n' "${mod_line}" | grep -qE 'video_nr=[^[:space:]]*\b(10|11)\b'; then
+                            CONFLICTING_VIDEO_NODES+=("${conf} (v4l2loopback video_nr conflict)")
+                        fi
+                        ;;
+                esac
+            done < "${conf}"
+        done
+    fi
+}
+
+detect_pcie_capture_cards() {
+    DETECTED_PCIE_CARDS=()
+    local pci_dir="${SYS_ROOT}/bus/pci/devices"
+    local dev vendor device subsys
+    [ -d "${pci_dir}" ] || return 0
+    for dev in "${pci_dir}"/*; do
+        [ -d "${dev}" ] || continue
+        vendor="$(tr -d '[:space:]' < "${dev}/vendor" 2>/dev/null || true)"
+        device="$(tr -d '[:space:]' < "${dev}/device" 2>/dev/null || true)"
+        subsys="$(tr -d '[:space:]' < "${dev}/subsystem_device" 2>/dev/null || true)"
+        if [ "${vendor}" = "0x1461" ] && { [ "${device}" = "0x0054" ] || [ "${device}" = "0x0055" ]; }; then
+            DETECTED_PCIE_CARDS+=("${dev##*/}")
+        elif [ "${WANT_HWS}" -eq 1 ] && [ "${subsys}" = "0x0007" ] && \
+             { { [ "${vendor}" = "0x8888" ] && { [ "${device}" = "0x8581" ] || [ "${device}" = "0x85a1" ] || [ "${device}" = "0x8591" ]; }; } || \
+               { [ "${vendor}" = "0x1f33" ] && [ "${device}" = "0x8581" ]; }; }; then
+            DETECTED_PCIE_CARDS+=("${dev##*/}")
+        fi
+    done
+}
+
+detect_host_environment() {
+    detect_distro
+    detect_pkg_mgr
+    detect_secure_boot
+    detect_iommu
+    detect_user_groups
+    detect_stale_install
+    detect_conflicting_video_nodes
+    detect_pcie_capture_cards
+}
+
+report_preflight() {
+    log_step "Preflight host checks:"
+    log_info "  Distro          : ${DETECTED_DISTRO} (${DETECTED_DISTRO_ID})"
+    log_info "  Package manager : ${DETECTED_PKG_MGR}"
+    log_info "  Secure Boot     : ${DETECTED_SECURE_BOOT}"
+    log_info "  IOMMU           : ${DETECTED_IOMMU}"
+    log_info "  User groups     : ${DETECTED_GROUPS_STATUS}"
+    if [ "${#STALE_ITEMS[@]}" -eq 0 ]; then
+        log_info "  Stale install   : none"
+    else
+        log_info "  Stale install   : ${#STALE_ITEMS[@]} item(s) detected"
+        if [ "${LOG_LEVEL}" -ge 2 ]; then
+            local item
+            for item in "${STALE_ITEMS[@]}"; do
+                log_debug "  stale: ${item}"
+            done
+        fi
+    fi
+    if [ "${#CONFLICTING_VIDEO_NODES[@]}" -gt 0 ]; then
+        log_info "  Video nodes     : conflict detected (${CONFLICTING_VIDEO_NODES[*]})"
+        log_warn "Conflicting /dev/videoNN detected: ${CONFLICTING_VIDEO_NODES[*]}. Virtual camera (/dev/video10, /dev/video11) may conflict."
+    elif [ "${#EXISTING_VIDEO_NODES[@]}" -gt 0 ]; then
+        log_info "  Video nodes     : ${EXISTING_VIDEO_NODES[*]}"
+    else
+        log_info "  Video nodes     : no conflicting /dev/video10 or /dev/video11"
+    fi
+
+    if [ "${DETECTED_SECURE_BOOT}" = "enabled" ] && [ "${WANT_LOOPBACK}" -eq 1 ]; then
+        log_warn "Secure Boot is enabled: v4l2loopback DKMS modules require MOK signing (EverLive's VFIO engine itself needs no kernel module)."
+    fi
+    if [ "${DETECTED_IOMMU_GROUPS}" -eq 0 ] && [ -z "${DESTDIR}" ]; then
+        log_warn "IOMMU appears disabled or unavailable. PCIe VFIO capture requires VT-d/AMD-Vi and iommu=pt (see docs/INSTALL.md)."
+    fi
+    log_debug "Detected PCIe capture cards: ${DETECTED_PCIE_CARDS[*]:-none}"
+}
+
+detect_host_environment
+report_preflight
+
+# ------------------------------------------------------------------------------
+# 3. Interactive prompts (TTY only, skipped for --non-interactive / --dry-run)
+# ------------------------------------------------------------------------------
+ask_virtual_camera() {
+    if [ "${WANT_LOOPBACK}" -ne 1 ] || [ "${NON_INTERACTIVE}" -eq 1 ] || [ "${DRY_RUN}" -eq 1 ] || [ ! -t 0 ]; then
+        return 0
+    fi
     local answer=""
-
-    read -r -p "Install optional Virtual Camera (/dev/video10 for OBS) via distribution v4l2loopback? [Y/n] " answer || true
+    read -r -p "[everlive] Install optional Virtual Camera (/dev/video10 for OBS) via distribution v4l2loopback? [Y/n] " answer || true
     case "${answer:-y}" in
         [nN]*) WANT_LOOPBACK=0 ;;
     esac
 }
 
-ask_framegen() {
-    if [ "$WANT_FRAMEGEN" != "ask" ]; then
+ask_lsfg() {
+    if [ "${WANT_LSFG}" != "ask" ]; then
         return 0
     fi
-    if [ "$NON_INTERACTIVE" -eq 1 ] || [ ! -t 0 ]; then
-        WANT_FRAMEGEN=0
+    if [ "${NON_INTERACTIVE}" -eq 1 ] || [ "${DRY_RUN}" -eq 1 ] || [ ! -t 0 ]; then
+        WANT_LSFG=0
         return 0
     fi
-
     local answer=""
-
-    echo ""
-    read -r -p "Install optional 2x Frame Generation layer (lsfg-vk 2.0 for 60->120 / 30->60 FPS)? [y/N] " answer || true
+    read -r -p "[everlive] Install optional 2x Frame Generation layer (lsfg-vk 2.0 for 60->120 / 30->60 FPS)? [y/N] " answer || true
     case "${answer:-n}" in
-        [yY]|[jJ]*) WANT_FRAMEGEN=1 ;;
-        *)          WANT_FRAMEGEN=0 ;;
+        [yY]*) WANT_LSFG=1 ;;
+        *)     WANT_LSFG=0 ;;
     esac
 }
 
 ask_preload() {
-    if [ "$WANT_PRELOAD" != "ask" ]; then
+    if [ "${WANT_PRELOAD}" != "ask" ]; then
         return 0
     fi
-    if [ ! -t 0 ]; then
+    if [ "${NON_INTERACTIVE}" -eq 1 ] || [ "${DRY_RUN}" -eq 1 ] || [ ! -t 0 ]; then
         WANT_PRELOAD=0
         return 0
     fi
-
     local answer=""
-
-    echo ""
-    read -r -p "Create LD_PRELOAD camera launchers for Discord, OBS and browsers? [y/N] " answer || true
+    read -r -p "[everlive] Create LD_PRELOAD camera launchers for Discord, OBS, and browsers? [y/N] " answer || true
     case "${answer:-n}" in
-        [yY]|[jJ]*) WANT_PRELOAD=1 ;;
-        *)          WANT_PRELOAD=0 ;;
+        [yY]*) WANT_PRELOAD=1 ;;
+        *)     WANT_PRELOAD=0 ;;
     esac
 }
 
-# Vor der Root-Prüfung parsen, damit --help kein sudo benötigt. Der
-# sudo-Neustart übergibt "$@", wodurch das Kind erneut parst.
-parse_args "$@"
-
-# 1. Root-Prüfung / Sudo (skipped for staged DESTDIR installs)
-if [ -z "${DESTDIR}" ] && [ "$EUID" -ne 0 ]; then
-    echo -e "${YELLOW}[*] Für die System- und Hardware-Rechte-Installation werden Root-Rechte benötigt.${NC}"
-    echo -e "${YELLOW}[*] Starte mit sudo neu...${NC}"
-    if ! command -v sudo >/dev/null 2>&1; then
-        echo -e "${RED}[!] sudo ist nicht installiert. Bitte als root ausführen.${NC}" >&2
-        exit 1
-    fi
-    # Pass the invoking user explicitly: SUDO_USER is not set when the script
-    # is started from a root shell or an environment that resets it.
-    exec sudo env \
-        "EVERLIVE_TARGET_USER=${USER}" \
-        "EVERLIVE_TARGET_HOME=${HOME}" \
-        bash "$0" "$@"
-fi
-
-# Echten Benutzer ermitteln (nicht root).  Prefer the explicitly forwarded
-# user, then sudo's SUDO_USER, then logname.  A root shell without SUDO_USER
-# falls back to the checkout owner so the desktop entry does not land in /root.
-TARGET_USER="${EVERLIVE_TARGET_USER:-${SUDO_USER:-$(logname 2>/dev/null || true)}}"
-if [ -z "${TARGET_USER}" ] || { [ "${TARGET_USER}" = "root" ] && \
-        [ -z "${EVERLIVE_TARGET_USER:-}" ] && [ -z "${SUDO_USER:-}" ]; }; then
-    CHECKOUT_OWNER="$(stat -c '%U' "${SCRIPT_DIR}" 2>/dev/null || true)"
-    if [ -n "${CHECKOUT_OWNER}" ] && [ "${CHECKOUT_OWNER}" != "root" ]; then
-        TARGET_USER="${CHECKOUT_OWNER}"
-    fi
-fi
-[ -n "${TARGET_USER}" ] || TARGET_USER="${USER:-$(id -un)}"
-TARGET_HOME="$(getent passwd "${TARGET_USER}" 2>/dev/null | cut -d: -f6 || true)"
-[ -n "${TARGET_HOME}" ] || TARGET_HOME="${EVERLIVE_TARGET_HOME:-${HOME:-/root}}"
-
-echo -e "[*] Ziel-Benutzer: ${GREEN}${TARGET_USER}${NC}"
-echo -e "[*] Ziel-Home   : ${GREEN}${TARGET_HOME}${NC}"
-echo -e "[*] Linux Kernel : ${GREEN}$(uname -r)${NC}"
-echo -e "[*] Architektur  : ${GREEN}100% Userspace VFIO (Blob-Free Ring 3)${NC}"
-
 ask_virtual_camera
-if [ "$WANT_LOOPBACK" -eq 0 ]; then
-    echo -e "${GREEN}[*] Virtual Camera installation skipped. EverLive remains 100% module-free.${NC}"
+if [ "${WANT_LOOPBACK}" -eq 0 ]; then
+    log_ok "Virtual Camera installation skipped. EverLive remains 100% module-free."
 fi
 
-ask_framegen
-if [ "$WANT_FRAMEGEN" -eq 0 ]; then
-    echo -e "${GREEN}[*] Optional lsfg-vk Frame Generation download skipped (can be installed anytime later).${NC}"
+ask_lsfg
+if [ "${WANT_LSFG}" -eq 0 ]; then
+    log_ok "Optional lsfg-vk Frame Generation skipped."
 fi
 
 ask_preload
-if [ "$WANT_PRELOAD" -eq 0 ]; then
-    echo -e "${GREEN}[*] LD_PRELOAD app launchers skipped (manual launch instructions will be shown).${NC}"
+if [ "${WANT_PRELOAD}" -eq 0 ]; then
+    log_ok "LD_PRELOAD app launchers skipped."
 fi
 
-# 2. Paketmanager & Abhängigkeiten erkennen
-
-# Optionales Virtual-Camera-Modul. Ohne v4l2loopback funktioniert EverLive
-# vollständig, nur der /dev/video10-Ausgang bleibt deaktiviert; der Installer
-# darf daran niemals scheitern (set -e).
-ensure_v4l2loopback() {
-    echo -e "\n${BLUE}[*] Prüfe Virtual-Camera-Modul (v4l2loopback)...${NC}"
-
-    if modinfo v4l2loopback >/dev/null 2>&1; then
-        echo -e "${GREEN}[+] v4l2loopback ist bereits verfügbar.${NC}"
-        return 0
-    fi
-
-    if command -v pacman >/dev/null 2>&1; then
-        if pacman -Si v4l2loopback-dkms >/dev/null 2>&1; then
-            local -a V4L2_PKGS=(v4l2loopback-dkms)
-            # DKMS needs headers matching the running kernel flavour.
-            for kernel_pkg in linux linux-lts linux-zen linux-hardened; do
-                if pacman -Q "${kernel_pkg}" >/dev/null 2>&1 &&
-                   ! pacman -Q "${kernel_pkg}-headers" >/dev/null 2>&1 &&
-                   pacman -Si "${kernel_pkg}-headers" >/dev/null 2>&1; then
-                    V4L2_PKGS+=("${kernel_pkg}-headers")
-                fi
-            done
-            pacman -S --needed --noconfirm "${V4L2_PKGS[@]}" || true
-        elif command -v yay >/dev/null 2>&1; then
-            sudo -u "${TARGET_USER}" yay -S --needed --noconfirm v4l2loopback-dkms || true
-        elif command -v paru >/dev/null 2>&1; then
-            sudo -u "${TARGET_USER}" paru -S --needed --noconfirm v4l2loopback-dkms || true
-        fi
-    elif command -v apt-get >/dev/null 2>&1; then
-        local -a V4L2_PKGS=(v4l2loopback-dkms v4l2loopback-utils)
-        if apt-cache show "linux-headers-$(uname -r)" >/dev/null 2>&1; then
-            V4L2_PKGS+=("linux-headers-$(uname -r)")
-        fi
-        apt-get install -y "${V4L2_PKGS[@]}" || true
-    elif command -v dnf >/dev/null 2>&1; then
-        # akmod-v4l2loopback kommt aus RPM Fusion.
-        dnf install -y akmod-v4l2loopback || true
-    fi
-
-    if modinfo v4l2loopback >/dev/null 2>&1; then
-        echo -e "${GREEN}[+] v4l2loopback installiert.${NC}"
-        return 0
-    fi
-
-    echo -e "${YELLOW}[!] v4l2loopback konnte nicht automatisch installiert werden.${NC}"
-    echo -e "${YELLOW}    EverLive läuft vollständig, nur die Virtual Camera (/dev/video10) bleibt aus.${NC}"
-    echo -e "${YELLOW}    Debian/Ubuntu: sudo apt install v4l2loopback-dkms v4l2loopback-utils linux-headers-\$(uname -r)${NC}"
-    echo -e "${YELLOW}    Fedora:        sudo dnf install akmod-v4l2loopback   (RPM Fusion)${NC}"
-    echo -e "${YELLOW}    Arch:          yay -S v4l2loopback-dkms${NC}"
-    return 0
-}
-
-# Prüft, ob das lsfg-vk 2.0 Implicit-Layer-Manifest bereits vorhanden ist.
+# ------------------------------------------------------------------------------
+# 4. Dependency & optional component helpers
+# ------------------------------------------------------------------------------
 has_lsfg_vk_layer() {
     [ -f "/usr/share/vulkan/implicit_layer.d/VkLayer_LSFGVK_frame_generation.json" ] ||
     [ -f "/etc/vulkan/implicit_layer.d/VkLayer_LSFGVK_frame_generation.json" ] ||
     [ -f "${TARGET_HOME}/.local/share/vulkan/implicit_layer.d/VkLayer_LSFGVK_frame_generation.json" ]
 }
 
-# Prüft den Steam-Status von Lossless Scaling (lsfg-vk.dll vs. Windows Lossless.dll)
-# für eine präzise Rückmeldung am Ende der Installation.
 check_steam_lsfg_dll() {
     LSFG_STEAM_STATUS="missing"
     LSFG_STEAM_DLL_PATH=""
@@ -353,7 +724,7 @@ check_steam_lsfg_dll() {
         fi
     done
 
-    for lib in "${libs[@]}"; do
+    for lib in "${libs[@]+"${libs[@]}"}"; do
         game_dir="${lib}/steamapps/common/Lossless Scaling"
         if [ -r "${game_dir}/lsfg-vk.dll" ]; then
             LSFG_STEAM_STATUS="ready"
@@ -367,7 +738,7 @@ check_steam_lsfg_dll() {
     return 0
 }
 
-# Gepinnte optionale lsfg-vk Release-Version (Version + SHA-256 immer gemeinsam aktualisieren; siehe docs/INSTALL.md)
+# Pinned optional lsfg-vk release (always update version + SHA-256 together; see docs/INSTALL.md)
 LSFG_VK_VERSION="2.0.0"
 LSFG_VK_ARCHIVE="lsfg-vk-${LSFG_VK_VERSION}.tar.xz"
 LSFG_VK_URL="https://builds.lsfg-vk.dev/${LSFG_VK_ARCHIVE}"
@@ -382,92 +753,137 @@ _install_pinned_lsfg_vk() {
     local tar_list=""
 
     if ! [[ "${expected_sha}" =~ ^[a-fA-F0-9]{64}$ ]]; then
-        echo -e "${RED}[!] Ungültige gepinnte SHA-256-Prüfsumme für ${archive_name} — überspringe lsfg-vk.${NC}"
+        echo -e "${RED}[everlive] ERROR: Invalid pinned SHA-256 checksum for ${archive_name} — skipping lsfg-vk.${NC}" >&2
         return 1
     fi
 
     if ! command -v sha256sum >/dev/null 2>&1; then
-        echo -e "${YELLOW}[!] sha256sum nicht verfügbar — überspringe unverifizierten Download von ${archive_name}.${NC}"
+        echo -e "${YELLOW}[everlive] WARN: sha256sum unavailable — skipping unverified download of ${archive_name}.${NC}" >&2
         return 1
     fi
 
     tmp_dir="$(mktemp -d)"
     chmod 700 "${tmp_dir}"
+    if declare -F register_cleanup >/dev/null 2>&1; then
+        register_cleanup "${tmp_dir}"
+    fi
     trap 'rm -rf -- "${tmp_dir}"' RETURN
     tmp_tar="${tmp_dir}/${archive_name}"
 
-    echo -e "[*] Lade gepinntes lsfg-vk Paket (${archive_name})..."
+    echo -e "[everlive] Downloading pinned lsfg-vk package (${archive_name})..."
     if ! curl --proto '=https' --tlsv1.2 --fail --location --silent --show-error \
             --max-time 60 "${archive_url}" -o "${tmp_tar}"; then
-        echo -e "${YELLOW}[!] Download von ${archive_name} fehlgeschlagen — überspringe lsfg-vk.${NC}"
+        echo -e "${YELLOW}[everlive] WARN: Download of ${archive_name} failed — skipping lsfg-vk.${NC}" >&2
         return 1
     fi
 
     if ! printf '%s  %s\n' "${expected_sha}" "${tmp_tar}" | sha256sum -c - >/dev/null 2>&1; then
-        echo -e "${RED}[!] SHA-256-Prüfung für ${archive_name} fehlgeschlagen — überspringe lsfg-vk.${NC}"
+        echo -e "${RED}[everlive] ERROR: SHA-256 verification failed for ${archive_name} — skipping lsfg-vk.${NC}" >&2
         return 1
     fi
 
     if ! tar_list="$(tar -tJf "${tmp_tar}" 2>/dev/null)" || [ -z "${tar_list}" ] ||
        printf '%s\n' "${tar_list}" | grep -qE '(^/|(^|/)\.\.(/|$))'; then
-        echo -e "${RED}[!] Ungültige Archivpfade in ${archive_name} — überspringe lsfg-vk.${NC}"
+        echo -e "${RED}[everlive] ERROR: ${archive_name} contains invalid archive paths — skipping lsfg-vk.${NC}" >&2
         return 1
     fi
 
     if [ "${TARGET_USER}" != "root" ]; then
         chown -R "${TARGET_USER}" "${tmp_dir}"
-        sudo -u "${TARGET_USER}" mkdir -p "${TARGET_HOME}/.local"
-        sudo -u "${TARGET_USER}" tar --no-same-owner --no-same-permissions -xJf "${tmp_tar}" -C "${TARGET_HOME}/.local"
+        sudo -u "${TARGET_USER}" -- mkdir -p "${TARGET_HOME}/.local"
+        sudo -u "${TARGET_USER}" -- tar --no-same-owner --no-same-permissions -xJf "${tmp_tar}" -C "${TARGET_HOME}/.local"
     else
         mkdir -p "${TARGET_HOME}/.local"
         tar --no-same-owner --no-same-permissions -xJf "${tmp_tar}" -C "${TARGET_HOME}/.local"
     fi
 }
 
-# Optionaler 2x Frame-Generation-Layer (lsfg-vk 2.0). Darf den Installer niemals
-# abbrechen: bei Fehlern bleibt EverLive im nativen Modus voll funktionsfähig.
+ensure_v4l2loopback() {
+    log_step "Checking Virtual Camera module (v4l2loopback)..."
+
+    if modinfo v4l2loopback >/dev/null 2>&1; then
+        log_ok "v4l2loopback is already available."
+        return 0
+    fi
+
+    if command -v pacman >/dev/null 2>&1; then
+        if pacman -Si v4l2loopback-dkms >/dev/null 2>&1; then
+            local -a V4L2_PKGS=(v4l2loopback-dkms)
+            local kernel_pkg
+            for kernel_pkg in linux linux-lts linux-zen linux-hardened; do
+                if pacman -Q "${kernel_pkg}" >/dev/null 2>&1 &&
+                   ! pacman -Q "${kernel_pkg}-headers" >/dev/null 2>&1 &&
+                   pacman -Si "${kernel_pkg}-headers" >/dev/null 2>&1; then
+                    V4L2_PKGS+=("${kernel_pkg}-headers")
+                fi
+            done
+            pacman -S --needed --noconfirm "${V4L2_PKGS[@]}" || true
+        elif [ "${TARGET_USER}" != "root" ] && command -v yay >/dev/null 2>&1; then
+            run_as_target yay -S --needed --noconfirm v4l2loopback-dkms || true
+        elif [ "${TARGET_USER}" != "root" ] && command -v paru >/dev/null 2>&1; then
+            run_as_target paru -S --needed --noconfirm v4l2loopback-dkms || true
+        fi
+    elif command -v apt-get >/dev/null 2>&1; then
+        local -a V4L2_PKGS=(v4l2loopback-dkms v4l2loopback-utils)
+        if apt-cache show "linux-headers-$(uname -r)" >/dev/null 2>&1; then
+            V4L2_PKGS+=("linux-headers-$(uname -r)")
+        fi
+        env DEBIAN_FRONTEND=noninteractive apt-get install -y "${V4L2_PKGS[@]}" || true
+    elif command -v dnf >/dev/null 2>&1; then
+        dnf install -y akmod-v4l2loopback || true
+    fi
+
+    if modinfo v4l2loopback >/dev/null 2>&1; then
+        log_ok "v4l2loopback installed."
+        return 0
+    fi
+
+    log_warn "Could not install v4l2loopback automatically."
+    log_warn "EverLive runs without it, though Virtual Camera (/dev/video10) remains disabled."
+    log_warn "  Debian/Ubuntu: sudo apt install v4l2loopback-dkms v4l2loopback-utils linux-headers-\$(uname -r)"
+    log_warn "  Fedora:        sudo dnf install akmod-v4l2loopback (RPM Fusion)"
+    log_warn "  Arch:          yay -S v4l2loopback-dkms"
+    return 0
+}
+
 ensure_lsfg_vk() {
-    echo -e "\n${BLUE}[*] Prüfe optionalen Frame-Generation-Layer (lsfg-vk ${LSFG_VK_VERSION})...${NC}"
+    log_step "Checking optional Frame Generation layer (lsfg-vk ${LSFG_VK_VERSION})..."
 
     if has_lsfg_vk_layer; then
-        echo -e "${GREEN}[+] lsfg-vk 2.0 Vulkan-Layer ist bereits installiert.${NC}"
+        log_ok "lsfg-vk 2.0 Vulkan layer is already installed."
     else
-        # 1. Vulkan-Loader + Download/Entpack-Werkzeuge sicherstellen
         if command -v pacman >/dev/null 2>&1; then
             pacman -S --needed --noconfirm vulkan-icd-loader curl xz >/dev/null 2>&1 || true
         elif command -v apt-get >/dev/null 2>&1; then
-            apt-get install -y libvulkan1 curl xz-utils >/dev/null 2>&1 || true
+            env DEBIAN_FRONTEND=noninteractive apt-get install -y libvulkan1 curl xz-utils >/dev/null 2>&1 || true
         elif command -v dnf >/dev/null 2>&1; then
             dnf install -y vulkan-loader curl xz >/dev/null 2>&1 || true
         fi
 
-        # 2. Distributions-Paket bevorzugen (z. B. CachyOS Repo oder AUR auf Arch)
         if command -v pacman >/dev/null 2>&1; then
             if pacman -Si lsfg-vk >/dev/null 2>&1; then
-                echo -e "[*] Installiere lsfg-vk direkt aus dem Paket-Repository..."
+                log_info "Installing lsfg-vk from distribution repository..."
                 pacman -S --needed --noconfirm lsfg-vk || true
             elif [ "${TARGET_USER}" != "root" ] && command -v yay >/dev/null 2>&1; then
-                echo -e "[*] Installiere lsfg-vk über yay (AUR)..."
-                sudo -u "${TARGET_USER}" yay -S --needed --noconfirm lsfg-vk-bin ||
-                sudo -u "${TARGET_USER}" yay -S --needed --noconfirm lsfg-vk || true
+                log_info "Installing lsfg-vk via yay (AUR)..."
+                run_as_target yay -S --needed --noconfirm lsfg-vk-bin ||
+                run_as_target yay -S --needed --noconfirm lsfg-vk || true
             elif [ "${TARGET_USER}" != "root" ] && command -v paru >/dev/null 2>&1; then
-                echo -e "[*] Installiere lsfg-vk über paru (AUR)..."
-                sudo -u "${TARGET_USER}" paru -S --needed --noconfirm lsfg-vk-bin ||
-                sudo -u "${TARGET_USER}" paru -S --needed --noconfirm lsfg-vk || true
+                log_info "Installing lsfg-vk via paru (AUR)..."
+                run_as_target paru -S --needed --noconfirm lsfg-vk-bin ||
+                run_as_target paru -S --needed --noconfirm lsfg-vk || true
             fi
         fi
 
-        # 3. Universeller Fallback (Ubuntu/Debian/Fedora/Arch ohne AUR-Helper):
-        #    Gepinntes lsfg-vk Release-Archiv mit harter SHA-256-Prüfung (fail-closed)
         if ! has_lsfg_vk_layer && command -v curl >/dev/null 2>&1 && command -v tar >/dev/null 2>&1; then
             _install_pinned_lsfg_vk || true
         fi
 
         if has_lsfg_vk_layer; then
-            echo -e "${GREEN}[+] lsfg-vk 2.0 Vulkan-Layer erfolgreich eingerichtet!${NC}"
+            log_ok "lsfg-vk 2.0 Vulkan layer installed."
         else
-            echo -e "${YELLOW}[!] lsfg-vk 2.0 konnte nicht automatisch geladen werden.${NC}"
-            echo -e "${YELLOW}    Manuelle Anleitung: https://lsfg-vk.dev/docs/installation/${NC}"
+            log_warn "Could not set up lsfg-vk 2.0 automatically."
+            log_warn "Manual instructions: https://lsfg-vk.dev/docs/installation/"
             return 0
         fi
     fi
@@ -475,27 +891,22 @@ ensure_lsfg_vk() {
     check_steam_lsfg_dll
     case "${LSFG_STEAM_STATUS}" in
         ready)
-            echo -e "${GREEN}[+] Steam-Shader gefunden: ${LSFG_STEAM_DLL_PATH}${NC}"
+            log_ok "Found Steam shader: ${LSFG_STEAM_DLL_PATH}"
             ;;
         wrong_branch)
-            echo -e "${YELLOW}[!] Lossless Scaling in Steam gefunden, aber 'lsfg-vk.dll' fehlt noch:${NC}"
-            echo -e "${YELLOW}    Steam -> Rechtsklick auf 'Lossless Scaling' -> Eigenschaften -> Betas -> 'lsfg-vk' auswählen.${NC}"
+            log_warn "Lossless Scaling found in Steam, but 'lsfg-vk.dll' is missing."
+            log_warn "In Steam: Right-click 'Lossless Scaling' -> Properties -> Betas -> select 'lsfg-vk'."
             ;;
         *)
-            echo -e "${YELLOW}[*] Hinweis für Frame Generation: 'Lossless Scaling' in Steam installieren und${NC}"
-            echo -e "${YELLOW}    unter Eigenschaften -> Betas den Branch 'lsfg-vk' aktivieren (danach im Hub 'Re-check' klicken).${NC}"
+            log_info "Hint for Frame Generation: install 'Lossless Scaling' in Steam and select the 'lsfg-vk' beta branch."
             ;;
     esac
     return 0
 }
 
-detect_and_install_deps() {
-    echo -e "\n${BLUE}[1/5] Prüfe Software-Abhängigkeiten...${NC}"
-    
+collect_missing_pkgs() {
     MISSING_PKGS=()
-    
     if command -v pacman >/dev/null 2>&1; then
-        # Arch / CachyOS / Manjaro
         ! command -v gcc >/dev/null 2>&1 && MISSING_PKGS+=(base-devel)
         ! command -v sdl2-config >/dev/null 2>&1 && MISSING_PKGS+=(sdl2)
         ! pkg-config --exists SDL2_ttf >/dev/null 2>&1 && MISSING_PKGS+=(sdl2_ttf)
@@ -504,14 +915,8 @@ detect_and_install_deps() {
         ! command -v setcap >/dev/null 2>&1 && MISSING_PKGS+=(libcap)
         ! command -v wpctl >/dev/null 2>&1 && MISSING_PKGS+=(wireplumber)
         ! pacman -Q xcb-util-cursor >/dev/null 2>&1 && MISSING_PKGS+=(xcb-util-cursor)
-        ! sudo -u "${TARGET_USER}" python3 -c 'import PySide6' >/dev/null 2>&1 && MISSING_PKGS+=(pyside6)
-        
-        if [ ${#MISSING_PKGS[@]} -gt 0 ]; then
-            echo -e "${YELLOW}[!] Fehlende Pakete gefunden: ${MISSING_PKGS[*]}${NC}"
-            pacman -S --needed --noconfirm "${MISSING_PKGS[@]}"
-        fi
+        ! run_as_target python3 -c 'import PySide6' >/dev/null 2>&1 && MISSING_PKGS+=(pyside6)
     elif command -v apt-get >/dev/null 2>&1; then
-        # Ubuntu / Debian / Pop!_OS / Mint
         ! command -v gcc >/dev/null 2>&1 && MISSING_PKGS+=(build-essential pkg-config)
         ! command -v sdl2-config >/dev/null 2>&1 && MISSING_PKGS+=(libsdl2-dev)
         ! pkg-config --exists SDL2_ttf >/dev/null 2>&1 && MISSING_PKGS+=(libsdl2-ttf-dev)
@@ -522,13 +927,7 @@ detect_and_install_deps() {
         ! dpkg -s libxcb-cursor0 >/dev/null 2>&1 && MISSING_PKGS+=(libxcb-cursor0)
         ! dpkg -s python3-pip >/dev/null 2>&1 && MISSING_PKGS+=(python3-pip)
         ! dpkg -s python3-venv >/dev/null 2>&1 && MISSING_PKGS+=(python3-venv)
-        
-        if [ ${#MISSING_PKGS[@]} -gt 0 ]; then
-            echo -e "${YELLOW}[!] Fehlende Pakete gefunden: ${MISSING_PKGS[*]}${NC}"
-            apt-get update && apt-get install -y "${MISSING_PKGS[@]}"
-        fi
     elif command -v dnf >/dev/null 2>&1; then
-        # Fedora / Nobara
         ! command -v gcc >/dev/null 2>&1 && MISSING_PKGS+=(gcc make pkgconf-pkg-config)
         ! command -v sdl2-config >/dev/null 2>&1 && MISSING_PKGS+=(SDL2-devel)
         ! pkg-config --exists SDL2_ttf >/dev/null 2>&1 && MISSING_PKGS+=(SDL2_ttf-devel)
@@ -537,64 +936,213 @@ detect_and_install_deps() {
         ! command -v setcap >/dev/null 2>&1 && MISSING_PKGS+=(libcap)
         ! command -v wpctl >/dev/null 2>&1 && MISSING_PKGS+=(wireplumber)
         ! rpm -q xcb-util-cursor >/dev/null 2>&1 && MISSING_PKGS+=(xcb-util-cursor)
-        ! sudo -u "${TARGET_USER}" python3 -c 'import PySide6' >/dev/null 2>&1 && MISSING_PKGS+=(python3-pyside6)
-        
-        if [ ${#MISSING_PKGS[@]} -gt 0 ]; then
-            echo -e "${YELLOW}[!] Fehlende Pakete gefunden: ${MISSING_PKGS[*]}${NC}"
+        ! run_as_target python3 -c 'import PySide6' >/dev/null 2>&1 && MISSING_PKGS+=(python3-pyside6)
+    fi
+    return 0
+}
+
+detect_and_install_deps() {
+    log_step "[1/5] Checking software dependencies..."
+    collect_missing_pkgs
+
+    if [ "${#MISSING_PKGS[@]}" -gt 0 ]; then
+        log_warn "Missing packages: ${MISSING_PKGS[*]}"
+        if command -v pacman >/dev/null 2>&1; then
+            pacman -S --needed --noconfirm "${MISSING_PKGS[@]}"
+        elif command -v apt-get >/dev/null 2>&1; then
+            env DEBIAN_FRONTEND=noninteractive apt-get update &&
+            env DEBIAN_FRONTEND=noninteractive apt-get install -y "${MISSING_PKGS[@]}"
+        elif command -v dnf >/dev/null 2>&1; then
             dnf install -y "${MISSING_PKGS[@]}"
         fi
     fi
-    echo -e "${GREEN}[+] Alle benötigten Bibliotheken vorhanden!${NC}"
+    log_ok "Required libraries are present."
 
-    if [ "$WANT_LOOPBACK" -eq 1 ]; then
+    if [ "${WANT_LOOPBACK}" -eq 1 ]; then
         ensure_v4l2loopback
     fi
 
-    if [ "$WANT_FRAMEGEN" -eq 1 ]; then
+    if [ "${WANT_LSFG}" -eq 1 ]; then
         ensure_lsfg_vk
     fi
 }
 
-if [ "$NO_DEPS" -eq 0 ]; then
+# ------------------------------------------------------------------------------
+# 5. Dry-run mode (--dry-run)
+# ------------------------------------------------------------------------------
+run_dry_run() {
+    local -a make_targets=(print-install-files)
+    if [ "${WANT_HWS}" -eq 1 ]; then
+        make_targets+=(print-install-hws-files)
+    fi
+
+    local raw_paths
+    raw_paths="$(make --no-print-directory -s -C "${SCRIPT_DIR}" "${make_targets[@]}" PREFIX="${PREFIX}")"
+
+    local p norm
+    while IFS= read -r p; do
+        [ -n "${p}" ] || continue
+        norm="$(printf '%s%s' "${DESTDIR}" "${p}" | sed 's|//*|/|g')"
+        log_dry "[install] ${norm}"
+    done < <(printf '%s\n' "${raw_paths}" | LC_ALL=C sort -u)
+
+    if [ -z "${DESTDIR}" ]; then
+        if command -v setcap >/dev/null 2>&1; then
+            local -a checkout_bins=(
+                "${USERD_DIR}/gc573_user_streamer"
+                "${USERD_DIR}/gc573_user_probe"
+                "${USERD_DIR}/gc573_user_diag"
+                "${GC570D_DIR}/opengc570d-userd"
+            )
+            if [ "${WANT_HWS}" -eq 1 ]; then
+                checkout_bins+=("${HWS_DIR}/hws_user_streamer" "${HWS_DIR}/hws_user_probe")
+            fi
+            for p in "${checkout_bins[@]}"; do
+                log_dry "[setcap] ${p}"
+            done
+        fi
+
+        for p in "${LEGACY_CLEANUP_PATHS[@]}" "${USER_SHADOW_DESKTOP_PATHS[@]}"; do
+            if [ -e "${p}" ] || [ -L "${p}" ]; then
+                log_dry "[remove] ${p}"
+            fi
+        done
+        if [ "${WANT_LOOPBACK}" -eq 0 ] && [ -e "${ETC_ROOT}/modprobe.d/everlive-v4l2loopback.conf" ]; then
+            log_dry "[remove] ${ETC_ROOT}/modprobe.d/everlive-v4l2loopback.conf"
+        fi
+        if command -v setcap >/dev/null 2>&1; then
+            for p in \
+                "${ETC_ROOT}/security/limits.d/99-everlive-memlock.conf" \
+                "${ETC_ROOT}/security/limits.d/99-gc570d-memlock.conf" \
+                "/usr/lib/systemd/user/everlive.service.d/10-memlock.conf" \
+                "/usr/lib/systemd/user/opengc570d-userd.service.d/10-memlock.conf"; do
+                if [ -e "${p}" ]; then
+                    log_dry "[remove] ${p}"
+                fi
+            done
+        fi
+
+        if [ "${NO_DEPS}" -eq 0 ] && [ "${TARGET_USER}" != "root" ] &&
+           ! run_as_target python3 -c 'import PySide6' >/dev/null 2>&1; then
+            log_dry "[create] ${APP_VIEWER_DIR}/.venv"
+            log_dry "[symlink] ${VIEWER_DIR}/.venv"
+        fi
+
+        if [ "${WANT_LSFG}" -eq 1 ] && ! has_lsfg_vk_layer; then
+            log_dry "[install] ${TARGET_HOME}/.local (pinned ${LSFG_VK_ARCHIVE}, sha256=${LSFG_VK_SHA256})"
+        fi
+
+        if [ "${WANT_PRELOAD}" -eq 1 ] && command -v python3 >/dev/null 2>&1; then
+            local dry_launchers
+            dry_launchers="$(run_as_target env "EVERLIVE_VIEWER_DIR=${VIEWER_DIR}" python3 - <<'PY' 2>/dev/null || true
+import os
+import sys
+
+sys.path.insert(0, os.environ["EVERLIVE_VIEWER_DIR"])
+try:
+    import app_integrations
+except Exception:
+    sys.exit(0)
+
+for app in app_integrations.find_camera_apps():
+    if not app.sandboxed and not app_integrations.launcher_exists(app):
+        print(app_integrations.launcher_path(app))
+PY
+            )"
+            if [ -n "${dry_launchers}" ]; then
+                while IFS= read -r p; do
+                    [ -n "${p}" ] || continue
+                    log_dry "[create] ${p}"
+                done <<< "${dry_launchers}"
+            fi
+        fi
+
+        if command -v update-desktop-database >/dev/null 2>&1; then
+            for p in "${USER_APPS_DIR}" "${PREFIX}/share/applications" /usr/local/share/applications /usr/share/applications; do
+                [ -d "${p}" ] && log_dry "[refresh] ${p}"
+            done
+        fi
+        if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+            for p in "${USER_ICONS_BASE}" "${PREFIX}/share/icons/hicolor" /usr/local/share/icons/hicolor /usr/share/icons/hicolor; do
+                [ -d "${p}" ] && log_dry "[refresh] ${p}"
+            done
+        fi
+    fi
+
+    if [ "${NO_DEPS}" -eq 0 ]; then
+        collect_missing_pkgs
+        if [ "${#MISSING_PKGS[@]}" -gt 0 ]; then
+            log_dry "[action] install missing packages: ${MISSING_PKGS[*]}"
+        fi
+    fi
+    if [ -z "${DESTDIR}" ] && [ "${#MISSING_GROUPS[@]}" -gt 0 ]; then
+        log_dry "[action] add ${TARGET_USER} to group(s): ${MISSING_GROUPS[*]}"
+    fi
+    if [ -z "${DESTDIR}" ]; then
+        log_dry "[action] reload udev rules and bind detected capture cards"
+        if [ "${WANT_LOOPBACK}" -eq 1 ]; then
+            log_dry "[action] ensure v4l2loopback virtual camera (/dev/video10, /dev/video11)"
+        fi
+    fi
+
+    log_ok "Dry-run complete. No files were modified."
+    exit "${EXIT_OK}"
+}
+
+if [ "${DRY_RUN}" -eq 1 ]; then
+    run_dry_run
+fi
+
+# ------------------------------------------------------------------------------
+# 6. Dependency installation, build & packaging/install.mk install
+# ------------------------------------------------------------------------------
+if [ "${NO_DEPS}" -eq 0 ]; then
     detect_and_install_deps
 else
-    echo -e "${GREEN}[*] --no-deps: überspringe Paketmanager-Abhängigkeiten.${NC}"
-    if [ "$WANT_FRAMEGEN" -eq 1 ]; then
+    log_ok "--no-deps: skipping distribution package installation."
+    if [ "${WANT_LSFG}" -eq 1 ]; then
         ensure_lsfg_vk
     fi
 fi
 
-# 3. Userspace VFIO Engine kompilieren & über Makefile installieren
-echo -e "\n${BLUE}[2/5] Kompiliere und installiere EverLive Userspace VFIO Engine...${NC}"
+log_step "[2/5] Building and installing EverLive userspace VFIO engines..."
 BUILD_TARGETS=(all)
-if [ "$WANT_HWS" -eq 1 ]; then
+if [ "${WANT_HWS}" -eq 1 ]; then
     BUILD_TARGETS+=(hwsuhd)
 fi
 
-# Build as the checkout owner so install.sh does not leave root-owned object
-# files behind.  Fall back to a root build when the checkout is not writable.
-if [ "${TARGET_USER}" = "root" ]; then
+UDEV_BEFORE=""
+if [ -z "${DESTDIR}" ]; then
+    for f in \
+        /usr/lib/udev/rules.d/70-everlive.rules \
+        /usr/lib/udev/rules.d/70-everlive-gc553.rules \
+        /usr/lib/udev/rules.d/70-everlive-vfio.rules \
+        /usr/lib/udev/rules.d/99-gc570d-vfio.rules \
+        /usr/lib/udev/rules.d/99-hwsuhd-vfio.rules; do
+        if [ -f "${f}" ]; then
+            UDEV_BEFORE+="${f}:$(cksum "${f}" 2>/dev/null || echo present);"
+        fi
+    done
+fi
+
+if [ "${TARGET_USER}" = "${CURRENT_USER}" ]; then
     make -C "${SCRIPT_DIR}" -j"$(nproc)" "${BUILD_TARGETS[@]}"
-elif ! sudo -u "${TARGET_USER}" env "HOME=${TARGET_HOME}" \
-        make -C "${SCRIPT_DIR}" -j"$(nproc)" "${BUILD_TARGETS[@]}"; then
+elif ! run_as_target make -C "${SCRIPT_DIR}" -j"$(nproc)" "${BUILD_TARGETS[@]}"; then
     make -C "${SCRIPT_DIR}" -j"$(nproc)" "${BUILD_TARGETS[@]}"
 fi
 
 # Single source of truth: all file installation goes through packaging/install.mk.
 make -C "${SCRIPT_DIR}" install PREFIX="${PREFIX}" DESTDIR="${DESTDIR}"
-if [ "$WANT_HWS" -eq 1 ]; then
+if [ "${WANT_HWS}" -eq 1 ]; then
     make -C "${SCRIPT_DIR}" install-hws PREFIX="${PREFIX}" DESTDIR="${DESTDIR}"
 fi
 
-# `make install` may still touch build targets as root; hand any root-owned
-# checkout files back to the invoking user.
 if [ "${TARGET_USER}" != "root" ]; then
     find "${SCRIPT_DIR}" -xdev -user root \
         -exec chown "${TARGET_USER}:${TARGET_USER}" {} + 2>/dev/null || true
 fi
 
 if [ -z "${DESTDIR}" ]; then
-    # Grant cap_ipc_lock on checkout binaries too so ./play.sh works directly.
     if [ -x "${SCRIPT_DIR}/packaging/libexec/everlive-setcap" ]; then
         CHECKOUT_SETCAP_BINS=(
             "${USERD_DIR}/gc573_user_streamer"
@@ -602,7 +1150,7 @@ if [ -z "${DESTDIR}" ]; then
             "${USERD_DIR}/gc573_user_diag"
             "${GC570D_DIR}/opengc570d-userd"
         )
-        if [ "$WANT_HWS" -eq 1 ]; then
+        if [ "${WANT_HWS}" -eq 1 ]; then
             CHECKOUT_SETCAP_BINS+=(
                 "${HWS_DIR}/hws_user_streamer"
                 "${HWS_DIR}/hws_user_probe"
@@ -611,135 +1159,214 @@ if [ -z "${DESTDIR}" ]; then
         "${SCRIPT_DIR}/packaging/libexec/everlive-setcap" "${CHECKOUT_SETCAP_BINS[@]}" 2>/dev/null || true
     fi
 fi
-echo -e "${GREEN}[+] Userspace VFIO Engines erfolgreich gebaut & installiert!${NC}"
+log_ok "Userspace VFIO engines built and installed."
 
-# Python GUI-Umgebung (PySide6) für Benutzer prüfen und bei Bedarf einrichten
-echo -e "\n[*] Prüfe Python-Umgebung für EverLive Studio..."
+# Python GUI environment (PySide6) — never run pip as root.
+log_step "Checking Python GUI environment (PySide6)..."
 if [ -n "${DESTDIR}" ]; then
-    echo -e "${GREEN}[*] Staged DESTDIR-Install: überspringe PySide6-venv-Einrichtung.${NC}"
-elif ! sudo -u "${TARGET_USER}" python3 -c 'import PySide6' >/dev/null 2>&1; then
-    echo -e "${YELLOW}[*] PySide6 nicht systemweit gefunden. Richte venv für EverLive Studio ein...${NC}"
-
-    # The installed Hub is the canonical app, so give it its own environment.
-    # Drop a dangling venv symlink left by a removed checkout first.
-    if [ -L "${APP_VIEWER_DIR}/.venv" ] && [ ! -e "${APP_VIEWER_DIR}/.venv" ]; then
-        rm -f "${APP_VIEWER_DIR}/.venv"
-    fi
-    if [ ! -d "${APP_VIEWER_DIR}/.venv" ]; then
-        sudo -u "${TARGET_USER}" python3 -m venv "${APP_VIEWER_DIR}/.venv" 2>/dev/null || python3 -m venv "${APP_VIEWER_DIR}/.venv"
-        chown -R "${TARGET_USER}:${TARGET_USER}" "${APP_VIEWER_DIR}/.venv" 2>/dev/null || true
-    fi
-    if [ -x "${APP_VIEWER_DIR}/.venv/bin/pip" ]; then
-        sudo -u "${TARGET_USER}" "${APP_VIEWER_DIR}/.venv/bin/pip" install --upgrade pip PySide6 2>/dev/null || "${APP_VIEWER_DIR}/.venv/bin/pip" install --upgrade pip PySide6
-    fi
-    # Let `./play.sh` reuse the installed environment unless the checkout
-    # already has its own venv.
-    if [ -L "${VIEWER_DIR}/.venv" ] && [ ! -e "${VIEWER_DIR}/.venv" ]; then
-        rm -f "${VIEWER_DIR}/.venv"
-    fi
-    if [ ! -e "${VIEWER_DIR}/.venv" ]; then
-        ln -sfn "${APP_VIEWER_DIR}/.venv" "${VIEWER_DIR}/.venv" 2>/dev/null || true
+    log_ok "Staged DESTDIR install: skipping PySide6 venv setup."
+elif [ "${NO_DEPS}" -eq 1 ]; then
+    log_ok "--no-deps: skipping PySide6 venv setup."
+elif ! run_as_target python3 -c 'import PySide6' >/dev/null 2>&1; then
+    if [ "${TARGET_USER}" = "root" ]; then
+        log_warn "PySide6 is not installed and target user is root; refusing to run pip as root."
+        log_warn "Install python3-pyside6 / pyside6 from your distribution repository."
+    else
+        log_warn "PySide6 not found system-wide. Creating venv for ${TARGET_USER}..."
+        if [ -L "${APP_VIEWER_DIR}/.venv" ] && [ ! -e "${APP_VIEWER_DIR}/.venv" ]; then
+            rm -f -- "${APP_VIEWER_DIR}/.venv"
+        fi
+        if [ ! -d "${APP_VIEWER_DIR}/.venv" ]; then
+            if run_as_target python3 -m venv "${APP_VIEWER_DIR}/.venv" 2>/dev/null; then
+                chown -R "${TARGET_USER}:${TARGET_USER}" "${APP_VIEWER_DIR}/.venv" 2>/dev/null || true
+            else
+                mkdir -p "${APP_VIEWER_DIR}/.venv"
+                chown -R "${TARGET_USER}:${TARGET_USER}" "${APP_VIEWER_DIR}/.venv" 2>/dev/null || true
+                run_as_target python3 -m venv "${APP_VIEWER_DIR}/.venv" || true
+            fi
+        fi
+        if [ -x "${APP_VIEWER_DIR}/.venv/bin/pip" ]; then
+            run_as_target "${APP_VIEWER_DIR}/.venv/bin/pip" install --upgrade pip PySide6 || \
+                log_warn "PySide6 venv installation failed; install python3-pyside6 manually."
+        fi
+        if [ -L "${VIEWER_DIR}/.venv" ] && [ ! -e "${VIEWER_DIR}/.venv" ]; then
+            rm -f -- "${VIEWER_DIR}/.venv"
+        fi
+        if [ ! -e "${VIEWER_DIR}/.venv" ] && [ -d "${APP_VIEWER_DIR}/.venv" ]; then
+            ln -sfn "${APP_VIEWER_DIR}/.venv" "${VIEWER_DIR}/.venv" 2>/dev/null || true
+        fi
     fi
 fi
-echo -e "${GREEN}[+] Python GUI-Umgebung bereit!${NC}"
+log_ok "Python GUI check complete."
 
-# 4. Alte Kernel-Treiber & /etc-Überschreibungen bereinigen, Virtual Camera & VFIO aktivieren
-echo -e "\n${BLUE}[3/5] Bereinige Legacy-Artefakte & konfiguriere Virtual Camera...${NC}"
+# ------------------------------------------------------------------------------
+# 7. Legacy cleanup, virtual camera, udev, groups & reboot/logout tracking
+# ------------------------------------------------------------------------------
+declare -a REBOOT_REASONS=()
+NEED_REBOOT=0
+NEED_LOGOUT=0
+
+log_step "[3/5] Cleaning legacy artifacts and configuring Virtual Camera..."
 if [ -z "${DESTDIR}" ]; then
-    rm -f /etc/modules-load.d/everlive.conf
+    stale_udev_removed=0
+    for stale_path in "${LEGACY_CLEANUP_PATHS[@]}"; do
+        if [ -e "${stale_path}" ] || [ -L "${stale_path}" ]; then
+            case "${stale_path}" in
+                */udev/rules.d/*) stale_udev_removed=1 ;;
+            esac
+            rm -f -- "${stale_path}"
+        fi
+    done
+
     if command -v dkms >/dev/null 2>&1; then
         dkms remove -m everlive --all 2>/dev/null || true
-        rm -rf /usr/src/everlive-* 2>/dev/null || true
+        rm -rf -- /usr/src/everlive-* 2>/dev/null || true
     fi
-    modprobe -r open_gc573 2>/dev/null || rmmod open_gc573 2>/dev/null || true
 
-    # Remove stale /etc overrides left by pre-2.2.0 install.sh runs so the
-    # /usr/lib rules/configs installed by `make install` take effect cleanly.
-    rm -f /etc/modules-load.d/everlive-vfio.conf \
-          /etc/modprobe.d/everlive-vfio.conf \
-          /usr/lib/modprobe.d/everlive-vfio.conf \
-          /etc/modprobe.d/blacklist-everlive-legacy.conf \
-          /etc/pipewire/pipewire.conf.d/50-everlive-capture.conf \
-          /etc/udev/rules.d/70-everlive.rules \
-          /etc/udev/rules.d/70-everlive-vfio.rules \
-          /etc/udev/rules.d/99-gc570d-vfio.rules \
-          /etc/udev/rules.d/99-hwsuhd-vfio.rules \
-          "${APP_BINDIR}/vfio_pci_bind.sh" \
-          "${APP_BINDIR}/gc570d-vfio-bind.sh"
-    echo -e "${GREEN}[+] Altes Kernel-Modul & Legacy-/etc-Dateien bereinigt.${NC}"
+    if [ -d "${SYS_ROOT}/module/open_gc573" ]; then
+        modprobe -r open_gc573 2>/dev/null || rmmod open_gc573 2>/dev/null || true
+        if [ -d "${SYS_ROOT}/module/open_gc573" ]; then
+            NEED_REBOOT=1
+            REBOOT_REASONS+=("module: legacy open_gc573 kernel module is still loaded")
+        fi
+    fi
+    log_ok "Legacy kernel module and /etc overrides cleaned."
 
-    # Virtual Camera: fester Node /dev/video10 mit dauerhaft sichtbaren Caps.
-    # Policy: no boot-time modules-load.d autoload; modprobe options come from packaging/.
-    rm -f /etc/modules-load.d/everlive-v4l2loopback.conf
-    if [ "$WANT_LOOPBACK" -eq 0 ]; then
-        rm -f /etc/modprobe.d/everlive-v4l2loopback.conf
-        echo -e "${GREEN}[*] v4l2loopback-Konfiguration entfernt (module-free Setup).${NC}"
-        echo -e "${YELLOW}    Ein bereits geladenes Modul wird erst beim nächsten Neustart freigegeben.${NC}"
+    if [ "${WANT_LOOPBACK}" -eq 0 ]; then
+        rm -f -- /etc/modprobe.d/everlive-v4l2loopback.conf
+        log_ok "v4l2loopback configuration removed (module-free setup)."
+        if [ -d "${SYS_ROOT}/module/v4l2loopback" ]; then
+            if ! modprobe -r v4l2loopback 2>/dev/null; then
+                NEED_REBOOT=1
+                REBOOT_REASONS+=("module: v4l2loopback is still loaded in memory")
+            fi
+        fi
     elif modinfo v4l2loopback >/dev/null 2>&1; then
-        if ! lsmod | grep -q '^v4l2loopback'; then
+        if [ ! -d "${SYS_ROOT}/module/v4l2loopback" ]; then
             modprobe v4l2loopback 2>/dev/null || true
         fi
-        if [ -e /dev/video10 ] && [ -e /dev/video11 ]; then
-            if [ "$(cat /sys/module/v4l2loopback/parameters/exclusive_caps 2>/dev/null || echo 0)" = "1" ]; then
-                echo -e "${YELLOW}[!] /dev/video10 and /dev/video11 exist, but the running instance still uses exclusive_caps=1.${NC}"
-                echo -e "${YELLOW}    After a reboot (or 'sudo modprobe -r v4l2loopback && sudo modprobe v4l2loopback') exclusive_caps=0 applies.${NC}"
+        if [ -e "${DEV_ROOT}/video10" ] && [ -e "${DEV_ROOT}/video11" ]; then
+            if [ "$(cat "${SYS_ROOT}/module/v4l2loopback/parameters/exclusive_caps" 2>/dev/null || echo 0)" = "1" ]; then
+                log_warn "/dev/video10 and /dev/video11 exist, but the running v4l2loopback instance uses exclusive_caps=1."
+                NEED_REBOOT=1
+                REBOOT_REASONS+=("module: v4l2loopback is running with exclusive_caps=1")
             else
-                echo -e "${GREEN}[+] /dev/video10 'EverLive Capture' and /dev/video11 'EverLive Capture HDMI 2' ready (exclusive_caps=0).${NC}"
+                log_ok "/dev/video10 'EverLive Capture' and /dev/video11 'EverLive Capture HDMI 2' ready."
             fi
-        elif [ -e /dev/video10 ]; then
-            echo -e "${YELLOW}[!] /dev/video10 exists, but /dev/video11 (DUO HDMI 2) is missing.${NC}"
-            echo -e "${YELLOW}    Reload: sudo modprobe -r v4l2loopback && sudo modprobe v4l2loopback video_nr=10,11 card_label=\"EverLive Capture,EverLive Capture HDMI 2\" exclusive_caps=0${NC}"
+        elif [ -e "${DEV_ROOT}/video10" ]; then
+            log_warn "/dev/video10 exists, but /dev/video11 (DUO HDMI 2) is missing."
+            NEED_REBOOT=1
+            REBOOT_REASONS+=("module: v4l2loopback needs reload for /dev/video10 and /dev/video11")
         else
-            echo -e "${YELLOW}[!] v4l2loopback configured, but /dev/video10 and /dev/video11 are still missing (reboot required).${NC}"
+            log_warn "v4l2loopback is installed, but /dev/video10 and /dev/video11 are not active yet."
+            NEED_REBOOT=1
+            REBOOT_REASONS+=("module: v4l2loopback nodes (/dev/video10, /dev/video11) are not active")
         fi
     else
-        echo -e "${YELLOW}[!] v4l2loopback nicht verfügbar; Virtual Camera bleibt bis zur Installation aus.${NC}"
+        log_warn "v4l2loopback is not installed; Virtual Camera remains disabled."
+    fi
+
+    if [ "${#DETECTED_PCIE_CARDS[@]}" -gt 0 ] &&
+       [ ! -d "${SYS_ROOT}/module/vfio_pci" ] &&
+       [ ! -d "${SYS_ROOT}/bus/pci/drivers/vfio-pci" ]; then
+        modprobe vfio-pci 2>/dev/null || true
+        if [ ! -d "${SYS_ROOT}/module/vfio_pci" ] &&
+           [ ! -d "${SYS_ROOT}/bus/pci/drivers/vfio-pci" ]; then
+            NEED_REBOOT=1
+            REBOOT_REASONS+=("module: vfio-pci kernel module is not loaded for detected PCIe capture card")
+        fi
     fi
 else
-    echo -e "${GREEN}[*] Staged DESTDIR-Install: überspringe Live-Host-Migration und v4l2loopback-Probing.${NC}"
+    log_ok "Staged DESTDIR install: skipping live host migration and v4l2loopback probing."
 fi
 
-# 5. Udev-Regeln aktivieren & Karte binden (nur auf Live-System)
-echo -e "\n${BLUE}[4/5] Aktiviere VFIO Hardware-Zugriffsrechte (udev) & Gerätereigen...${NC}"
+log_step "[4/5] Activating VFIO hardware permissions (udev) & user groups..."
 if [ -z "${DESTDIR}" ]; then
-    udevadm control --reload-rules 2>/dev/null || true
-    udevadm trigger --action=add --subsystem-match=pci --attr-match=vendor=0x1461 2>/dev/null || \
-        udevadm trigger 2>/dev/null || true
-    udevadm settle 2>/dev/null || true
+    UDEV_AFTER=""
+    for f in \
+        /usr/lib/udev/rules.d/70-everlive.rules \
+        /usr/lib/udev/rules.d/70-everlive-gc553.rules \
+        /usr/lib/udev/rules.d/70-everlive-vfio.rules \
+        /usr/lib/udev/rules.d/99-gc570d-vfio.rules \
+        /usr/lib/udev/rules.d/99-hwsuhd-vfio.rules; do
+        if [ -f "${f}" ]; then
+            UDEV_AFTER+="${f}:$(cksum "${f}" 2>/dev/null || echo present);"
+        fi
+    done
 
-    # Bind direkt ausführen, falls die Karte schon im Slot ist.  Die Helfer
-    # prüfen Vendor/Device/Subsystem und binden nur ihre eigene Karte.
-    "${LIBEXECDIR}/everlive-vfio-bind" --card gc573 --bind 2>/dev/null || true
-    "${LIBEXECDIR}/everlive-vfio-bind" --card gc570d --bind 2>/dev/null || true
-    if [ "$WANT_HWS" -eq 1 ]; then
-        "${LIBEXECDIR}/everlive-vfio-bind" --card hwsuhd --bind 2>/dev/null || true
+    UDEV_RULES_CHANGED=0
+    if [ "${UDEV_BEFORE}" != "${UDEV_AFTER}" ] || [ "${stale_udev_removed:-0}" -eq 1 ]; then
+        UDEV_RULES_CHANGED=1
     fi
 
-    # Benutzer zur video & audio Gruppe hinzufügen falls nötig
-    usermod -aG video,audio "${TARGET_USER}" 2>/dev/null || true
+    if [ -S "${UDEV_CONTROL}" ] && command -v udevadm >/dev/null 2>&1; then
+        udev_reload_failed=0
+        udevadm control --reload-rules 2>/dev/null || udev_reload_failed=1
+        udevadm trigger --action=add --subsystem-match=pci --attr-match=vendor=0x1461 2>/dev/null || \
+            udevadm trigger 2>/dev/null || true
+        udevadm settle 2>/dev/null || true
+
+        "${LIBEXECDIR}/everlive-vfio-bind" --card gc573 --bind 2>/dev/null || true
+        "${LIBEXECDIR}/everlive-vfio-bind" --card gc570d --bind 2>/dev/null || true
+        if [ "${WANT_HWS}" -eq 1 ]; then
+            "${LIBEXECDIR}/everlive-vfio-bind" --card hwsuhd --bind 2>/dev/null || true
+        fi
+
+        if [ "${UDEV_RULES_CHANGED}" -eq 1 ] && [ "${udev_reload_failed}" -eq 1 ]; then
+            NEED_REBOOT=1
+            REBOOT_REASONS+=("udev: udev rules updated but live reload failed")
+        elif [ "${#DETECTED_PCIE_CARDS[@]}" -gt 0 ]; then
+            local_unbound=0
+            for bdf in "${DETECTED_PCIE_CARDS[@]}"; do
+                drv_link="$(readlink "${SYS_ROOT}/bus/pci/devices/${bdf}/driver" 2>/dev/null || true)"
+                if [ "${drv_link##*/}" != "vfio-pci" ]; then
+                    local_unbound=1
+                fi
+            done
+            if [ "${local_unbound}" -eq 1 ]; then
+                NEED_REBOOT=1
+                REBOOT_REASONS+=("udev: detected PCIe capture card is not yet bound to vfio-pci")
+            fi
+        fi
+    else
+        log_info "Skipping live udev reload (no running udev daemon at ${UDEV_CONTROL})."
+        if [ "${UDEV_RULES_CHANGED}" -eq 1 ] && [ "${#DETECTED_PCIE_CARDS[@]}" -gt 0 ]; then
+            NEED_REBOOT=1
+            REBOOT_REASONS+=("udev: udev rules installed for detected capture card without active udevd")
+        fi
+    fi
+
+    if [ "${TARGET_USER}" != "root" ] && [ "${#MISSING_GROUPS[@]}" -gt 0 ]; then
+        declare -a EXISTING_MISSING_GROUPS=()
+        for grp in "${MISSING_GROUPS[@]}"; do
+            if getent group "${grp}" >/dev/null 2>&1; then
+                EXISTING_MISSING_GROUPS+=("${grp}")
+            fi
+        done
+        if [ "${#EXISTING_MISSING_GROUPS[@]}" -gt 0 ]; then
+            joined_groups="$(IFS=,; printf '%s' "${EXISTING_MISSING_GROUPS[*]}")"
+            if usermod -aG "${joined_groups}" "${TARGET_USER}" 2>/dev/null; then
+                NEED_LOGOUT=1
+                REBOOT_REASONS+=("groups: added ${TARGET_USER} to ${joined_groups}")
+            else
+                log_warn "Could not add ${TARGET_USER} to group(s): ${joined_groups}"
+            fi
+        fi
+    fi
 fi
 
-# 6. Desktop-Caches aktualisieren & optionale LD_PRELOAD-Starter
-echo -e "\n${BLUE}[5/5] Aktualisiere Desktop-Einträge & Caches...${NC}"
-USER_APPS_DIR="${TARGET_HOME}/.local/share/applications"
-USER_ICONS_BASE="${TARGET_HOME}/.local/share/icons/hicolor"
-SYSTEM_DESKTOP="${PREFIX}/share/applications/everlive.desktop"
-
-run_as_target() {
-    if [ "${TARGET_USER}" = "root" ]; then
-        "$@"
-    else
-        sudo -u "${TARGET_USER}" env "HOME=${TARGET_HOME}" "$@"
-    fi
-}
+# ------------------------------------------------------------------------------
+# 8. Desktop caches & optional LD_PRELOAD launchers
+# ------------------------------------------------------------------------------
+log_step "[5/5] Updating desktop entries and caches..."
 
 refresh_desktop_caches() {
     local dir cache
 
     for cache in "${USER_APPS_DIR}/mimeinfo.cache" "${USER_APPS_DIR}/intent.cache" \
                  "${USER_ICONS_BASE}/icon-theme.cache"; do
-        if [ -e "$cache" ]; then
-            chown "${TARGET_USER}:${TARGET_USER}" "$cache" 2>/dev/null || true
+        if [ -e "${cache}" ]; then
+            chown "${TARGET_USER}:${TARGET_USER}" "${cache}" 2>/dev/null || true
         fi
     done
 
@@ -748,8 +1375,8 @@ refresh_desktop_caches() {
             run_as_target update-desktop-database "${USER_APPS_DIR}" >/dev/null 2>&1 || true
         fi
         for dir in "${PREFIX}/share/applications" /usr/local/share/applications /usr/share/applications; do
-            if [ -d "$dir" ]; then
-                update-desktop-database "$dir" >/dev/null 2>&1 || true
+            if [ -d "${dir}" ]; then
+                update-desktop-database "${dir}" >/dev/null 2>&1 || true
             fi
         done
     fi
@@ -759,8 +1386,8 @@ refresh_desktop_caches() {
             run_as_target gtk-update-icon-cache -f -t "${USER_ICONS_BASE}" >/dev/null 2>&1 || true
         fi
         for dir in "${PREFIX}/share/icons/hicolor" /usr/local/share/icons/hicolor /usr/share/icons/hicolor; do
-            if [ -d "$dir" ]; then
-                gtk-update-icon-cache -f -t "$dir" >/dev/null 2>&1 || true
+            if [ -d "${dir}" ]; then
+                gtk-update-icon-cache -f -t "${dir}" >/dev/null 2>&1 || true
             fi
         done
     fi
@@ -773,30 +1400,23 @@ refresh_desktop_caches() {
 }
 
 if [ -z "${DESTDIR}" ]; then
-    # Remove user-local desktop copies from older install.sh runs so they do
-    # not shadow ${SYSTEM_DESKTOP}.
-    rm -f "${USER_APPS_DIR}/everlive.desktop" \
-          "${USER_APPS_DIR}/everlive-experimental.desktop" \
-          "${USER_APPS_DIR}/everlive-intern.desktop" 2>/dev/null || true
+    rm -f -- "${USER_SHADOW_DESKTOP_PATHS[@]}" 2>/dev/null || true
     rmdir "${TARGET_HOME}/.config/everlive-experimental" 2>/dev/null || true
     refresh_desktop_caches
 fi
 
-# Optional: reversible, per-process LD_PRELOAD camera launchers. These are
-# separate "(EverLive Camera)" entries, so the original application launchers
-# and any user overrides are never modified.
 install_preload_launchers() {
-    echo -e "\n${BLUE}[*] Konfiguriere LD_PRELOAD-Kamera-Starter (Discord, OBS, Browser)...${NC}"
+    log_step "Configuring LD_PRELOAD camera launchers (Discord, OBS, browsers)..."
 
     local py_bin="python3"
     if [ -x "${VIEWER_DIR}/.venv/bin/python" ]; then
         py_bin="${VIEWER_DIR}/.venv/bin/python"
     fi
 
-    if ! sudo -u "${TARGET_USER}" env HOME="${TARGET_HOME}" \
-            EVERLIVE_VIEWER_DIR="${VIEWER_DIR}" \
-            EVERLIVE_PREFIX="${PREFIX}" \
-            EVERLIVE_PRELOAD_LIB="${EVERLIVE_PRELOAD_LIB:-}" \
+    if ! run_as_target env \
+            "EVERLIVE_VIEWER_DIR=${VIEWER_DIR}" \
+            "EVERLIVE_PREFIX=${PREFIX}" \
+            "EVERLIVE_PRELOAD_LIB=${EVERLIVE_PRELOAD_LIB:-}" \
             "${py_bin}" - <<'PY'
 import os
 import sys
@@ -809,8 +1429,10 @@ override = os.environ.get("EVERLIVE_PRELOAD_LIB", "").strip()
 prefix = os.environ.get("EVERLIVE_PREFIX", "/usr/local")
 profile = card_profile.detect_card_profile()
 if not override and (getattr(profile, "is_uvc", False) or not profile.preload_library):
-    print(f"[*] {profile.display_name} is a native USB/UVC device — "
-          "LD_PRELOAD launchers are not needed (select the camera directly in OBS/Discord).")
+    print(
+        f"[everlive] {profile.display_name} is a native USB/UVC device — "
+        "LD_PRELOAD launchers are not needed."
+    )
     sys.exit(0)
 system_lib = os.path.join(prefix, "lib", profile.preload_library)
 library = override
@@ -819,37 +1441,37 @@ if not library and os.path.isfile(system_lib):
 if not library:
     library = app_integrations.find_preload_library(profile) or ""
 if not library or not os.path.isfile(library):
-    print("[!] EverLive preload library not found. Build/install it first.")
+    print("[everlive] WARN: EverLive preload library not found. Build/install it first.")
     sys.exit(3)
 
 apps = app_integrations.find_camera_apps()
 if not apps:
-    print("[*] No supported native apps found "
-          "(Discord, OBS, Chrome, Chromium, Brave, Firefox, Zoom).")
+    print("[everlive] No supported native apps found (Discord, OBS, Chrome, Chromium, Brave, Firefox, Zoom).")
     sys.exit(0)
 
 created = 0
 for app, ok, message in app_integrations.install_launchers(library):
-    print(("[+] " if ok else "[-] ") + f"{app.name}: {message}")
+    tag = "OK" if ok else "SKIP"
+    print(f"[everlive] [{tag}] {app.name}: {message}")
     if ok and message.startswith("Created"):
         created += 1
-print(f"[*] {library} -> {created} new launcher(s).")
+print(f"[everlive] {library} -> {created} new launcher(s).")
 PY
     then
-        echo -e "${YELLOW}[!] Kamera-Starter konnten nicht eingerichtet werden; EverLive bleibt funktionsfähig.${NC}"
-        echo -e "    Manuell: ${GREEN}LD_PRELOAD=${PREFIX}/lib/lib<karte>-v4l2.so <app>${NC}"
+        log_warn "Could not configure camera launchers automatically; EverLive remains functional."
+        log_info "Manual usage: LD_PRELOAD=${PREFIX}/lib/lib<card>-v4l2.so <app>"
         return 0
     fi
 }
 
 print_manual_preload_hint() {
-    echo -e "\n${GREEN}[*] Module-free camera launch examples:${NC}"
-    echo -e "    GC573 : ${BLUE}LD_PRELOAD=${PREFIX}/lib/libgc573-v4l2.so obs${NC}"
-    echo -e "    GC570D: ${BLUE}LD_PRELOAD=${PREFIX}/lib/libgc570d-v4l2.so obs${NC}"
+    log_info "Module-free camera launch examples:"
+    log_info "  GC573 : LD_PRELOAD=${PREFIX}/lib/libgc573-v4l2.so obs"
+    log_info "  GC570D: LD_PRELOAD=${PREFIX}/lib/libgc570d-v4l2.so obs"
 }
 
 if [ -z "${DESTDIR}" ]; then
-    if [ "$WANT_PRELOAD" -eq 1 ]; then
+    if [ "${WANT_PRELOAD}" -eq 1 ]; then
         install_preload_launchers
     else
         print_manual_preload_hint
@@ -863,24 +1485,38 @@ elif [ -n "${EVERLIVE_VERSION}" ] && [ "${EVERLIVE_VERSION}" != "unknown" ]; the
     INSTALLED_VERSION="${EVERLIVE_VERSION}"
 fi
 
-echo -e "\n${GREEN}===================================================================${NC}"
-echo -e "${GREEN}   EverLive v${INSTALLED_VERSION} erfolgreich installiert!                        ${NC}"
-echo -e "${GREEN}===================================================================${NC}"
-echo -e "Du kannst EverLive ab sofort direkt über dein Startmenü"
-echo -e "starten (Eintrag \"EverLive\"), oder im Terminal mit:"
-echo -e "  ${BLUE}everlive${NC}       ${GREEN}# installierte Hub-Version${NC}"
-echo -e "  ${BLUE}./play.sh${NC}      ${GREEN}# direkt aus diesem Checkout${NC}"
-echo -e ""
-echo -e "Hub      : ${APP_BINDIR}/everlive (v${INSTALLED_VERSION})"
-echo -e "Desktop  : ${SYSTEM_DESKTOP}"
-echo -e "Manifest : ${APP_LIBDIR}/install-manifest.txt"
-echo -e "Config   : ~/.config/everlive/"
-echo -e "Socket   : \$XDG_RUNTIME_DIR/everlive.sock"
-echo -e ""
-echo -e "Frame Generation im Spielfenster: 'g' = Off -> 60->120 -> 30->60."
-echo -e "Voraussetzung: lsfg-vk 2.0 + Lossless Scaling in Steam (Beta-Branch 'lsfg-vk')."
-if [ -z "${DESTDIR}" ] && command -v pgrep >/dev/null 2>&1 && pgrep -f "tools/everlive/everlive_viewer.py" >/dev/null 2>&1; then
-    echo -e ""
-    echo -e "${YELLOW}[!] Eine EverLive-Instanz läuft noch. Bitte beenden und neu starten, damit die neue UI geladen wird.${NC}"
+log_ok "==================================================================="
+log_ok "  EverLive v${INSTALLED_VERSION} installed successfully!"
+log_ok "==================================================================="
+log_info "Launch   : ${APP_BINDIR}/everlive (or ./play.sh from checkout)"
+log_info "Desktop  : ${SYSTEM_DESKTOP}"
+log_info "Manifest : ${APP_LIBDIR}/install-manifest.txt"
+log_info "Config   : ~/.config/everlive/"
+log_info "Socket   : \$XDG_RUNTIME_DIR/everlive.sock"
+
+if [ -z "${DESTDIR}" ] && command -v pgrep >/dev/null 2>&1 &&
+   pgrep -f "tools/everlive/everlive_viewer.py" >/dev/null 2>&1; then
+    log_warn "An EverLive instance is still running. Restart it to load the updated UI."
 fi
-echo -e "Viel Spaß beim Zocken mit 60->120 / 30->60 FPS!"
+
+finalize_reboot_status() {
+    if [ "${#REBOOT_REASONS[@]}" -eq 0 ]; then
+        return "${EXIT_OK}"
+    fi
+    local reason
+    if [ "${NEED_REBOOT}" -eq 1 ]; then
+        log_warn "Reboot required to complete hardware/module activation:"
+    elif [ "${NEED_LOGOUT}" -eq 1 ]; then
+        log_warn "Log out and back in to apply user group changes:"
+    else
+        log_warn "Reboot or log out and back in to apply changes:"
+    fi
+    for reason in "${REBOOT_REASONS[@]}"; do
+        log_warn "  - ${reason}"
+    done
+    log_info "Exiting with status ${EXIT_REBOOT_REQUIRED} (reboot/logout required)."
+    return "${EXIT_REBOOT_REQUIRED}"
+}
+
+finalize_reboot_status
+exit $?

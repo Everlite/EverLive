@@ -9,6 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Performance
+- **Console Hub performance budgets & watchdog benchmark (`P6-7`, `#136`):**
+  - Defined explicit T1 budgets in `everlive_viewer.py` (`PERF_BUDGETS`): warm app start `< 2000 ms`, main-thread status poll `< 20 ms`, recording start after probe cache `< 300 ms`, and `0` dropped frames (`< 16.67 ms` per step at 60 Hz) during slider drags.
+  - Added `tools/qa/perf_bench.py` (`make bench`) wired to the P2-7 `MainThreadWatchdog` (`stall_count`, `max_stall_ms`, `summary()`, `EVERLIVE_WATCHDOG_MS`) to catch main-thread stalls and budget regressions.
+  - Eliminated main-thread stalls: coalesced PipeWire/PulseAudio subprocess calls off the GUI thread via `_AudioControlWorker`, deferred settings disk writes and frame-generation IPC until slider release, moved `_refresh_service_status()` to a background thread with single-call `systemctl --user show` (`service_manager.py`), cached unchanged QSS in `_set_stylesheet_cached()`, removed duplicate `_update_telemetry_cards()` work in `_on_remote_status()`, added `everlive_recorder.warm_probe_cache()`, and reduced `EverLiveRecorder.start()`'s blocking startup check from `250 ms` to `40 ms` (`20 ms` in Hub + async 250 ms poll).
+  - **Measured on `x86_64` (`QT_QPA_PLATFORM=offscreen`, Python 3.14.10, PySide6 6.12.1, FFmpeg 9.1):**
+
+    | Metric | Budget | Before | After | Status |
+    |---|---|---|---|---|
+    | App start (warm) | < 2000 ms | 296.5 ms (max 314.4 ms) | 164.8 ms (max 171.1 ms) | PASS |
+    | Status poll (main thread) | < 20 ms | 0.33 ms (svc refresh 13.14 ms) | 0.36 ms (max 0.87 ms, svc 0.01 ms) | PASS |
+    | Recording start (cached probe) | < 300 ms | 251.0 ms (6 watchdog stalls) | 22.3 ms (max 22.6 ms, 0 stalls) | PASS |
+    | Slider drag (60 Hz frame budget) | 0 drops (< 16.67 ms) | 0 drops (vol max 12.49 ms) | 0 drops (max step 0.33 ms) | PASS |
+
 ---
 
 ## [2.1.0] - 2026-12-09

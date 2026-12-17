@@ -81,6 +81,7 @@ class TestNodeAllocation(unittest.TestCase):
 
     def test_no_dev_video_literals_in_python_clients(self):
         for name in (
+            "app_integrations.py",
             "everlive_recorder.py",
             "everlive_cam.py",
             "everlive_client.py",

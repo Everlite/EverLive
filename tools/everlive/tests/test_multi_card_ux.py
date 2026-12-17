@@ -403,7 +403,7 @@ class QtMultiCardSessionTests(unittest.TestCase):
             audio_source="everlive.monitor",
         )
 
-        def _on_primary_start(plan):
+        def _on_primary_start(plan, **_kwargs):
             win.recorder.is_recording = True
             return (True, "started")
 

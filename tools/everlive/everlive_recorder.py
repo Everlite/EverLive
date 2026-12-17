@@ -305,6 +305,23 @@ def resolve_encoder(requested: str, vaapi_device: Optional[str] = None) -> str:
     return "libx264"
 
 
+def warm_probe_cache(
+    encoder_setting: str = "auto",
+    *,
+    ffmpeg_bin: str = "ffmpeg",
+    vaapi_device: Optional[str] = None,
+) -> Dict[str, object]:
+    """Warm encoder and ffmpeg capability probe caches before recording starts."""
+    dev = vaapi_device if vaapi_device is not None else find_vaapi_device()
+    enc = resolve_encoder(encoder_setting, vaapi_device=dev)
+    queue_ok = _supports_input_thread_queue(ffmpeg_bin)
+    return {
+        "encoder": enc,
+        "vaapi_device": dev,
+        "input_thread_queue": queue_ok,
+    }
+
+
 def ensure_isolated_audio_links(
     audio_tap_node: str = "everlive-capture-audio",
 ) -> bool:
@@ -376,6 +393,7 @@ def resolve_pulse_monitor(
     audio_mode: str = "everlive",
     model: str = "gc573",
     duo_input: int = 0,
+    ensure_links: bool = True,
 ) -> Optional[str]:
     """Return the PulseAudio/PipeWire audio source name for recording."""
     mode = str(audio_mode or "everlive").strip().lower()
@@ -385,7 +403,7 @@ def resolve_pulse_monitor(
     if mode == "everlive":
         if str(model).lower() == "gc570d":
             return "gc570d_hdmi2_audio" if int(duo_input or 0) == 1 else "gc570d_hdmi1_audio"
-        if not audio_tap_active:
+        if not audio_tap_active and ensure_links:
             ensure_isolated_audio_links(audio_tap_node)
         return f"{audio_tap_node}.monitor" if audio_tap_node else None
 
@@ -848,7 +866,7 @@ class EverLiveRecorder:
         except OSError:
             return ""
 
-    def start(self, plan: RecordingPlan) -> Tuple[bool, str]:
+    def start(self, plan: RecordingPlan, *, startup_check_s: float = 0.04) -> Tuple[bool, str]:
         if self.is_recording:
             return True, "Recording is already running."
 
@@ -897,7 +915,8 @@ class EverLiveRecorder:
         self._started_at = time.monotonic()
 
         # Catch immediate startup errors (missing device, encoder failure, etc.).
-        time.sleep(0.25)
+        if startup_check_s > 0.0:
+            time.sleep(startup_check_s)
         rc = proc.poll()
         if rc is not None:
             self._close_log()

@@ -190,6 +190,8 @@ if HAS_QT:
                     self.setEnabled(obj.isEnabled())
                 elif event.type() in (QEvent.Show, QEvent.Hide):
                     self.setVisible(not obj.isHidden())
+                elif event.type() == QEvent.ToolTipChange:
+                    self.setToolTip(obj.toolTip())
             return False
 
     class SegmentedControl(QWidget):
@@ -205,6 +207,7 @@ if HAS_QT:
             *,
             button_height: int = 32,
             object_name: str = "segmentedControl",
+            equal_widths: bool = True,
         ):
             super().__init__(parent)
             self.setObjectName(object_name)
@@ -212,6 +215,7 @@ if HAS_QT:
             # and group outline.
             self.setAttribute(Qt.WA_StyledBackground, True)
             self._button_height = int(button_height)
+            self._equal_widths = bool(equal_widths)
             self.setFixedHeight(self._button_height)
             self._layout = QHBoxLayout(self)
             # No gutter between segments: adjacent edges stay square so the
@@ -239,7 +243,7 @@ if HAS_QT:
             self._group.addButton(button, index)
             self._buttons.append(button)
             self._data.append(data)
-            self._layout.addWidget(button, 1)
+            self._layout.addWidget(button, 1 if self._equal_widths else 0)
             self._update_segment_positions()
             if index == 0:
                 button.setChecked(True)
@@ -318,11 +322,21 @@ if HAS_QT:
             "accent": ("#2A2036", "#C689F0", "#4A3A63"),
         }
 
-        def __init__(self, text: str = "", tone: str = "idle", parent=None, *, dot: bool = False):
+        def __init__(
+            self,
+            text: str = "",
+            tone: str = "idle",
+            parent=None,
+            *,
+            dot: bool = False,
+            height: int | None = None,
+        ):
             super().__init__(parent)
             self.setObjectName("statusChip")
             self.setAlignment(Qt.AlignCenter)
-            self.setFixedHeight(ui_theme.BUTTON_H)
+            chip_h = ui_theme.BUTTON_H if height is None else int(height)
+            self.setFixedHeight(chip_h)
+            self._compact = chip_h < ui_theme.BUTTON_H
             self._dot = dot
             self._tone = "idle"
             self.set_state(text, tone)
@@ -332,14 +346,17 @@ if HAS_QT:
             self._tone = tone
             self._text = str(text)
             self.setText(f"● {text}" if self._dot and text else str(text))
+            radius = "6px" if self._compact else "8px"
+            padding = "0px 8px" if self._compact else "0px 12px"
+            font_size = "11px" if self._compact else "12.5px"
             self.setStyleSheet(
                 "QLabel#statusChip {"
                 f"background-color: {background};"
                 f"color: {foreground};"
                 f"border: 1px solid {border};"
-                "border-radius: 8px;"
-                "padding: 0px 12px;"
-                "font-size: 12.5px;"
+                f"border-radius: {radius};"
+                f"padding: {padding};"
+                f"font-size: {font_size};"
                 "font-weight: 600;"
                 "}"
             )
