@@ -203,16 +203,13 @@ def format_markdown_table(
             delta = num_fn(cur) - num_fn(prev)
             delta_str = f"{delta:+.2f} {unit}" if unit == "ms" else f"{delta:+.1f}"
             lines.append(
-                f"| {label} | {budget_str} | {before_str} | {after_str} | {delta_str} | {status_str} |"
+                f"| {label} | {budget_str} | {before_str} | "
+                f"{after_str} | {delta_str} | {status_str} |"
             )
         elif baseline:
-            lines.append(
-                f"| {label} | {budget_str} | — | {after_str} | — | {status_str} |"
-            )
+            lines.append(f"| {label} | {budget_str} | — | {after_str} | — | {status_str} |")
         else:
-            lines.append(
-                f"| {label} | {budget_str} | {after_str} | {stalls} | {status_str} |"
-            )
+            lines.append(f"| {label} | {budget_str} | {after_str} | {stalls} | {status_str} |")
     return "\n".join(lines)
 
 
@@ -346,58 +343,64 @@ def _bench_recording_start(win: Any, app: Any, runs: int, rec_dir: str) -> Dict[
     win.saved_cfg["rec_dir"] = rec_dir
     total_stalls = 0
     all_stalls: List[Any] = []
-    try:
-        for idx in range(max(1, runs)):
-            orig_build = everlive_recorder.build_recording_plan
+    orig_build = everlive_recorder.build_recording_plan
 
-            def _fast_plan(**kwargs: Any) -> everlive_recorder.RecordingPlan:
-                if ffmpeg_bin:
-                    out = os.path.join(rec_dir, f"bench_{idx}.mkv")
-                    return everlive_recorder.RecordingPlan(
-                        cmd=[
-                            ffmpeg_bin,
-                            "-hide_banner",
-                            "-loglevel",
-                            "warning",
-                            "-f",
-                            "lavfi",
-                            "-i",
-                            "color=c=black:s=320x180:r=30",
-                            "-c:v",
-                            "libx264",
-                            "-preset",
-                            "ultrafast",
-                            "-y",
-                            out,
-                        ],
-                        env={},
-                        output_path=out,
-                        fps=30,
-                        source="shm",
-                        encoder="libx264",
-                        width=320,
-                        height=180,
-                        audio_source=None,
-                    )
-                plan = orig_build(**kwargs, resolved_encoder="libx264")
+    def _make_fast_plan(run_idx: int):
+        def _fast_plan(**kwargs: Any) -> everlive_recorder.RecordingPlan:
+            if ffmpeg_bin:
+                out = os.path.join(rec_dir, f"bench_{run_idx}.mkv")
                 return everlive_recorder.RecordingPlan(
-                    cmd=list(cmd_override or plan.cmd),
-                    env=plan.env,
-                    output_path=plan.output_path,
-                    fps=plan.fps,
-                    source=plan.source,
-                    encoder=plan.encoder,
-                    width=plan.width,
-                    height=plan.height,
+                    cmd=[
+                        ffmpeg_bin,
+                        "-hide_banner",
+                        "-loglevel",
+                        "warning",
+                        "-f",
+                        "lavfi",
+                        "-i",
+                        "color=c=black:s=320x180:r=30",
+                        "-c:v",
+                        "libx264",
+                        "-preset",
+                        "ultrafast",
+                        "-y",
+                        out,
+                    ],
+                    env={},
+                    output_path=out,
+                    fps=30,
+                    source="shm",
+                    encoder="libx264",
+                    width=320,
+                    height=180,
                     audio_source=None,
                 )
+            plan = orig_build(**kwargs, resolved_encoder="libx264")
+            return everlive_recorder.RecordingPlan(
+                cmd=list(cmd_override or plan.cmd),
+                env=plan.env,
+                output_path=plan.output_path,
+                fps=plan.fps,
+                source=plan.source,
+                encoder=plan.encoder,
+                width=plan.width,
+                height=plan.height,
+                audio_source=None,
+            )
 
+        return _fast_plan
+
+    try:
+        for idx in range(max(1, runs)):
+            fast_plan = _make_fast_plan(idx)
             wd = ev.MainThreadWatchdog(
                 threshold_ms=50.0,
                 poll_interval_s=0.005,
                 on_stall=lambda _ms, _site: None,
             )
-            with mock.patch.object(everlive_recorder, "build_recording_plan", side_effect=_fast_plan):
+            with mock.patch.object(
+                everlive_recorder, "build_recording_plan", side_effect=fast_plan
+            ):
                 wd.start()
                 try:
                     wd.beat()
