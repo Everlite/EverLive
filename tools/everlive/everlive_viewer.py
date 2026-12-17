@@ -58,7 +58,14 @@ try:
     import ui_theme
     import card_profile
     from card_profile import detect_card_profile, identify_pci_card, CAP_EDID
-    from ui_widgets import ElidingLabel, IconButton, SegmentedControl, StatusChip, ToggleRow
+    from ui_widgets import (
+        ElidingLabel,
+        IconButton,
+        SegmentedControl,
+        StatusChip,
+        ToggleRow,
+        ToggleSwitch,
+    )
     from everlive_client import (
         EverLiveIpcClient,
         probe as ipc_probe,
@@ -74,7 +81,14 @@ except ImportError:  # imported as a module from another working directory
     import ui_theme
     import card_profile
     from card_profile import detect_card_profile, identify_pci_card, CAP_EDID
-    from ui_widgets import ElidingLabel, IconButton, SegmentedControl, StatusChip, ToggleRow
+    from ui_widgets import (
+        ElidingLabel,
+        IconButton,
+        SegmentedControl,
+        StatusChip,
+        ToggleRow,
+        ToggleSwitch,
+    )
     from everlive_client import (
         EverLiveIpcClient,
         probe as ipc_probe,
@@ -3740,6 +3754,7 @@ if HAS_QT:
             self.known = False
             self.value_text = "—"
             self.setFixedSize(max(size + 6, 56), size + 18)
+            self.setAccessibleName(f"{label} Telemetry Gauge")
 
         def set_state(self, fraction: float, value_text: str, known: bool = True, tip: str = ""):
             self.fraction = max(0.0, min(1.0, float(fraction)))
@@ -5203,6 +5218,8 @@ if HAS_QT:
             primary_tile_lay.addWidget(self.lbl_primary_tile_error)
 
             self.video_host = QWidget(self.primary_tile_frame)
+            self.video_host.setAccessibleName("Capture Video Stage")
+            self.video_host.setAccessibleDescription("Live hardware capture video preview surface")
             self.video_host.setFocusPolicy(Qt.StrongFocus)
             self.video_host.setAttribute(Qt.WA_NativeWindow, True)
             self.video_host.setAttribute(Qt.WA_DontCreateNativeAncestors, True)
@@ -5710,6 +5727,10 @@ if HAS_QT:
             self.spin_hdr_exposure.valueChanged.connect(self.on_hdr_exposure_changed)
 
             self.slider_hdr_exposure = QSlider(Qt.Horizontal)
+            self.slider_hdr_exposure.setAccessibleName("HDR Exposure")
+            self.slider_hdr_exposure.setAccessibleDescription(
+                "Adjust HDR to SDR exposure compensation in EV"
+            )
             self.slider_hdr_exposure.setRange(-20, 20)
             self.slider_hdr_exposure.setValue(int(round(self.spin_hdr_exposure.value() * 10)))
             self.slider_hdr_exposure.setEnabled(self.chk_hdr.isChecked())
@@ -5853,6 +5874,10 @@ if HAS_QT:
             h_flow.setContentsMargins(0, 0, 0, 0)
             h_flow.setSpacing(8)
             self.slider_flow = QSlider(Qt.Horizontal)
+            self.slider_flow.setAccessibleName("Frame Generation Flow Scale")
+            self.slider_flow.setAccessibleDescription(
+                "Adjust optical flow resolution scale percentage"
+            )
             self.slider_flow.setMinimumHeight(20)
             self.slider_flow.setRange(50, 100)
             self.slider_flow.setValue(
@@ -6734,6 +6759,16 @@ if HAS_QT:
             self.chk_tray.toggled.connect(lambda val: save_settings({"minimize_to_tray": val}))
             grid_app.addWidget(_toggle(self.chk_tray), 3, 0)
 
+            self.chk_reduced_motion = QCheckBox("Reduced Motion")
+            self.chk_reduced_motion.setToolTip(
+                "Disable animated transitions on switches and overlays."
+            )
+            rm_enabled = bool(self.saved_cfg.get("reduced_motion", False))
+            self.chk_reduced_motion.setChecked(rm_enabled)
+            ToggleSwitch.set_global_reduced_motion(rm_enabled)
+            self.chk_reduced_motion.toggled.connect(self._on_reduced_motion_toggled)
+            grid_app.addWidget(_toggle(self.chk_reduced_motion), 4, 0)
+
             if self.vfio_mode:
                 self.chk_fullscreen.setToolTip(
                     "Starts in Cinema Fullscreen (embedded) or SDL Fullscreen (pop-out). "
@@ -6884,6 +6919,8 @@ if HAS_QT:
             b_layout.addWidget(self.btn_mute, 0, Qt.AlignVCenter)
 
             self.slider_vol = QSlider(Qt.Horizontal)
+            self.slider_vol.setAccessibleName("Playback Volume")
+            self.slider_vol.setAccessibleDescription("Adjust capture audio playback volume")
             self.slider_vol.setRange(0, 150)
             self.slider_vol.setFixedWidth(140)
             self.slider_vol.setToolTip(
@@ -7168,6 +7205,10 @@ if HAS_QT:
             if hasattr(self, "combo_ui_mode") and isinstance(index_or_mode, int):
                 mode = self.combo_ui_mode.itemData(index_or_mode) or "simple"
             self._apply_ui_mode(str(mode))
+
+        def _on_reduced_motion_toggled(self, enabled: bool) -> None:
+            ToggleSwitch.set_global_reduced_motion(bool(enabled))
+            save_settings({"reduced_motion": bool(enabled)})
 
         def _toggle_ui_mode(self):
             mode = "advanced" if getattr(self, "ui_mode", "simple") == "simple" else "simple"

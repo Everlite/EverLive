@@ -48,6 +48,11 @@ if HAS_QT:
         TRACK_DISABLED = QColor("#2A2C38")
         KNOB = QColor("#F8FAFC")
         KNOB_DISABLED = QColor("#7A7E8C")
+        _global_reduced_motion = False
+
+        @classmethod
+        def set_global_reduced_motion(cls, enabled: bool) -> None:
+            cls._global_reduced_motion = bool(enabled)
 
         def __init__(self, parent=None, *, width: int = 40, height: int = 22):
             super().__init__(parent)
@@ -66,6 +71,9 @@ if HAS_QT:
         # -- animation --------------------------------------------------
         def _animate(self, checked: bool):
             self._anim.stop()
+            if self._global_reduced_motion or not self.isVisible():
+                self.set_knob_position(1.0 if checked else 0.0)
+                return
             self._anim.setStartValue(self._position)
             self._anim.setEndValue(1.0 if checked else 0.0)
             self._anim.start()
@@ -121,8 +129,8 @@ if HAS_QT:
 
             if self.hasFocus():
                 painter.setBrush(Qt.NoBrush)
-                painter.setPen(QPen(QColor("#C689F0"), 1))
-                painter.drawRoundedRect(0, 0, self._w - 1, self._h - 1, radius, radius)
+                painter.setPen(QPen(QColor("#C689F0"), 2))
+                painter.drawRoundedRect(1, 1, self._w - 2, self._h - 2, radius, radius)
             painter.end()
 
     class ToggleRow(QWidget):
@@ -138,6 +146,9 @@ if HAS_QT:
             layout.setSpacing(10)
 
             self.switch = ToggleSwitch(self)
+            self.switch.setAccessibleName(text)
+            if hint:
+                self.switch.setAccessibleDescription(hint)
             self.switch.toggled.connect(self.toggled)
             layout.addWidget(self.switch, 0, Qt.AlignVCenter)
 
@@ -217,6 +228,7 @@ if HAS_QT:
             self._button_height = int(button_height)
             self._equal_widths = bool(equal_widths)
             self.setFixedHeight(self._button_height)
+            self.setAccessibleName(object_name)
             self._layout = QHBoxLayout(self)
             # No gutter between segments: adjacent edges stay square so the
             # selected slot fills its half of the control like the mockup.
@@ -235,6 +247,8 @@ if HAS_QT:
             index = len(self._buttons)
             button = QPushButton(str(label), self)
             button.setObjectName("segmentButton")
+            button.setAccessibleName(str(label))
+            button.setFocusPolicy(Qt.StrongFocus)
             button.setCheckable(True)
             button.setCursor(Qt.PointingHandCursor)
             button.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
@@ -424,6 +438,14 @@ if HAS_QT:
             self.set_icon(icon_name)
             if tooltip:
                 self.setToolTip(tooltip)
+
+        def setToolTip(self, text: str):  # noqa: N802
+            super().setToolTip(text)
+            desc = str(text or "").strip()
+            self.setAccessibleDescription(desc)
+            if desc:
+                short = desc.split("(")[0].strip()
+                self.setAccessibleName(short or desc)
 
         def set_icon(
             self, icon_name: str, *, color: str | None = None, active_color: str | None = None

@@ -28,7 +28,7 @@ LABEL = "#AEB4C4"
 
 TEXT = "#E7EBF2"
 TEXT_MUTED = "#9AA0B0"
-TEXT_DIM = "#6E7485"
+TEXT_DIM = "#969CAE"
 
 ACCENT = "#D93B86"
 ACCENT_SOFT = "#C689F0"
@@ -526,6 +526,10 @@ QPushButton#segmentButton:checked {
 QPushButton#segmentButton:disabled {
     color: @TEXT_DIM@;
 }
+QPushButton#segmentButton:focus {
+    outline: none;
+    border: 2px solid @ACCENT_SOFT@;
+}
 
 QWidget#inspectorTabbar {
     background-color: @SURFACE@;
@@ -555,6 +559,9 @@ QPushButton#iconButton:checked {
     background-color: @BLUE@;
     border-color: @BLUE_HOVER@;
     color: @BLUE_TEXT@;
+}
+QPushButton#iconButton:focus {
+    border: 2px solid @ACCENT_SOFT@;
 }
 
 /* Inputs */
@@ -654,6 +661,15 @@ QTextEdit {
     border: 1px solid @BORDER@;
     border-radius: @RADIUS@;
     padding: 6px;
+}
+QTextEdit:focus, QLineEdit:focus {
+    border: 2px solid @ACCENT_SOFT@;
+}
+QPushButton:focus, QCheckBox:focus {
+    outline: 2px solid @ACCENT_SOFT@;
+}
+QSlider::handle:horizontal:focus {
+    border: 2px solid @ACCENT_SOFT@;
 }
 
 /* Fused header action group */

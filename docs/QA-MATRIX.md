@@ -66,3 +66,12 @@ not record a date; it is not a claim of recency.
 | GC553G2 | Hub UI end-to-end | Experimental | Untested | — | — | Explicitly pending in `docs/CARDS.md`. |
 | Multi-card | Isolated sockets and per-card audio sinks (`play.sh --all`) | Stable | Untested | — | — | `./play.sh --all --record --headless --duration 60`; attach the report bundle. |
 | Multi-card | Synchronized multi-file recording | Stable | Untested | — | — | Verify one take per card/input with matching timestamps. |
+
+## Accessibility Checklist (P6-2)
+
+- [x] `IconButton`, `ToggleSwitch`, `SegmentedControl`, sliders, custom gauges (`VeyraPerfOrb`), and the video surface (`Capture Video Stage`) expose `accessibleName` / `accessibleDescription`.
+- [x] Icon-only buttons sync `Qt.AccessibleDescription` from their tooltip text.
+- [x] Palette tokens (`TEXT`, `LABEL`, `TEXT_MUTED`, `TEXT_DIM`) meet ≥ 4.5:1 WCAG AA contrast on Hub surfaces (`BG`, `SURFACE`, `SURFACE_RAISED`, `SURFACE_HOVER`, `INPUT_BG`).
+- [x] Visible `:focus` / focus-ring styling on buttons, inputs, switches, sliders, and segmented controls.
+- [x] `Reduced Motion` option in System → App Behavior disables switch/overlay animations and persists in `settings.json`.
+- [ ] Manual Orca screen-reader pass and 200 % HiDPI (`1280×720`) visual sign-off on T1.
