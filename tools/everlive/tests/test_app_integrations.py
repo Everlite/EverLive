@@ -349,8 +349,7 @@ class ObsSetupPlanTests(unittest.TestCase):
                 exec_line="/usr/bin/flatpak run com.obsproject.Studio",
                 icon="obs",
                 desktop_path=(
-                    "/var/lib/flatpak/exports/share/applications/"
-                    "com.obsproject.Studio.desktop"
+                    "/var/lib/flatpak/exports/share/applications/com.obsproject.Studio.desktop"
                 ),
                 flatpak=True,
                 snap=False,

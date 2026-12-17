@@ -704,9 +704,7 @@ def build_obs_setup_plan(
     else:
         audio_state = "Off"
         audio_tone = "idle"
-        audio_detail = (
-            f"Enable Virtual Audio Track to isolate game audio ({audio_tap_node})."
-        )
+        audio_detail = f"Enable Virtual Audio Track to isolate game audio ({audio_tap_node})."
 
     statuses = (
         IntegrationStatus("obs", "OBS Studio", obs_info.status_label, obs_tone, obs_detail),

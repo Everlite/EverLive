@@ -9910,11 +9910,7 @@ if HAS_QT:
             if self._ipc.set_v4l2(bool(enabled), v4l2_dev):
                 self._set_vfio_notice(
                     "Virtual Camera",
-                    (
-                        f"Dynamically attached to {v4l2_dev}"
-                        if enabled
-                        else "Dynamically detached"
-                    ),
+                    (f"Dynamically attached to {v4l2_dev}" if enabled else "Dynamically detached"),
                     seconds=5.0,
                 )
                 print(f"[*] Virtual Camera {'attached' if enabled else 'detached'} live")
