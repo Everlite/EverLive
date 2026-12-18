@@ -121,10 +121,16 @@ libeverlive-vk-pacer.so: src/everlive_vk_pacer.c
 		-o $@ $< $(LDFLAGS)
 	@chmod 0644 $@
 
+HAS_GLSLC := $(shell command -v $(GLSLC) >/dev/null 2>&1 && echo 1 || echo 0)
+ifeq ($(HAS_GLSLC),1)
 src/shaders/%.spv.h: src/shaders/%.comp
 	$(GLSLC) -O $< -o $(@:.spv.h=.spv)
 	python3 -c 'import pathlib, sys; spv = pathlib.Path(sys.argv[1]).read_bytes(); sym = pathlib.Path(sys.argv[1]).stem + "_spv"; out = f"static const unsigned char {sym}[] = {{\n" + ", ".join(f"0x{b:02x}" for b in spv) + f"\n}};\nstatic const unsigned int {sym}_len = {len(spv)};\n"; pathlib.Path(sys.argv[2]).write_text(out)' $(@:.spv.h=.spv) $@
 	rm -f $(@:.spv.h=.spv)
+else
+src/shaders/%.spv.h:
+	@test -f $@ || { echo "Error: $@ missing and $(GLSLC) not found" >&2; exit 1; }
+endif
 
 src/rife/%.comp.hex.h: src/rife/%.comp
 	python3 -c 'import pathlib, sys; b = pathlib.Path(sys.argv[1]).read_bytes(); sym = pathlib.Path(sys.argv[1]).stem + "_comp_data"; out = f"static const char {sym}[] = {{\n" + ", ".join(f"0x{x:02x}" for x in b) + "\n};\n"; pathlib.Path(sys.argv[2]).write_text(out)' $< $@
@@ -174,7 +180,7 @@ framegen-selftest:
 -include $(HW_OBJS:.o=.d) $(STREAM_OBJS:.o=.d) $(ENTRY_OBJS:.o=.d) $(OSD_OBJ:.o=.d) $(AUDIO_TAP_OBJ:.o=.d)
 
 clean:
-	rm -f src/*.o src/*.d src/shaders/*.spv src/shaders/*.spv.h $(OSD_OBJ) $(OSD_OBJ:.o=.d) $(AUDIO_TAP_OBJ) $(AUDIO_TAP_OBJ:.o=.d) $(TARGETS)
+	rm -f src/*.o src/*.d src/rife/*.o src/rife/*.comp.hex.h src/shaders/*.spv $(OSD_OBJ) $(OSD_OBJ:.o=.d) $(AUDIO_TAP_OBJ) $(AUDIO_TAP_OBJ:.o=.d) $(TARGETS)
 
 PREFIX     ?= /usr/local
 DESTDIR    ?=

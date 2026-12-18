@@ -1,5 +1,7 @@
 src/*.o
 src/*.d
+src/rife/*.o
+src/rife/*.comp.hex.h
 gc573_user_probe
 gc573_user_streamer
 gc573_user_diag
@@ -7,4 +9,3 @@ everlive_userd
 libeverlive-vk-pacer.so
 libeverlive-fg-native.so
 src/shaders/*.spv
-src/shaders/*.spv.h
