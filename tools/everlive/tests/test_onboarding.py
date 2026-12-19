@@ -36,8 +36,13 @@ class OnboardingLogicTests(unittest.TestCase):
             dismissed=True,
         )
         self.assertTrue(state.needs_banner)
+        self.assertEqual(state.headline, "Card detected, not bound → Bind")
         self.assertEqual(state.primary_step, "bind")
-        self.assertEqual(len(state.steps), 5)
+        self.assertEqual(len(state.steps), 6)
+        self.assertEqual(
+            [st.key for st in state.steps],
+            ["detect", "bind", "engine", "capture_node", "audio", "record_test"],
+        )
         self.assertEqual(state.steps[0].status, "done")
         self.assertEqual(state.steps[1].status, "action")
         self.assertIn("--card gc573 --bdf 0000:0a:00.0 --bind", state.steps[1].command)
@@ -48,12 +53,12 @@ class OnboardingLogicTests(unittest.TestCase):
         self.assertEqual(state.primary_step, "detect")
         self.assertEqual(state.steps[0].status, "action")
 
-    def test_usb_card_skips_vfio_bind_and_checks_permissions_next(self) -> None:
+    def test_usb_card_skips_vfio_bind_and_checks_engine_next(self) -> None:
         state = ob.evaluate_onboarding_state(
             [{"model": "gc553g2", "name": "GC553G2", "bus": "usb", "pci": None}]
         )
         self.assertEqual(state.steps[1].status, "done")
-        self.assertEqual(state.primary_step, "permissions")
+        self.assertEqual(state.primary_step, "engine")
 
     def test_permission_failure_surfaces_fix_and_hides_after_all_green(self) -> None:
         card = {
@@ -69,21 +74,27 @@ class OnboardingLogicTests(unittest.TestCase):
                 {
                     "id": "user.memlock",
                     "status": "fail",
-                    "summary": "RLIMIT_MEMLOCK is 8 MB",
-                    "fix": "sudo /usr/local/libexec/everlive-setcap /usr/local/bin/gc573_user_streamer",
+                    "detail": "RLIMIT_MEMLOCK is 8 MB",
+                    "fix": (
+                        "sudo /usr/local/libexec/everlive-setcap "
+                        "/usr/local/bin/gc573_user_streamer"
+                    ),
                 }
             ],
             completed=True,
         )
         self.assertTrue(fail_state.needs_banner)
-        self.assertEqual(fail_state.primary_step, "permissions")
-        self.assertIn("everlive-setcap", fail_state.steps[2].command)
+        self.assertEqual(fail_state.primary_step, "bind")
+        self.assertIn("everlive-setcap", fail_state.steps[1].command)
 
         ok_state = ob.evaluate_onboarding_state(
             [card],
-            doctor_checks=[{"id": "user.memlock", "status": "pass", "summary": "ok", "fix": ""}],
-            audio_tap_ready=True,
-            obs_detected=True,
+            doctor_checks=[{"id": "user.memlock", "status": "pass", "detail": "ok", "fix": ""}],
+            engine_binary_found=True,
+            engine_running=True,
+            capture_node_ready=True,
+            audio_present=True,
+            record_test_ok=True,
             completed=True,
         )
         self.assertFalse(ok_state.needs_banner)
@@ -161,8 +172,8 @@ class OnboardingUiTests(unittest.TestCase):
         host = _Host()
         host._refresh_onboarding_banner()
         self.assertFalse(host.onboarding_banner.isHidden())
-        self.assertIn("Bind", host.lbl_onboarding_title.text())
-        self.assertIn("1. Detect Capture Card ✓", host.lbl_onboarding_steps.text())
+        self.assertIn("Card detected, not bound → Bind", host.lbl_onboarding_title.text())
+        self.assertIn("1. Card Detected ✓", host.lbl_onboarding_steps.text())
 
         ev.MainWindow._open_onboarding_dialog(host)
         self.assertIsNotNone(host._onboarding_dlg)
@@ -221,7 +232,7 @@ class OnboardingUiTests(unittest.TestCase):
         lay.addWidget(host.btn_onboarding_dismiss)
 
         host._refresh_onboarding_banner()
-        self.assertEqual(host.btn_onboarding_action.text(), "Bind / Setup")
+        self.assertEqual(host.btn_onboarding_action.text(), "Bind")
         self.assertEqual(host.btn_onboarding_action.width(), host.btn_onboarding_dismiss.width())
         self.assertEqual(host.btn_onboarding_action.height(), ui_theme.BUTTON_H)
         self.assertEqual(host.btn_onboarding_dismiss.height(), ui_theme.BUTTON_H)
@@ -256,7 +267,7 @@ class OnboardingUiTests(unittest.TestCase):
         dlg = host._onboarding_dlg
         self.assertIsNotNone(dlg)
         step_cards = dlg.findChildren(QFrame, "onboardingStepCard")
-        self.assertEqual(len(step_cards), 5)
+        self.assertEqual(len(step_cards), 6)
         step_badges = [c.findChild(ui_widgets.StatusChip) for c in step_cards]
         self.assertTrue(all(b is not None for b in step_badges))
         self.assertEqual(len({b.width() for b in step_badges}), 1)

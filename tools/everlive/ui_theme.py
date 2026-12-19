@@ -302,6 +302,32 @@ QLabel#onboardingCommand {
     font-family: @MONO_STACK@;
     font-size: 11.5px;
 }
+QFrame#errorRecoveryPanel {
+    background-color: @SURFACE@;
+    border: 1px solid @DANGER_BORDER@;
+    border-radius: @RADIUS@;
+}
+QFrame#errorRecoveryPanel[tone="warn"] {
+    border-color: @WARN_BORDER@;
+}
+QLabel#errorPanelTitle {
+    color: @TEXT@;
+    font-size: 14px;
+    font-weight: 700;
+}
+QLabel#errorPanelSummary {
+    color: @TEXT_MUTED@;
+    font-size: 13px;
+}
+QTextEdit#errorLogView {
+    background-color: @SURFACE_SUNKEN@;
+    color: @TEXT@;
+    border: 1px solid @BORDER@;
+    border-radius: 8px;
+    padding: 8px;
+    font-family: @MONO_STACK@;
+    font-size: 11.5px;
+}
 QGroupBox#cameraGroup {
     background: transparent;
     border: none;
@@ -382,6 +408,28 @@ QComboBox#sourceInputCombo:hover::drop-down {
 }
 QComboBox#sourceInputCombo:on::drop-down {
     border-bottom-right-radius: 0px;
+}
+QPushButton#sourceBindBtn {
+    background-color: @BLUE@;
+    color: @BLUE_TEXT@;
+    border: none;
+    border-left: 1px solid @GROUP_BORDER@;
+    border-top-left-radius: 0px;
+    border-bottom-left-radius: 0px;
+    border-top-right-radius: 7px;
+    border-bottom-right-radius: 7px;
+    min-height: 34px;
+    max-height: 34px;
+    padding: 0px 12px;
+    font-size: 13px;
+    font-weight: 700;
+}
+QPushButton#sourceBindBtn:hover {
+    background-color: @BLUE_HOVER@;
+}
+QPushButton#sourceBindBtn:disabled {
+    background-color: @SURFACE_RAISED@;
+    color: @TEXT_DIM@;
 }
 QLabel#sourceName {
     color: @TEXT@;
