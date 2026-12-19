@@ -167,7 +167,7 @@ class CardManifestTests(unittest.TestCase):
             b["socket"] = "everlive-b.sock"
             b["shm_name"] = "/gc573b_v4l2_shm"
             b["shm_template"] = "/gc573b-{bdf}_v4l2_shm"
-            b["preload_nodes"] = ["/dev/video62"]
+            b["preload_nodes"] = ["/dev/video65"]
             # Duplicate socket_template across two cards must fail.
             (Path(tmp) / "a.json").write_text(json.dumps(a), encoding="utf-8")
             (Path(tmp) / "b.json").write_text(json.dumps(b), encoding="utf-8")
