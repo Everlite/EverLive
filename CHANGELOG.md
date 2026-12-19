@@ -9,6 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Documentation & Community QA
+- **Community hardware verification loop (`P7-7`, `#143`):**
+  - Published [`docs/T2-VERIFICATION.md`](docs/T2-VERIFICATION.md) and [`.github/ISSUE_TEMPLATE/t2-verification.yml`](.github/ISSUE_TEMPLATE/t2-verification.yml) with exact per-card `tools/qa/run.py` commands, expected terminal/JSON/`doctor.json`/`ffprobe` output, log-bundling commands, and `qa-output/qa-report.json` + `qa-output/logs/` attachment instructions.
+  - Updated [`docs/QA-MATRIX.md`](docs/QA-MATRIX.md), [`CONTRIBUTING.md`](CONTRIBUTING.md), [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md), [`docs/RELEASE.md`](docs/RELEASE.md), and [`README.md`](README.md) to link the QA matrix, T2 template, and hardening/audit register.
+
+### Hardware Verification
+Contributors who submit verified Tier T2 hardware reports (`qa-report.json` + logs) recorded in [`docs/QA-MATRIX.md`](docs/QA-MATRIX.md) are recognized here in each release:
+- **`@haxman`** — AVerMedia Live Gamer 4K (`GC573`): `1440p60`, `1440p120`, and `4K60` SDR/HDR10/HLG capture and HDMI audio verification (PlayStation 5 & RetroTINK 4K Pro modelines).
+- **`@PolygonPrincess`** — AVerMedia Live Gamer DUO (`GC570D`): dual-input HDMI 1 + HDMI 2 capture, HDMI 1 3000-nit BT.2020 HDR-to-SDR LUT, and dual stereo LPCM audio verification.
+- **`@Scyllinice`** — HWS UHD (`ACASIS VS2583 / AVMatrix VC12-4K`): `4096×2160 @ 60` capture, VFIO bind with bus reset disabled, and `v4l2loopback` / `LD_PRELOAD` `/dev/video64` verification.
+- **`@accola88`** — AVerMedia Live Gamer ULTRA 2.1 (`GC553G2`): USB/UVC 60 Hz capture, AT protocol, and descriptor switching verification (FW `1.0.10.2`).
+
 ### Performance
 - **Console Hub performance budgets & watchdog benchmark (`P6-7`, `#136`):**
   - Defined explicit T1 budgets in `everlive_viewer.py` (`PERF_BUDGETS`): warm app start `< 2000 ms`, main-thread status poll `< 20 ms`, recording start after probe cache `< 300 ms`, and `0` dropped frames (`< 16.67 ms` per step at 60 Hz) during slider drags.

@@ -20,7 +20,7 @@ Update these tracked files for a new release:
 - [ ] `packaging/arch/everlive/PKGBUILD` (`pkgver=X.Y.Z`)
 - [ ] `tools/opengc573-userd/README.md` (example `status.get` JSON response)
 - [ ] `docs/ADDING_A_NEW_CARD.md` (example `status.get` JSON response)
-- [ ] `CHANGELOG.md`: move `## [Unreleased]` entries into `## [X.Y.Z] - YYYY-MM-DD`, add any missing PR summaries since the previous tag, publish updated `make bench` performance budget numbers when they change, and keep an empty `## [Unreleased]` section at the top.
+- [ ] `CHANGELOG.md`: move `## [Unreleased]` entries into `## [X.Y.Z] - YYYY-MM-DD`, add any missing PR summaries since the previous tag, credit community hardware verification contributors under `### Hardware Verification`, publish updated `make bench` performance budget numbers when they change, and keep an empty `## [Unreleased]` section at the top.
 
 Verify everything matches before committing:
 
@@ -83,14 +83,16 @@ Run locally (and confirm green on GitHub Actions CI for `dev`):
   ```bash
   python3 tools/qa/run.py --card auto --record --audio --json qa-report.json
   ```
-  Expected: the terminal summary ends with `overall_status: pass`,
-  `qa-output/logs/doctor.json` contains `"errors": 0`, and `ffprobe` reports a
-  video stream (plus audio when `--audio` was used) with a non-zero duration.
-  Attach `qa-report.json` and the `qa-output/logs/` bundle to the GitHub
-  Release assets (or the release QA issue), then update the matching rows in
-  [`docs/QA-MATRIX.md`](QA-MATRIX.md). Use `--card gc553g2` for the USB card
-  and `--inputs 1,2` for GC570D dual-input; add `--suspend` / `--unplug` only
-  when those destructive paths were explicitly exercised.
+  Follow [`docs/T2-VERIFICATION.md`](T2-VERIFICATION.md). Expected: the terminal
+  summary ends with `overall_status: pass`, `qa-output/logs/doctor.json`
+  contains `"errors": 0`, and `ffprobe` reports a video stream (plus audio when
+  `--audio` was used) with a non-zero duration. Attach `qa-output/qa-report.json`
+  and the `qa-output/logs/` bundle to the GitHub Release assets (or the release
+  QA issue), then update the matching rows in [`docs/QA-MATRIX.md`](QA-MATRIX.md)
+  and credit contributors in [`CHANGELOG.md`](../CHANGELOG.md). Use
+  `--card gc553g2` for the USB card and `--inputs 1,2` for GC570D dual-input;
+  add `--suspend` / `--unplug` only when those destructive paths were explicitly
+  exercised.
 
 ---
 
