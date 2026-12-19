@@ -91,6 +91,7 @@ cat "${SUMS_FILE}"
 echo "[4/6] Audit & QA register status summary:"
 for doc in \
     docs/THREAT_MODEL.md \
+    docs/audit/2026-11.md \
     docs/QA-MATRIX.md \
     docs/RELEASE.md \
     docs/SECURITY_CHECKLIST.md \
@@ -103,6 +104,10 @@ for doc in \
         printf '  [MISSING] %s\n' "${doc}"
     fi
 done
+if [ -f docs/audit/2026-11.md ]; then
+    audit_open_count="$(grep -cE '\| (Open|In Progress) \|$' docs/audit/2026-11.md || true)"
+    printf '  Audit 2026-11 Open/In Progress entries: %s\n' "${audit_open_count}"
+fi
 if [ -f docs/QA-MATRIX.md ]; then
     pass_count="$(grep -c '| Pass |' docs/QA-MATRIX.md || true)"
     fail_count="$(grep -c '| Fail |' docs/QA-MATRIX.md || true)"
