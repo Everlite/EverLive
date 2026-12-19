@@ -1,0 +1,73 @@
+name: Hardware report
+description: Submit a QA Matrix verification result, compatibility report, or clean-room hardware dump
+title: "[HW] "
+labels: ["hardware"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this template to submit hardware-in-the-loop (HIL) verification results (`tools/qa/run.py`) or clean-room hardware discovery dumps for unlisted capture cards, consoles, or scalers.
+
+  - type: dropdown
+    id: report_type
+    attributes:
+      label: Report Type
+      options:
+        - Hardware verification / QA Matrix result
+        - New capture card proposal / hardware dump
+        - Console / retro scaler / monitor compatibility
+    validations:
+      required: true
+
+  - type: input
+    id: card_model
+    attributes:
+      label: Capture Card Model & Bus
+      placeholder: "e.g. AVerMedia GC573 (PCIe), GC553G2 (USB 3.2), Elgato 4K60 Pro Mk.2 (PCIe)"
+    validations:
+      required: true
+
+  - type: input
+    id: source_mode
+    attributes:
+      label: Source Device, Resolution, Refresh Rate & Audio
+      placeholder: "e.g. PS5 1440p120 HDR10 + LPCM 2.0, RetroTINK-4K 1080p60"
+    validations:
+      required: true
+
+  - type: textarea
+    id: hardware_ids
+    attributes:
+      label: Hardware IDs & IOMMU Topology
+      description: Paste `lspci -nn -vvv` (and IOMMU group listing) for PCIe cards, or `lsusb -v` for USB devices.
+      render: shell
+    validations:
+      required: true
+
+  - type: textarea
+    id: doctor_json
+    attributes:
+      label: "`everlive-ctl doctor --json` Output"
+      description: Paste `everlive-ctl doctor --json` output (if running on a supported host).
+      render: json
+
+  - type: textarea
+    id: qa_report
+    attributes:
+      label: QA Harness Report (`tools/qa/run.py`)
+      description: Paste the summary or `qa-report.json` from `python3 tools/qa/run.py --card auto --record --audio --json qa-report.json` (or attach the `qa-output/logs/` bundle).
+      render: json
+
+  - type: textarea
+    id: notes
+    attributes:
+      label: Observed Behavior & Hardware Notes
+      description: Document signal lock behavior, colorimetry/HDR, audio channels, suspend/resume, or clean-room register/descriptor notes.
+
+  - type: checkboxes
+    id: clean_room
+    attributes:
+      label: Clean-Room Confirmation
+      options:
+        - label: I confirm this report contains no proprietary firmware blobs, vendor SDK headers, or decompiler outputs.
+          required: true
