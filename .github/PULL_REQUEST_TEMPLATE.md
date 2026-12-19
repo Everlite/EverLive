@@ -11,7 +11,7 @@
 - [ ] `make lint` (`-Werror` GCC/Clang, `scan-build`, `cppcheck`, `clang-tidy`, `shellcheck`, `ruff`, `bandit`) and `actionlint` (if workflows changed)
 - [ ] `make asan` and `make tsan` (if C / engine / core code changed)
 - [ ] `make -C tests fuzz-regressions` (if parsers / JSON-RPC / CTL / EDID / V4L2 / UTF-8 changed)
-- [ ] `make abi-check` and `make release-check`
+- [ ] `make abi-check`, `make release-check`, and `make docs-check`
 - [ ] `python3 tools/check_tree_hygiene.py` and `python3 tools/cards/gen.py --check` (if manifests / controls changed)
 - [ ] `make bench` (if Console Hub UI or recording paths changed)
 - [ ] No duplicated infrastructure (reuses `libeverlive-core`, `data/cards/`, `packaging/`) and all user-facing text is in English
@@ -19,7 +19,7 @@
 
 ## Security Review Checklist
 
-If this PR touches any of the areas below, verify the corresponding invariants in [`docs/SECURITY_CHECKLIST.md`](../docs/SECURITY_CHECKLIST.md), [`docs/THREAT_MODEL.md`](../docs/THREAT_MODEL.md), and [`CONTRIBUTING.md`](../CONTRIBUTING.md#security-invariants):
+If this PR touches any of the areas below, verify the corresponding invariants in [`docs/SECURITY_CHECKLIST.md`](../docs/SECURITY_CHECKLIST.md), [`docs/THREAT_MODEL.md`](../docs/THREAT_MODEL.md), and [`CONTRIBUTING.md`](../CONTRIBUTING.md#core-security-invariants):
 
 - [ ] N/A — No security-sensitive surfaces modified
 - [ ] **Privileged scripts** (`packaging/libexec/*`, `install*.sh`, `uninstall.sh`, udev/systemd/limits, `pkexec` — preserve root-owned `/usr/` trust boundaries, strict BDF validation, `0660 root:video` per-group VFIO nodes)

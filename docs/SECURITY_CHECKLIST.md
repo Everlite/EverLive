@@ -1,6 +1,6 @@
 # PR Security Review Checklist
 
-Use this checklist whenever a pull request touches one of EverLive's six security-sensitive surfaces (see [`docs/THREAT_MODEL.md`](THREAT_MODEL.md) and [`CONTRIBUTING.md`](../CONTRIBUTING.md#security-invariants)). Reviewers from [`CODEOWNERS`](../.github/CODEOWNERS) verify these invariants before merge.
+Use this checklist whenever a pull request touches one of EverLive's six security-sensitive surfaces (see [`docs/THREAT_MODEL.md`](THREAT_MODEL.md) and [`CONTRIBUTING.md`](../CONTRIBUTING.md#core-security-invariants)). Reviewers from [`CODEOWNERS`](../.github/CODEOWNERS) verify these invariants before merge.
 
 ---
 

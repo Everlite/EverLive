@@ -159,7 +159,7 @@ artifacts:
 
 If posting a verification comment outside the issue form, use this block:
 
-```markdown
+````markdown
 ### T2 Hardware Verification Report
 
 - **Card:** `<gc573 | gc570d | hwsuhd | gc553g2>`
@@ -183,4 +183,4 @@ If posting a verification comment outside the issue form, use this block:
   - [ ] `qa-output/qa-report.json`
   - [ ] `qa-output/logs/` bundle (`doctor.json`, `detect.txt`, `engine-<card>.log`, `journalctl-everlive.log`)
 - **Matrix Rows Verified:** `<list matching Card × Feature rows from docs/QA-MATRIX.md>`
-```
+````

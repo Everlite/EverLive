@@ -57,6 +57,7 @@ GitHub release draft:
 Run locally (and confirm green on GitHub Actions CI for `dev`):
 
 - [ ] **Tree hygiene:** `python3 tools/check_tree_hygiene.py`
+- [ ] **Documentation & drift check:** `make docs-check`
 - [ ] **Full build (core, GC573, GC570D, cam, HWS UHD):**
   ```bash
   ./build.sh && make hwsuhd
