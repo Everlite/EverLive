@@ -14,8 +14,9 @@
 extern "C" {
 #endif
 
-int gc573_camera_start(const char *pci_bdf);
+int gc573_camera_start(const char *pci_bdf, const char *shm_override);
 void gc573_camera_stop(void);
+const char *gc573_camera_shm_name(void);
 
 bool gc573_camera_active(void);
 

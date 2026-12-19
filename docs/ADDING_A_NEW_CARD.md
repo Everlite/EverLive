@@ -665,8 +665,12 @@ Publisher contract:
 - Keep the raw `mmap`/`munmap`/`close` syscalls inside `everlive_framestore.c`.
   Replacing them with libc calls reintroduces the deadlock that occurs when the
   preload shim attaches a store while holding its own internal mutex.
-- One publisher per card model is supported. Two simultaneous instances of the
-  same model share one store name and are not currently isolated.
+- Multiple simultaneous instances of the same model are isolated via
+  manifest-driven templates (`socket_template`, `shm_template`,
+  `audio_tap_template`, `audio_node_templates` in `data/cards/<slug>.json`).
+  Resolve the store name with `everlive_framestore_resolve_name()` (honouring
+  `--shm-name`, `EVERLIVE_SHM_<SLUG>`, `EVERLIVE_SHM`, and
+  `EVERLIVE_CARD_ISOLATE=1`) so each BDF receives its own `/dev/shm` segment.
 
 The store payload is YUY2 by design. Branch B engines that capture MJPEG/NV12
 must decode/convert to YUY2 before calling `everlive_framestore_publish()`.

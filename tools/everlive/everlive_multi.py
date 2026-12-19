@@ -27,7 +27,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import select
 import shutil
 import signal
@@ -47,24 +46,32 @@ from card_profile import (  # noqa: E402
     MODEL_GC570D,
     MODEL_GC573,
     MODEL_HWSUHD,
+    card_audio_nodes,
+    card_audio_source,
+    card_audio_tap_name,
+    card_shm_env,
+    card_shm_name,
+    card_socket_path,
     detect_pci_cards,
+    pci_slug,
     static_profile,
 )
+from card_profile_data import CARD_MANIFESTS  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS_DIR = os.path.dirname(HERE)
 
-# Build-tree binary, then the installed name on $PATH.
+# Build-tree binary, then the installed name on $PATH (manifest-driven).
 ENGINE_BINARIES = {
-    MODEL_GC573: ("opengc573-userd", "gc573_user_streamer"),
-    MODEL_GC570D: ("opengc570d-userd", "opengc570d-userd"),
-    MODEL_HWSUHD: ("openhws-userd", "hws_user_streamer"),
+    m["slug"]: (m["engine_dir"], m["engine_bin"])
+    for m in CARD_MANIFESTS
+    if m.get("engine_dir") and m.get("engine_bin")
 }
 
 SHORT_NAMES = {MODEL_GC573: "GC573", MODEL_GC570D: "GC570D", MODEL_HWSUHD: "HWS UHD"}
 
-# GC570D inputs publish fixed PipeWire sinks (see resolve_pulse_monitor).
-GC570D_AUDIO_SOURCES = ("gc570d_hdmi1_audio", "gc570d_hdmi2_audio")
+# GC570D inputs publish fixed PipeWire sinks by default (manifest-driven).
+GC570D_AUDIO_SOURCES = static_profile(MODEL_GC570D).audio_nodes
 
 FALLBACK_GEOMETRY = (1920, 1080, 60.0)
 
@@ -76,21 +83,20 @@ def log(msg: str) -> None:
 # ---- naming ------------------------------------------------------------------
 
 
-def pci_slug(pci: str) -> str:
-    """``0000:84:00.0`` -> ``84-00-0``; a non-zero domain is kept."""
-    text = str(pci or "").lower()
-    if text.startswith("0000:"):
-        text = text[5:]
-    return re.sub(r"[^0-9a-z]+", "-", text).strip("-") or "card"
-
-
 def session_socket_path(model: str, pci: str, runtime_dir: Optional[str] = None) -> str:
-    base = runtime_dir or everlive_client.runtime_dir()
-    return os.path.join(base, f"everlive-{model}-{pci_slug(pci)}.sock")
+    return card_socket_path(model, pci, runtime_dir=runtime_dir)
+
+
+def session_shm_name(model: str, pci: str) -> str:
+    return card_shm_name(model, pci)
 
 
 def audio_tap_name(model: str, pci: str) -> str:
-    return f"everlive-{model}-{pci_slug(pci)}-audio"
+    return card_audio_tap_name(model, pci)
+
+
+def audio_node_names(model: str, pci: str) -> Tuple[str, ...]:
+    return card_audio_nodes(model, pci)
 
 
 def card_label(card: Dict[str, Optional[str]]) -> str:
@@ -119,6 +125,7 @@ def build_engine_command(
     binary: str,
     *,
     socket: str,
+    shm_name: Optional[str] = None,
     headless: bool = False,
     parent_winid: int = 0,
     silent_playback: bool = False,
@@ -134,7 +141,15 @@ def build_engine_command(
     """
     model = card["model"]
     pci = card["pci"]
-    env = {"EVERLIVE_SOCKET": socket}
+    resolved_shm = shm_name if shm_name is not None else session_shm_name(model, pci)
+    env: Dict[str, str] = {
+        "EVERLIVE_SOCKET": socket,
+        "EVERLIVE_CARD_ISOLATE": "1",
+    }
+    env.update(card_shm_env(model, resolved_shm))
+    nodes = audio_node_names(model, pci)
+    for idx, node in enumerate(nodes, start=1):
+        env[f"EVERLIVE_AUDIO_NODE_{idx}"] = node
     embed = int(parent_winid or 0) if not headless else 0
     if model == MODEL_GC570D:
         cmd = [binary, "--pci", pci, "--headless" if headless else "--sdl"]
@@ -251,6 +266,7 @@ class RecordingSource:
     camera_node: str
     preload_library: Optional[str]
     audio_source: Optional[str]
+    shm_name: str = ""
     recorder: Optional[everlive_recorder.EverLiveRecorder] = None
     active: bool = False
     last_error: str = ""
@@ -265,13 +281,13 @@ def recording_sources(
     model = card["model"]
     pci = card["pci"]
     profile = static_profile(model)
+    shm = session_shm_name(model, pci)
     sources = []
     for idx, node in enumerate(profile.preload_nodes):
-        if model == MODEL_GC570D:
-            audio = GC570D_AUDIO_SOURCES[idx] if idx < len(GC570D_AUDIO_SOURCES) else None
+        audio = card_audio_source(model, pci, input_index=idx)
+        if profile.input_count > 1:
             label = f"{card_label(card)} HDMI {idx + 1}"
         else:
-            audio = f"{audio_tap_name(model, pci)}.monitor"
             label = card_label(card)
         sources.append(
             RecordingSource(
@@ -282,6 +298,7 @@ def recording_sources(
                 camera_node=node,
                 preload_library=preload_library,
                 audio_source=audio,
+                shm_name=shm,
             )
         )
     return sources
@@ -291,6 +308,7 @@ def recording_sources(
 class CardSession:
     card: Dict[str, Optional[str]]
     socket: str
+    shm_name: str = ""
     cmd: List[str] = field(default_factory=list)
     env: Dict[str, str] = field(default_factory=dict)
     proc: Optional[subprocess.Popen] = None
@@ -430,7 +448,11 @@ class MultiCardRunner:
         self.log_dir = log_dir or os.path.expanduser("~/.config/everlive/multi")
         self.extra_args = list(extra_args)
         self.sessions: List[CardSession] = [
-            CardSession(card=dict(card), socket=session_socket_path(card["model"], card["pci"]))
+            CardSession(
+                card=dict(card),
+                socket=session_socket_path(card["model"], card["pci"]),
+                shm_name=session_shm_name(card["model"], card["pci"]),
+            )
             for card in cards
         ]
         for sess in self.sessions:
@@ -480,6 +502,7 @@ class MultiCardRunner:
                 sess.card,
                 binary,
                 socket=sess.socket,
+                shm_name=sess.shm_name,
                 headless=self.headless,
                 parent_winid=sess.parent_winid,
                 silent_playback=self.silent_playback,
@@ -667,6 +690,7 @@ class MultiCardRunner:
                     vfio_mode=True,
                     v4l2_device=src.camera_node,
                     preload_library=src.preload_library,
+                    shm_name=src.shm_name,
                     width=w,
                     height=h,
                     source_fps=fps,

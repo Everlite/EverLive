@@ -424,6 +424,39 @@ class RecorderLifecycleTests(unittest.TestCase):
             self.assertTrue(out_file.is_file())
             self.assertGreater(out_file.stat().st_size, 0)
 
+    def test_build_plan_sets_per_bdf_shm_env(self) -> None:
+        plan = rec.build_recording_plan(
+            output_dir="/tmp",
+            model="gc573",
+            vfio_mode=True,
+            preload_library="/tmp/libgc573-v4l2.so",
+            shm_name="/gc573-85-00-0_v4l2_shm",
+            source_setting="shm",
+            resolved_encoder="libx264",
+        )
+        self.assertEqual(plan.env["EVERLIVE_SHM"], "/gc573-85-00-0_v4l2_shm")
+        self.assertEqual(plan.env["EVERLIVE_SHM_GC573"], "/gc573-85-00-0_v4l2_shm")
+
+    def test_resolve_pulse_monitor_with_pci(self) -> None:
+        self.assertEqual(
+            rec.resolve_pulse_monitor(
+                audio_tap_active=True,
+                audio_mode="everlive",
+                model="gc573",
+                pci="0000:85:00.0",
+            ),
+            "everlive-gc573-85-00-0-audio.monitor",
+        )
+        self.assertEqual(
+            rec.resolve_pulse_monitor(
+                audio_mode="everlive",
+                model="gc570d",
+                duo_input=1,
+                pci="0000:03:00.0",
+            ),
+            "gc570d-03-00-0-hdmi2-audio",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

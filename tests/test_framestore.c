@@ -1002,6 +1002,99 @@ static void test_alternating_geometry_stress(void)
 	unlink_name(name);
 }
 
+static void test_resolve_name_and_same_model_isolation(void)
+{
+	char name_a[64];
+	char name_b[64];
+	int rc;
+
+	printf("[*] Frame store name resolution & same-model BDF isolation...\n");
+	unsetenv("EVERLIVE_SHM");
+	unsetenv("EVERLIVE_SHM_GC573");
+	unsetenv("EVERLIVE_SHM_EVERLIVE_CAM");
+	unsetenv("EVERLIVE_CARD_ISOLATE");
+
+	/* Default */
+	rc = everlive_framestore_resolve_name("gc573", "0000:85:00.0", NULL,
+					      name_a, sizeof(name_a));
+	assert(rc == 0 && strcmp(name_a, "/gc573_v4l2_shm") == 0);
+
+	/* Isolated by EVERLIVE_CARD_ISOLATE=1 */
+	rc = setenv("EVERLIVE_CARD_ISOLATE", "1", 1);
+	assert(rc == 0);
+	rc = everlive_framestore_resolve_name("gc573", "0000:85:00.0", NULL,
+					      name_a, sizeof(name_a));
+	assert(rc == 0 && strcmp(name_a, "/gc573-85-00-0_v4l2_shm") == 0);
+	rc = everlive_framestore_resolve_name("gc573", "0000:06:00.0", NULL,
+					      name_b, sizeof(name_b));
+	assert(rc == 0 && strcmp(name_b, "/gc573-06-00-0_v4l2_shm") == 0);
+	assert(strcmp(name_a, name_b) != 0);
+
+	/* EVERLIVE_SHM applies to registered cards but NOT everlive-cam */
+	rc = setenv("EVERLIVE_SHM", "/custom_generic_shm", 1);
+	assert(rc == 0);
+	rc = everlive_framestore_resolve_name("gc573", "0000:85:00.0", NULL,
+					      name_a, sizeof(name_a));
+	assert(rc == 0 && strcmp(name_a, "/custom_generic_shm") == 0);
+	rc = everlive_framestore_resolve_name("everlive-cam", NULL, NULL,
+					      name_a, sizeof(name_a));
+	assert(rc == -ENOENT);
+
+	/* EVERLIVE_SHM_<SLUG> beats EVERLIVE_SHM; explicit override beats all */
+	rc = setenv("EVERLIVE_SHM_GC573", "/custom_slug_shm", 1);
+	assert(rc == 0);
+	rc = everlive_framestore_resolve_name("gc573", "0000:85:00.0", NULL,
+					      name_a, sizeof(name_a));
+	assert(rc == 0 && strcmp(name_a, "/custom_slug_shm") == 0);
+	rc = everlive_framestore_resolve_name("gc573", "0000:85:00.0",
+					      "/explicit_shm", name_a,
+					      sizeof(name_a));
+	assert(rc == 0 && strcmp(name_a, "/explicit_shm") == 0);
+
+	/* Invalid overrides rejected */
+	rc = everlive_framestore_resolve_name("gc573", NULL, "no_leading_slash",
+					      name_a, sizeof(name_a));
+	assert(rc == -EINVAL);
+	rc = everlive_framestore_resolve_name("gc573", NULL, "/nested/slash",
+					      name_a, sizeof(name_a));
+	assert(rc == -EINVAL);
+
+	unsetenv("EVERLIVE_SHM");
+	unsetenv("EVERLIVE_SHM_GC573");
+	unsetenv("EVERLIVE_CARD_ISOLATE");
+
+	/* Two concurrent same-model stores do not cross-talk */
+	snprintf(name_a, sizeof(name_a), "/ev_test_gc573_a_%ld", (long)getpid());
+	snprintf(name_b, sizeof(name_b), "/ev_test_gc573_b_%ld", (long)getpid());
+	shm_unlink(name_a);
+	shm_unlink(name_b);
+
+	struct everlive_framestore_config cfg_a = {
+		.name = name_a,
+		.pci_bdf = "0000:85:00.0",
+		.port_count = 1,
+		.slot_count = 3,
+		.frame_stride = 640 * 360 * 2,
+	};
+	struct everlive_framestore_config cfg_b = {
+		.name = name_b,
+		.pci_bdf = "0000:06:00.0",
+		.port_count = 1,
+		.slot_count = 3,
+		.frame_stride = 640 * 360 * 2,
+	};
+	struct everlive_framestore *fs_a = everlive_framestore_create(&cfg_a);
+	struct everlive_framestore *fs_b = everlive_framestore_create(&cfg_b);
+	assert(fs_a != NULL && fs_b != NULL);
+	assert(strcmp(everlive_framestore_bdf(fs_a), "0000:85:00.0") == 0);
+	assert(strcmp(everlive_framestore_bdf(fs_b), "0000:06:00.0") == 0);
+
+	everlive_framestore_destroy(fs_a);
+	everlive_framestore_destroy(fs_b);
+	shm_unlink(name_a);
+	shm_unlink(name_b);
+}
+
 int main(void)
 {
 	printf("=== Running Frame Store Tests ===\n");
@@ -1017,6 +1110,7 @@ int main(void)
 	test_odd_seq_rejected();
 	test_concurrency();
 	test_alternating_geometry_stress();
+	test_resolve_name_and_same_model_isolation();
 	printf("=== All Frame Store Tests Passed! ===\n");
 	return 0;
 }

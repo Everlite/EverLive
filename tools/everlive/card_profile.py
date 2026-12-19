@@ -12,8 +12,10 @@ display and reused by future CLI tools.
 
 from __future__ import annotations
 
+import glob
 import json
 import os
+import re
 import shutil
 import subprocess  # nosec B404
 import warnings
@@ -90,6 +92,13 @@ class CardProfile:
     engine_dir: str = ""
     engine_bin: str = ""
     socket: str = ""
+    socket_template: str = ""
+    shm_name: str = ""
+    shm_template: str = ""
+    audio_tap: str = ""
+    audio_tap_template: str = ""
+    audio_nodes: Tuple[str, ...] = ()
+    audio_node_templates: Tuple[str, ...] = ()
     ui_controls: FrozenSet[str] = field(default_factory=frozenset)
     ui_meta: Dict[str, Any] = field(default_factory=dict)
 
@@ -137,6 +146,13 @@ def _profile(
     engine_dir: str = "",
     engine_bin: str = "",
     socket: str = "",
+    socket_template: str = "",
+    shm_name: str = "",
+    shm_template: str = "",
+    audio_tap: str = "",
+    audio_tap_template: str = "",
+    audio_nodes: Iterable[str] = (),
+    audio_node_templates: Iterable[str] = (),
     ui_controls: Iterable[str] = (),
     ui_meta: Optional[Dict[str, Any]] = None,
 ) -> CardProfile:
@@ -153,6 +169,13 @@ def _profile(
         engine_dir=engine_dir,
         engine_bin=engine_bin,
         socket=socket,
+        socket_template=socket_template,
+        shm_name=shm_name,
+        shm_template=shm_template,
+        audio_tap=audio_tap,
+        audio_tap_template=audio_tap_template,
+        audio_nodes=tuple(audio_nodes),
+        audio_node_templates=tuple(audio_node_templates),
         ui_controls=frozenset(ui_controls),
         ui_meta=dict(ui_meta or {}),
     )
@@ -171,6 +194,13 @@ _STATIC_PROFILES: Dict[str, CardProfile] = {
         engine_dir=m.get("engine_dir", ""),
         engine_bin=m.get("engine_bin", ""),
         socket=m.get("socket", ""),
+        socket_template=m.get("socket_template", ""),
+        shm_name=m.get("shm_name", ""),
+        shm_template=m.get("shm_template", ""),
+        audio_tap=m.get("audio_tap", ""),
+        audio_tap_template=m.get("audio_tap_template", ""),
+        audio_nodes=tuple(m.get("audio_nodes", ())),
+        audio_node_templates=tuple(m.get("audio_node_templates", ())),
         ui_controls=m.get("ui", {}).get("controls", ()),
         ui_meta=m.get("ui", {}),
     )
@@ -408,6 +438,13 @@ def _profile_from_json_card(card: dict) -> Optional[CardProfile]:
         engine_dir=base.engine_dir,
         engine_bin=base.engine_bin,
         socket=base.socket,
+        socket_template=base.socket_template,
+        shm_name=base.shm_name,
+        shm_template=base.shm_template,
+        audio_tap=base.audio_tap,
+        audio_tap_template=base.audio_tap_template,
+        audio_nodes=base.audio_nodes,
+        audio_node_templates=base.audio_node_templates,
         ui_controls=base.ui_controls,
         ui_meta=base.ui_meta,
     )
@@ -511,6 +548,117 @@ def check_node_conflict(
     )
 
 
+def _clean_bdf_slug(pci: Optional[str]) -> str:
+    text = str(pci or "").lower()
+    if text.startswith("0000:"):
+        text = text[5:]
+    return re.sub(r"[^0-9a-z]+", "-", text).strip("-")
+
+
+def pci_slug(pci: Optional[str]) -> str:
+    """``0000:84:00.0`` -> ``84-00-0``; a non-zero domain is kept."""
+    return _clean_bdf_slug(pci) or "card"
+
+
+def _expand_bdf_template(default: str, template: str, pci: Optional[str]) -> str:
+    if pci:
+        slug = _clean_bdf_slug(pci)
+        if slug and template:
+            return template.replace("{bdf}", slug)
+    return default
+
+
+def card_socket_name(model: str, pci: Optional[str] = None) -> str:
+    """Return the manifest-driven control socket filename for ``model`` (+ ``pci``)."""
+    prof = static_profile(model)
+    return _expand_bdf_template(prof.socket, prof.socket_template, pci)
+
+
+def card_socket_path(
+    model: str,
+    pci: Optional[str] = None,
+    runtime_dir: Optional[str] = None,
+) -> str:
+    """Return the full control socket path for ``model`` (+ ``pci``)."""
+    try:
+        import everlive_client
+    except ImportError:
+        from . import everlive_client
+
+    base = runtime_dir or everlive_client.runtime_dir()
+    return os.path.join(base, card_socket_name(model, pci))
+
+
+def card_shm_name(model: str, pci: Optional[str] = None) -> str:
+    """Return the manifest-driven POSIX SHM name for ``model`` (+ ``pci``)."""
+    prof = static_profile(model)
+    return _expand_bdf_template(prof.shm_name, prof.shm_template, pci)
+
+
+def card_shm_path(model: str, pci: Optional[str] = None) -> str:
+    """Return the ``/dev/shm/...`` path for ``model`` (+ ``pci``), or ``""``."""
+    name = card_shm_name(model, pci)
+    return f"/dev/shm{name}" if name else ""
+
+
+def card_audio_tap_name(model: str, pci: Optional[str] = None) -> str:
+    """Return the manifest-driven PipeWire audio-tap sink name."""
+    prof = static_profile(model)
+    return _expand_bdf_template(prof.audio_tap, prof.audio_tap_template, pci)
+
+
+def card_audio_nodes(model: str, pci: Optional[str] = None) -> Tuple[str, ...]:
+    """Return manifest-driven native PipeWire audio node names (e.g. GC570D)."""
+    prof = static_profile(model)
+    if not prof.audio_nodes:
+        return ()
+    if pci and prof.audio_node_templates and len(prof.audio_node_templates) == len(prof.audio_nodes):
+        return tuple(
+            _expand_bdf_template(d, t, pci)
+            for d, t in zip(prof.audio_nodes, prof.audio_node_templates)
+        )
+    return prof.audio_nodes
+
+
+def card_audio_source(
+    model: str,
+    pci: Optional[str] = None,
+    input_index: int = 0,
+) -> Optional[str]:
+    """Return the PulseAudio/PipeWire recording source for ``model`` (+ ``pci``)."""
+    nodes = card_audio_nodes(model, pci)
+    if nodes:
+        idx = max(0, min(int(input_index), len(nodes) - 1))
+        return nodes[idx]
+    tap = card_audio_tap_name(model, pci)
+    return f"{tap}.monitor" if tap else None
+
+
+def card_shm_env(model: str, shm_name: Optional[str]) -> Dict[str, str]:
+    """Return ``EVERLIVE_SHM`` + ``EVERLIVE_SHM_<SLUG>`` env vars for ``shm_name``."""
+    if not shm_name:
+        return {}
+    slug_key = re.sub(r"[^0-9A-Za-z]+", "_", str(model or "").upper()).strip("_")
+    env = {"EVERLIVE_SHM": shm_name}
+    if slug_key:
+        env[f"EVERLIVE_SHM_{slug_key}"] = shm_name
+    return env
+
+
+def any_framestore_shm_exists(shm_root: str = "/dev/shm") -> bool:
+    """Return True if any manifest-defined or per-BDF ``*_v4l2_shm`` exists."""
+    for m in CARD_MANIFESTS:
+        default_name = m.get("shm_name", "")
+        if default_name and os.path.exists(f"{shm_root}{default_name}"):
+            return True
+        tmpl = m.get("shm_template", "")
+        if tmpl and "{bdf}" in tmpl:
+            pattern = f"{shm_root}{tmpl.replace('{bdf}', '*')}"
+            if glob.glob(pattern):
+                return True
+    return False
+
+
 def probe_active_engine_nodes(runtime_dir: Optional[str] = None) -> List[Tuple[str, str]]:
     """Query running EverLive engine sockets for their active V4L2 nodes."""
     try:
@@ -520,18 +668,24 @@ def probe_active_engine_nodes(runtime_dir: Optional[str] = None) -> List[Tuple[s
 
     base = runtime_dir or os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
     active: List[Tuple[str, str]] = []
+    seen_socks: set[str] = set()
     for m in CARD_MANIFESTS:
-        sock = os.path.join(base, m["socket"])
-        if not os.path.exists(sock):
-            continue
-        res = everlive_client.call("status.get", path=sock, timeout=0.15)
-        if not isinstance(res, dict):
-            continue
-        v4l2 = res.get("v4l2")
-        if isinstance(v4l2, dict):
-            path = str(v4l2.get("path") or "").strip()
-            if path:
-                active.append((m["slug"], path))
+        candidates = [os.path.join(base, m["socket"])]
+        tmpl = m.get("socket_template", "")
+        if tmpl and "{bdf}" in tmpl:
+            candidates.extend(sorted(glob.glob(os.path.join(base, tmpl.replace("{bdf}", "*")))))
+        for sock in candidates:
+            if sock in seen_socks or not os.path.exists(sock):
+                continue
+            seen_socks.add(sock)
+            res = everlive_client.call("status.get", path=sock, timeout=0.15)
+            if not isinstance(res, dict):
+                continue
+            v4l2 = res.get("v4l2")
+            if isinstance(v4l2, dict):
+                path = str(v4l2.get("path") or "").strip()
+                if path:
+                    active.append((m["slug"], path))
     return active
 
 
