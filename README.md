@@ -85,7 +85,8 @@ Details and per-card notes: [`docs/CARDS.md`](docs/CARDS.md).
 | [`docs/FRAMEGEN.md`](docs/FRAMEGEN.md) | Optional LSFG-VK frame generation (2×/3×/4×), 30 FPS dedup, known throughput limits |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Userspace VFIO design, architecture diagram, `libeverlive-core`, handoff, S3 suspend/resume |
 | [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) | Known limitations, AM5/IOMMU error `-22`, stale `/dev/shm` cleanup, HDMI 2.0 auto-EQ |
-| [`docs/ADDING_A_NEW_CARD.md`](docs/ADDING_A_NEW_CARD.md) | Contributor guide for adding new capture card engines |
+| [`docs/HARDWARE_IMPLEMENTATION_GUIDE.md`](docs/HARDWARE_IMPLEMENTATION_GUIDE.md) | Authoritative contributor guide for adding capture cards (manifests, `libeverlive-core`, VFIO, IPC, HIL QA, security) |
+| [`docs/ADDING_A_NEW_CARD.md`](docs/ADDING_A_NEW_CARD.md) | Supplemental reverse-engineering notes for new capture card engines |
 | [`CHANGELOG.md`](CHANGELOG.md) | Release history and recent changes |
 
 ---
@@ -100,7 +101,7 @@ https://github.com/user-attachments/assets/19932c79-5364-4f16-81cf-0187f741129c
 
 ## Contributing & Hardware Fund
 
-Contributions, register dumps, and new card ports are welcome — see [`CONTRIBUTING.md`](CONTRIBUTING.md), [`docs/ADDING_A_NEW_CARD.md`](docs/ADDING_A_NEW_CARD.md), and the [Discord community](https://discord.com/invite/D2XFhkPMmc).
+Contributions, register dumps, and new card ports are welcome — see [`CONTRIBUTING.md`](CONTRIBUTING.md), [`docs/HARDWARE_IMPLEMENTATION_GUIDE.md`](docs/HARDWARE_IMPLEMENTATION_GUIDE.md), [`docs/ADDING_A_NEW_CARD.md`](docs/ADDING_A_NEW_CARD.md), and the [Discord community](https://discord.com/invite/D2XFhkPMmc).
 
 **EverLive** is an independent, non-commercial open-source project. All [GitHub Sponsors](https://github.com/sponsors/Everlite) funds are used exclusively to acquire second-hand capture cards for clean-room Linux driver development (current targets: **AVerMedia GC575** and **Elgato 4K60 Pro / Cam Link Pro**).
 

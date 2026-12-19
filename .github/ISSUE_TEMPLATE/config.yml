@@ -1,8 +1,11 @@
 blank_issues_enabled: false
 contact_links:
-  - name: 💡 Ideas & Feature Requests
+  - name: 🔒 Security Vulnerability (Private Report)
+    url: https://github.com/Everlite/EverLive/security/advisories/new
+    about: Report IOMMU, privilege escalation, parser, or supply-chain vulnerabilities privately (see SECURITY.md). Never disclose security bugs in public issues.
+  - name: 💡 Ideas & Discussions
     url: https://github.com/Everlite/EverLive/discussions/new?category=ideas
-    about: Propose new capture card support, features, or gaming companion enhancements.
+    about: Propose broader architectural ideas or discuss new hardware support before opening a formal request.
   - name: 💬 Questions & Community Q&A
     url: https://github.com/Everlite/EverLive/discussions/new?category=q-a
     about: Ask questions about setup, desktop compositors, audio routing, or hardware configs.
