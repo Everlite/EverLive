@@ -8461,9 +8461,7 @@ if HAS_QT:
                     if done_count == len(state.steps)
                     else ("warn" if has_action else "idle")
                 )
-                progress_chip.set_state(
-                    f"{done_count} / {len(state.steps)} Ready", progress_tone
-                )
+                progress_chip.set_state(f"{done_count} / {len(state.steps)} Ready", progress_tone)
                 for st in state.steps:
                     box, badge, detail_lbl, cmd_lbl, btn = step_rows[st.key]
                     if box.property("stepState") != st.status:

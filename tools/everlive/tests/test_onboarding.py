@@ -222,9 +222,7 @@ class OnboardingUiTests(unittest.TestCase):
 
         host._refresh_onboarding_banner()
         self.assertEqual(host.btn_onboarding_action.text(), "Bind / Setup")
-        self.assertEqual(
-            host.btn_onboarding_action.width(), host.btn_onboarding_dismiss.width()
-        )
+        self.assertEqual(host.btn_onboarding_action.width(), host.btn_onboarding_dismiss.width())
         self.assertEqual(host.btn_onboarding_action.height(), ui_theme.BUTTON_H)
         self.assertEqual(host.btn_onboarding_dismiss.height(), ui_theme.BUTTON_H)
         self.assertTrue(host.lbl_onboarding_steps.wordWrap())
@@ -241,9 +239,7 @@ class OnboardingUiTests(unittest.TestCase):
         ]
         host._refresh_onboarding_banner()
         self.assertEqual(host.btn_onboarding_action.text(), "Setup Wizard")
-        self.assertEqual(
-            host.btn_onboarding_action.width(), host.btn_onboarding_dismiss.width()
-        )
+        self.assertEqual(host.btn_onboarding_action.width(), host.btn_onboarding_dismiss.width())
         self.assertEqual(host.btn_onboarding_action.height(), ui_theme.BUTTON_H)
         self.assertEqual(host.btn_onboarding_dismiss.height(), ui_theme.BUTTON_H)
 
@@ -270,9 +266,7 @@ class OnboardingUiTests(unittest.TestCase):
         self.assertTrue(all(b.height() == ui_theme.BUTTON_H for b in step_btns))
 
         cmd_labels = [
-            lbl
-            for lbl in dlg.findChildren(QLabel, "onboardingCommand")
-            if not lbl.isHidden()
+            lbl for lbl in dlg.findChildren(QLabel, "onboardingCommand") if not lbl.isHidden()
         ]
         self.assertEqual(len(cmd_labels), 1)
         self.assertIn("--bind", cmd_labels[0].text())
