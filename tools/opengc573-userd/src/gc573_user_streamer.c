@@ -27,6 +27,7 @@
 #include "everlive_nosignal.h"
 #include "gc573_user_ipc.h"
 #include "everlive_ipc.h"
+#include "everlive_card.h"
 #include "everlive_audio_tap.h"
 #include "everlive_v4l2out.h"
 #include "gc573_user_hdr.h"
@@ -75,7 +76,7 @@
  * tools/everlive/everlive_viewer.py.
  */
 #ifndef EVERLIVE_VERSION
-#define EVERLIVE_VERSION "2.1.0"
+#define EVERLIVE_VERSION "2.2.0"
 #endif
 
 /* Desktop identity: window title, Wayland/X11 WM class and PipeWire app name. */
@@ -782,6 +783,7 @@ static void print_usage(const char *prog)
 	printf("  --ipc-socket PATH Control socket for the Control Hub remote mode\n");
 	printf("                    (default: $XDG_RUNTIME_DIR/everlive.sock).\n");
 	printf("  --no-ipc          Do not open the control socket.\n");
+	printf("  --shm-name NAME   Override virtual-camera POSIX SHM name (e.g. /gc573-85-00-0_v4l2_shm).\n");
 	printf("  --audio-tap [NAME] Mirror the mixed audio into a PipeWire sink\n");
 	printf("                    (default: %s).\n",
 	       EVERLIVE_AUDIO_TAP_DEFAULT);
@@ -6934,7 +6936,9 @@ int main(int argc, char *argv[])
 	const char *osd_pos_spec = NULL;
 	const char *v4l2_device = NULL;
 	const char *ipc_socket_override = NULL;
+	const char *shm_override = NULL;
 	const char *audio_tap_node = NULL;
+	bool audio_tap_use_default = false;
 	bool ipc_disabled = false;
 	struct gc573_vfio_ctx ctx;
 	struct gc573_user_video video;
@@ -7025,6 +7029,10 @@ int main(int argc, char *argv[])
 			ipc_socket_override = argv[i] + 13;
 		} else if (strcmp(argv[i], "--no-ipc") == 0) {
 			ipc_disabled = true;
+		} else if (strcmp(argv[i], "--shm-name") == 0 && i + 1 < argc) {
+			shm_override = argv[++i];
+		} else if (strncmp(argv[i], "--shm-name=", 11) == 0) {
+			shm_override = argv[i] + 11;
 		} else if (strcmp(argv[i], "--no-hdr") == 0) {
 			g_hdr_enabled = false;
 		} else if (strcmp(argv[i], "--hdr-exposure") == 0 && i + 1 < argc) {
@@ -7096,12 +7104,16 @@ int main(int argc, char *argv[])
 			g_fg_config.low_latency = false;
 		} else if (strcmp(argv[i], "--audio-tap") == 0) {
 			if (i + 1 < argc && argv[i + 1][0] != '-' &&
-			    strncmp(argv[i + 1], "0000:", 5) != 0)
+			    strncmp(argv[i + 1], "0000:", 5) != 0) {
 				audio_tap_node = argv[++i];
-			else
+				audio_tap_use_default = false;
+			} else {
 				audio_tap_node = EVERLIVE_AUDIO_TAP_DEFAULT;
+				audio_tap_use_default = true;
+			}
 		} else if (strncmp(argv[i], "--audio-tap=", 12) == 0) {
 			audio_tap_node = argv[i] + 12;
+			audio_tap_use_default = false;
 		} else if (strcmp(argv[i], "--audio-channels") == 0 &&
 			   i + 1 < argc) {
 			enum audio_channel_mode mode;
@@ -7576,8 +7588,19 @@ int main(int argc, char *argv[])
 	 * remote controlled.
 	 */
 	if (!ipc_disabled) {
-		int ipc_ret = gc573_ipc_start(EVERLIVE_VERSION,
-					      ipc_socket_override);
+		char isolated_sock[EVERLIVE_IPC_PATH_MAX];
+		const char *ipc_target = ipc_socket_override;
+		const char *iso = getenv("EVERLIVE_CARD_ISOLATE");
+
+		if (!ipc_target && !getenv("EVERLIVE_SOCKET") &&
+		    !getenv("EVERLIVE_CONTROL_SOCKET") &&
+		    iso && strcmp(iso, "1") == 0 &&
+		    everlive_ipc_resolve_card_socket_path("gc573", ctx.pci_addr,
+							  isolated_sock,
+							  sizeof(isolated_sock)) == 0)
+			ipc_target = isolated_sock;
+
+		int ipc_ret = gc573_ipc_start(EVERLIVE_VERSION, ipc_target);
 
 		if (ipc_ret < 0) {
 			if (everlive_ipc_is_security_error(ipc_ret)) {
@@ -7595,15 +7618,26 @@ int main(int argc, char *argv[])
 	}
 
 	if (audio_tap_node) {
-		int tap_ret = everlive_audio_tap_start(audio_tap_node);
+		char isolated_tap[96];
+		const char *tap_target = audio_tap_node;
+		const char *iso = getenv("EVERLIVE_CARD_ISOLATE");
+
+		if (audio_tap_use_default && iso && strcmp(iso, "1") == 0 &&
+		    everlive_card_audio_tap_name("gc573", ctx.pci_addr,
+						 isolated_tap,
+						 sizeof(isolated_tap)) == 0)
+			tap_target = isolated_tap;
+
+		int tap_ret = everlive_audio_tap_start(tap_target);
 
 		if (tap_ret < 0)
 			pr_warn("Audio tap unavailable (%s); continuing without it",
 				strerror(-tap_ret));
 	}
 
-	if (gc573_camera_start(ctx.pci_addr) == 0)
-		pr_info("Virtual camera frame store: /dev/shm/gc573_v4l2_shm");
+	if (gc573_camera_start(ctx.pci_addr, shm_override) == 0)
+		pr_info("Virtual camera frame store: /dev/shm%s",
+			gc573_camera_shm_name());
 	else
 		pr_warn("Virtual camera frame store unavailable; continuing without it");
 

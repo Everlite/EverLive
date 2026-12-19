@@ -236,6 +236,12 @@ static int cmd_detect(bool json_mode)
 		printf("{\"cards\":[");
 		for (int i = 0; i < pci_count; i++) {
 			const struct everlive_device *dev = &cards[i];
+			const struct everlive_card_resources *res =
+				everlive_card_resources_for(dev->desc->model_slug);
+			char sock_name[108] = "";
+			char shm_name[64] = "";
+			char tap_name[96] = "";
+			char node_name[96] = "";
 
 			if (!first)
 				putchar(',');
@@ -256,12 +262,52 @@ static int cmd_detect(bool json_mode)
 			       dev->is_vfio_bound ? "vfio-pci" : "kernel");
 			printf(",\"num_input_ports\":%d",
 			       dev->desc->num_input_ports);
+			if (everlive_card_socket_name(dev->desc->model_slug,
+						      dev->pci_bdf, sock_name,
+						      sizeof(sock_name)) == 0) {
+				printf(",\"socket\":");
+				print_json_str(sock_name);
+			} else {
+				printf(",\"socket\":null");
+			}
+			if (everlive_card_shm_name(dev->desc->model_slug,
+						   dev->pci_bdf, shm_name,
+						   sizeof(shm_name)) == 0) {
+				printf(",\"shm\":");
+				print_json_str(shm_name);
+			} else {
+				printf(",\"shm\":null");
+			}
+			if (everlive_card_audio_tap_name(dev->desc->model_slug,
+							 dev->pci_bdf, tap_name,
+							 sizeof(tap_name)) == 0) {
+				printf(",\"audio_tap\":");
+				print_json_str(tap_name);
+			} else {
+				printf(",\"audio_tap\":null");
+			}
+			printf(",\"audio_nodes\":[");
+			if (res) {
+				for (unsigned int j = 0; j < res->audio_node_count; j++) {
+					if (j > 0)
+						putchar(',');
+					if (everlive_card_audio_node_name(
+						    dev->desc->model_slug, j,
+						    dev->pci_bdf, node_name,
+						    sizeof(node_name)) == 0)
+						print_json_str(node_name);
+					else
+						printf("null");
+				}
+			}
+			putchar(']');
 			printf(",\"capabilities\":");
 			print_capabilities_json(dev->desc->capabilities);
 			putchar('}');
 		}
 		for (int i = 0; i < usb_count; i++) {
 			const struct detected_usb_card *udev = &usb_cards[i];
+			char sock_name[108] = "";
 
 			if (!first)
 				putchar(',');
@@ -282,6 +328,16 @@ static int cmd_detect(bool json_mode)
 			printf(",\"driver\":\"usb\"");
 			printf(",\"num_input_ports\":%d",
 			       udev->desc->num_input_ports);
+			if (everlive_card_socket_name(udev->desc->model_slug,
+						      udev->sysfs_name,
+						      sock_name,
+						      sizeof(sock_name)) == 0) {
+				printf(",\"socket\":");
+				print_json_str(sock_name);
+			} else {
+				printf(",\"socket\":null");
+			}
+			printf(",\"shm\":null,\"audio_tap\":null,\"audio_nodes\":[]");
 			printf(",\"capabilities\":");
 			print_capabilities_json(udev->desc->capabilities);
 			putchar('}');

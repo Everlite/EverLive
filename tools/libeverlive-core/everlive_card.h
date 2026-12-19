@@ -218,6 +218,48 @@ EVERLIVE_API int everlive_detect_installed_cards(struct everlive_device *out_dev
 /* Checks if a given PCI BDF is currently bound to vfio-pci */
 EVERLIVE_API bool everlive_is_pci_vfio_bound(const char *pci_bdf, const char *sysfs_pci_root);
 
+/* -------------------------------------------------------------------------
+ * Manifest-Driven Per-Card + BDF Resource Naming
+ * ------------------------------------------------------------------------- */
+#define EVERLIVE_CARD_MAX_AUDIO_NODES 2U
+
+struct everlive_card_resources {
+	const char *model_slug;
+	const char *socket_name;
+	const char *socket_template;
+	const char *shm_name;
+	const char *shm_template;
+	const char *audio_tap;
+	const char *audio_tap_template;
+	unsigned int audio_node_count;
+	const char *audio_nodes[EVERLIVE_CARD_MAX_AUDIO_NODES];
+	const char *audio_node_templates[EVERLIVE_CARD_MAX_AUDIO_NODES];
+};
+
+/* Return static resource naming metadata for @model_slug, or NULL if unknown. */
+EVERLIVE_API const struct everlive_card_resources *
+everlive_card_resources_for(const char *model_slug);
+
+/* Format a PCI BDF (e.g. "0000:84:00.0" -> "84-00-0") as a filename-safe slug. */
+EVERLIVE_API int everlive_format_pci_slug(const char *pci_bdf, char *buf, size_t size);
+
+/*
+ * Resolve per-card (and optional per-BDF) resource names from the manifest.
+ * When @pci_bdf is NULL or empty, returns the non-BDF default name.
+ * Returns 0, -EINVAL for invalid arguments, -ENOENT for unknown model,
+ * -ENOTSUP if the card does not use that resource, or -ENAMETOOLONG.
+ */
+EVERLIVE_API int everlive_card_socket_name(const char *model_slug, const char *pci_bdf,
+					   char *buf, size_t size);
+EVERLIVE_API int everlive_card_shm_name(const char *model_slug, const char *pci_bdf,
+					char *buf, size_t size);
+EVERLIVE_API int everlive_card_audio_tap_name(const char *model_slug, const char *pci_bdf,
+					      char *buf, size_t size);
+EVERLIVE_API int everlive_card_audio_node_name(const char *model_slug,
+					       unsigned int input_index,
+					       const char *pci_bdf,
+					       char *buf, size_t size);
+
 #ifdef __cplusplus
 }
 #endif

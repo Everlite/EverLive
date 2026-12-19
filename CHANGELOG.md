@@ -11,6 +11,52 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.2.0] - 2026-12-19
+
+### Added
+- **Multi-card identity, per-card/BDF routing & onboarding (`#123`, `#133`, `#135`, `#194`, `#195`, `#201`, `#203`):**
+  - Manifest-driven per-card and BDF-scoped IPC sockets, SHM segments, and PipeWire audio tap/node names (`tools/cards/gen.py`, `packaging/libexec/everlive-card-env`, `libeverlive-core`).
+  - First-run onboarding banner, 6-step setup checklist, single-card bind UX, inline error recovery, and multi-card switcher/multiview tile telemetry (`everlive_onboarding.py`, `everlive_viewer.py`).
+- **Consolidated Integrations tab (`#134`, `#192`):** unified OBS, virtual camera (`/dev/video10`), `LD_PRELOAD` shim, and PipeWire audio routing setup into the Hub Integrations tab.
+- **Accessibility, shortcuts & non-blocking Hub (`#130`, `#131`, `#132`):** improved contrast/focus rings/reduced-motion support, scoped single-key shortcuts (`WindowShortcut`), and moved blocking subprocess/service calls off the GUI thread.
+
+### Packaging & CI
+- **Single-source Makefile installer & hardened UX (`#124`, `#126`, `#190`, `#191`):** manifest-driven install/uninstall parity, `install.sh` preflight checks, and `--dry-run`.
+- **Automated documentation & governance gates (`#137`, `#139`, `#140`, `#141`, `#143`, `#197`–`#200`, `#202`):** added `make docs-check` (`tools/check_docs.py`), `docs/HARDWARE_IMPLEMENTATION_GUIDE.md`, `docs/RELEASE.md`, `docs/SECURITY_CHECKLIST.md`, `docs/DEPRECATION.md`, `docs/T2-VERIFICATION.md`, `docs/audit/2026-11.md`, ADRs `0001–0005`, `.github/CODEOWNERS`, and `tools/release.sh`.
+
+### Documentation & Governance
+- **2026-11 Audit Register & Public Response (`P7-1`, `#137`):**
+  - Published [`docs/audit/2026-11.md`](docs/audit/2026-11.md) using the Step 0 schema (67 rows covering all 61 tracked `plan/hardening` issues `#83`–`#143` plus stale, framing-corrected, and unitemised claims, with 0 confirmed Critical/High items lacking an owner and release) and linked it from [`SECURITY.md`](SECURITY.md), [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md), [`README.md`](README.md), [`docs/RELEASE.md`](docs/RELEASE.md), and `tools/release.sh`.
+  - **Public response summary:** Confirmed security, reliability, CI, architecture, packaging, UX, and docs findings were triaged and tracked; all `P0` security and `P1` critical/high reliability fixes shipped in **`v2.0.2`** (2026-11-27), `doctor`/suspend-resume/lint/fuzzing/QA harness shipped in **`v2.0.3`** (2026-12-01), core consolidation/unified bind/card manifests shipped in **`v2.1.0`** (2026-12-09), and packaging/capability UI/UX/performance items are merged on **`dev`** (targeting `2.2.0`/`2.3.0`). Stale (`iommu_group=0`, bundled guide claim) and framing-corrected items (user-level display audio injection, IOMMU-bounded VFIO `0666`, overstated ref count) are documented in the register. Report new vulnerabilities privately via [`SECURITY.md`](SECURITY.md) and bugs via GitHub Issues with `everlive-ctl doctor`.
+
+### Documentation & Community QA
+- **Community hardware verification loop (`P7-7`, `#143`):**
+  - Published [`docs/T2-VERIFICATION.md`](docs/T2-VERIFICATION.md) and [`.github/ISSUE_TEMPLATE/t2-verification.yml`](.github/ISSUE_TEMPLATE/t2-verification.yml) with exact per-card `tools/qa/run.py` commands, expected terminal/JSON/`doctor.json`/`ffprobe` output, log-bundling commands, and `qa-output/qa-report.json` + `qa-output/logs/` attachment instructions.
+  - Updated [`docs/QA-MATRIX.md`](docs/QA-MATRIX.md), [`CONTRIBUTING.md`](CONTRIBUTING.md), [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md), [`docs/RELEASE.md`](docs/RELEASE.md), and [`README.md`](README.md) to link the QA matrix, T2 template, and hardening/audit register.
+
+### Hardware Verification
+Contributors who submit verified Tier T2 hardware reports (`qa-report.json` + logs) recorded in [`docs/QA-MATRIX.md`](docs/QA-MATRIX.md) are recognized here in each release:
+- **`@haxman`** — AVerMedia Live Gamer 4K (`GC573`): `1440p60`, `1440p120`, and `4K60` SDR/HDR10/HLG capture and HDMI audio verification (PlayStation 5 & RetroTINK 4K Pro modelines).
+- **`@PolygonPrincess`** — AVerMedia Live Gamer DUO (`GC570D`): dual-input HDMI 1 + HDMI 2 capture, HDMI 1 3000-nit BT.2020 HDR-to-SDR LUT, and dual stereo LPCM audio verification.
+- **`@Scyllinice`** — HWS UHD (`ACASIS VS2583 / AVMatrix VC12-4K`): `4096×2160 @ 60` capture, VFIO bind with bus reset disabled, and `v4l2loopback` / `LD_PRELOAD` `/dev/video64` verification.
+- **`@accola88`** — AVerMedia Live Gamer ULTRA 2.1 (`GC553G2`): USB/UVC 60 Hz capture, AT protocol, and descriptor switching verification (FW `1.0.10.2`).
+
+### Performance
+- **Console Hub performance budgets & watchdog benchmark (`P6-7`, `#136`):**
+  - Defined explicit T1 budgets in `everlive_viewer.py` (`PERF_BUDGETS`): warm app start `< 2000 ms`, main-thread status poll `< 20 ms`, recording start after probe cache `< 300 ms`, and `0` dropped frames (`< 16.67 ms` per step at 60 Hz) during slider drags.
+  - Added `tools/qa/perf_bench.py` (`make bench`) wired to the P2-7 `MainThreadWatchdog` (`stall_count`, `max_stall_ms`, `summary()`, `EVERLIVE_WATCHDOG_MS`) to catch main-thread stalls and budget regressions.
+  - Eliminated main-thread stalls: coalesced PipeWire/PulseAudio subprocess calls off the GUI thread via `_AudioControlWorker`, deferred settings disk writes and frame-generation IPC until slider release, moved `_refresh_service_status()` to a background thread with single-call `systemctl --user show` (`service_manager.py`), cached unchanged QSS in `_set_stylesheet_cached()`, removed duplicate `_update_telemetry_cards()` work in `_on_remote_status()`, added `everlive_recorder.warm_probe_cache()`, and reduced `EverLiveRecorder.start()`'s blocking startup check from `250 ms` to `40 ms` (`20 ms` in Hub + async 250 ms poll).
+  - **Measured on `x86_64` (`QT_QPA_PLATFORM=offscreen`, Python 3.14.10, PySide6 6.12.1, FFmpeg 9.1):**
+
+    | Metric | Budget | Before | After | Status |
+    |---|---|---|---|---|
+    | App start (warm) | < 2000 ms | 296.5 ms (max 314.4 ms) | 164.8 ms (max 171.1 ms) | PASS |
+    | Status poll (main thread) | < 20 ms | 0.33 ms (svc refresh 13.14 ms) | 0.36 ms (max 0.87 ms, svc 0.01 ms) | PASS |
+    | Recording start (cached probe) | < 300 ms | 251.0 ms (6 watchdog stalls) | 22.3 ms (max 22.6 ms, 0 stalls) | PASS |
+    | Slider drag (60 Hz frame budget) | 0 drops (< 16.67 ms) | 0 drops (vol max 12.49 ms) | 0 drops (max step 0.33 ms) | PASS |
+
+---
+
 ## [2.1.0] - 2026-12-09
 
 ### Added

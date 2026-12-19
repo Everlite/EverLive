@@ -163,7 +163,7 @@ are rewritten to match the chosen prefix. No unlimited memlock file is
 installed; `cap_ipc_lock=+ep` is applied to the daemon.
 
 ```sh
-sudo make -C tools/opengc570d-userd install
+sudo make install
 sudo udevadm control --reload-rules
 sudo udevadm trigger
 sudo usermod -aG video "$USER"   # log out and back in afterwards

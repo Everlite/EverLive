@@ -23,7 +23,7 @@ import traceback
 from collections import deque
 from pathlib import Path
 from statistics import median
-from typing import Optional, Tuple, Dict, List
+from typing import Dict, List, Optional, Sequence, Tuple
 
 _VALID_BDF_RE = re.compile(r"^[0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]$")
 
@@ -53,11 +53,20 @@ try:
     import app_integrations
     import everlive_cam
     import everlive_multi
+    import everlive_onboarding
     import everlive_recorder
     import service_manager
     import ui_theme
+    import card_profile
     from card_profile import detect_card_profile, identify_pci_card, CAP_EDID
-    from ui_widgets import ElidingLabel, IconButton, SegmentedControl, StatusChip, ToggleRow
+    from ui_widgets import (
+        ElidingLabel,
+        IconButton,
+        SegmentedControl,
+        StatusChip,
+        ToggleRow,
+        ToggleSwitch,
+    )
     from everlive_client import (
         EverLiveIpcClient,
         probe as ipc_probe,
@@ -68,11 +77,20 @@ except ImportError:  # imported as a module from another working directory
     import app_integrations
     import everlive_cam
     import everlive_multi
+    import everlive_onboarding
     import everlive_recorder
     import service_manager
     import ui_theme
+    import card_profile
     from card_profile import detect_card_profile, identify_pci_card, CAP_EDID
-    from ui_widgets import ElidingLabel, IconButton, SegmentedControl, StatusChip, ToggleRow
+    from ui_widgets import (
+        ElidingLabel,
+        IconButton,
+        SegmentedControl,
+        StatusChip,
+        ToggleRow,
+        ToggleSwitch,
+    )
     from everlive_client import (
         EverLiveIpcClient,
         probe as ipc_probe,
@@ -92,7 +110,7 @@ def _read_repo_version() -> str:
                 return ver
     except OSError:
         pass
-    return "2.1.0"
+    return "2.2.0"
 
 
 __version__ = _read_repo_version()
@@ -130,13 +148,26 @@ except Exception:
         import gc553g2_control as _gc553g2_control
     except Exception:
         _gc553g2_control = None
+try:
+    from card_profile_data import (
+        DEFAULT_LOOPBACK_NODES,
+        ENGINE_SHORTCUTS,
+        HUB_SHORTCUTS,
+    )
+except ImportError:
+    from .card_profile_data import (
+        DEFAULT_LOOPBACK_NODES,
+        ENGINE_SHORTCUTS,
+        HUB_SHORTCUTS,
+    )
+
 ENGINE_VFIO_TEXT = "● Userspace VFIO"
-V4L2_DEFAULT_DEVICE = "/dev/video10"
+V4L2_DEFAULT_DEVICE = DEFAULT_LOOPBACK_NODES[0]
 # One breakpoint for the compact header label and compact chrome.
 HEADER_COMPACT_WIDTH = 1340
 # The EDID readout is the first telemetry detail to run out of room.
 DECK_EDID_WIDTH = 1440
-V4L2_DUO_SECOND_DEVICE = "/dev/video11"
+V4L2_DUO_SECOND_DEVICE = DEFAULT_LOOPBACK_NODES[1]
 AUDIO_TAP_NODE = "everlive-capture-audio"
 
 ASPECT_OPTIONS = [
@@ -638,6 +669,201 @@ def card_display_name(card: Dict[str, Optional[str]]) -> str:
     return f"{short} · {pci}"
 
 
+def card_bound_state_label(card: Dict[str, Optional[str]]) -> Tuple[str, str]:
+    """Return ``(bound_state, driver_name)`` for a detected card dict."""
+    mode = str(card.get("mode") or "unknown").lower()
+    driver = str(card.get("driver") or "").strip()
+    if mode == "vfio":
+        return "VFIO", driver or "vfio-pci"
+    if mode == "kernel":
+        return "Kernel", driver or "kernel"
+    if mode == "uvc":
+        return "USB UVC", driver or "uvcvideo"
+    if driver:
+        return "Not VFIO", driver
+    return "Unbound", "no driver"
+
+
+def format_card_switcher_item(
+    card: Dict[str, Optional[str]],
+    *,
+    is_active: bool = False,
+    recording_text: str = "",
+    error: str = "",
+) -> Tuple[str, str]:
+    """Return ``(item_text, tooltip_text)`` for a card-switcher entry."""
+    base = card_display_name(card)
+    bound, driver = card_bound_state_label(card)
+    parts = [base, f"{bound} ({driver})"]
+    rec_clean = str(recording_text or "").strip()
+    err_clean = str(error or "").strip()
+    if rec_clean:
+        parts.append(f"● {rec_clean}")
+    if err_clean:
+        short_err = err_clean if len(err_clean) <= 36 else f"{err_clean[:35]}…"
+        parts.append(f"⚠ {short_err}")
+
+    model_slug = str(card.get("model") or "")
+    full_name = card_profile.static_profile(model_slug).display_name if model_slug else base
+    ident = f"USB {card['usb_port']}" if card.get("usb_port") else (card.get("pci") or "")
+    tip_lines = [f"{full_name} ({ident})" + (" · Active Hub card" if is_active else "")]
+    tip_lines.append(f"Bound: {bound} · Driver: {driver}")
+    if rec_clean:
+        tip_lines.append(f"Recording: {rec_clean}")
+    if err_clean:
+        tip_lines.append(f"Error: {err_clean}")
+    return " · ".join(parts), "\n".join(tip_lines)
+
+
+def format_tile_audio_state(
+    *,
+    audio_label: str = "",
+    audio_present: bool = False,
+    listening: bool = False,
+    volume: int = 100,
+    is_primary: bool = False,
+    muted: bool = False,
+) -> Tuple[str, str]:
+    """Return ``(display_text, semantic_tone)`` for a multiview tile's audio."""
+    lbl = str(audio_label or "").strip()
+    vol = max(0, min(150, int(volume)))
+    if is_primary:
+        if muted or vol <= 0:
+            if audio_present and lbl:
+                return f"Muted · {lbl}", "warn"
+            return "Muted", "idle"
+        if audio_present:
+            return f"{lbl or 'Audio'} · {vol}%", "active"
+        return "No Audio", "idle"
+    if listening and vol > 0:
+        if audio_present and lbl:
+            return f"Listening {vol}% · {lbl}", "active"
+        return f"Listening {vol}%", "active"
+    if audio_present and lbl:
+        return f"Muted · Rec: {lbl}", "idle"
+    return "Muted · No Audio", "idle"
+
+
+def format_tile_recording_badge(sources_progress: Sequence[Dict[str, object]]) -> Tuple[str, str]:
+    """Aggregate per-source recording progress for one card tile."""
+    active_items = [item for item in sources_progress if item.get("active")]
+    errors: List[str] = []
+    multi_src = len(sources_progress) > 1
+    for item in sources_progress:
+        err = str(item.get("error") or "").strip()
+        if err:
+            if multi_src and item.get("label"):
+                errors.append(f"{item['label']}: {err}")
+            else:
+                errors.append(err)
+    rec_error = " | ".join(errors)
+
+    if not active_items:
+        return "", rec_error
+
+    first = active_items[0]
+    elapsed = str(first.get("elapsed") or "00:00")
+    size = str(first.get("size") or "").strip()
+    if len(active_items) == 1:
+        badge = f"● REC {elapsed} · {size}" if size else f"● REC {elapsed}"
+    else:
+        badge = f"● REC {len(active_items)} inputs · {elapsed}"
+        if size:
+            badge += f" · {size}"
+    return badge, rec_error
+
+
+def summarize_take_results(
+    take_stamp: str,
+    entries: Sequence[Dict[str, object]],
+    *,
+    action: str = "start",
+) -> Tuple[str, str, str]:
+    """Summarize multi-card start or stop results as ``(title, detail, tone)``."""
+    ok_items = [e for e in entries if e.get("ok")]
+    fail_items = [e for e in entries if not e.get("ok")]
+    stamp_part = f"Take {take_stamp} · " if take_stamp else ""
+
+    def _fail_summary() -> str:
+        parts = []
+        for item in fail_items:
+            lbl = str(item.get("label") or "Card")
+            msg = str(item.get("message") or "failed")
+            parts.append(f"{lbl}: {msg}")
+        return "; ".join(parts)
+
+    if action == "stop":
+        if not entries:
+            return "Recording Stopped", "Capture writer exited cleanly.", "idle"
+        if not fail_items:
+            saved = ", ".join(str(e.get("label") or "Card") for e in ok_items)
+            return (
+                "Recording Saved",
+                f"{stamp_part}Stopped cleanly ({len(ok_items)}/{len(entries)}: {saved}).",
+                "active",
+            )
+        if ok_items:
+            return (
+                "Recording Partially Saved",
+                f"{stamp_part}{len(ok_items)}/{len(entries)} saved · Failed: {_fail_summary()}",
+                "warn",
+            )
+        return (
+            "Recording Stop Failed",
+            f"{stamp_part}{_fail_summary()}",
+            "danger",
+        )
+
+    if not entries:
+        return "Recording Failed", "No recording sources available.", "danger"
+    if not fail_items:
+        started = ", ".join(str(e.get("label") or "Card") for e in ok_items)
+        return (
+            "Recording Started",
+            f"{stamp_part}{len(ok_items)}/{len(entries)} active ({started}).",
+            "active",
+        )
+    if ok_items:
+        return (
+            "Recording Partially Active",
+            f"{stamp_part}{len(ok_items)}/{len(entries)} active · Failed: {_fail_summary()}",
+            "warn",
+        )
+    return "Recording Failed", f"{stamp_part}{_fail_summary()}", "danger"
+
+
+def format_card_switch_prompt(
+    target_label: str,
+    *,
+    active_recordings: Sequence[str] = (),
+    capture_running: bool = False,
+    multiview_running: bool = False,
+    take_stamp: str = "",
+) -> Tuple[str, str]:
+    """Return ``(dialog_title, dialog_body)`` for confirming a card switch."""
+    if active_recordings:
+        rec_lines = "\n".join(f"• {name}" for name in active_recordings)
+        take_line = f"Take: {take_stamp}\n\n" if take_stamp else ""
+        body = (
+            f"Recording is active on:\n{rec_lines}\n\n"
+            f"{take_line}"
+            f"Switching to {target_label} will stop and finalize all active recordings cleanly "
+            "before changing cards."
+        )
+        return "Active Recording — Switch Capture Card?", body
+
+    reasons: List[str] = []
+    if capture_running:
+        reasons.append("the current capture")
+    if multiview_running:
+        reasons.append("Multiview")
+    what = " and ".join(reasons) if reasons else "the current session"
+    return (
+        "Switch Capture Card",
+        f"Switch to {target_label}?\n\nThis will stop {what}.",
+    )
+
+
 def select_capture_card(
     cards: List[Dict[str, Optional[str]]],
 ) -> Optional[Dict[str, Optional[str]]]:
@@ -718,13 +944,7 @@ def _proc_running(name_prefix: str, any_user: bool = False) -> bool:
 
 
 def userd_dir(model: str = MODEL_GC573) -> str:
-    folder = (
-        "opengc570d-userd"
-        if model == MODEL_GC570D
-        else "openhws-userd"
-        if model == MODEL_HWSUHD
-        else "opengc573-userd"
-    )
+    folder = card_profile.static_profile(model).engine_dir or "opengc573-userd"
     return os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", folder))
 
 
@@ -739,6 +959,11 @@ def userd_bin(name: str, model: str = MODEL_GC573) -> str:
     if os.path.isfile(local) and os.access(local, os.X_OK):
         return local
     return shutil.which(name) or local
+
+
+def engine_search_paths(name: str, model: str = MODEL_GC573) -> List[str]:
+    """Return every path searched for ``name`` when launching the engine."""
+    return everlive_onboarding.engine_search_paths(name, userd_dir(model))
 
 
 def _stop_vfio_daemon(wait_s: float = 0.8):
@@ -864,11 +1089,16 @@ try:
         QStackedWidget,
         QScrollArea,
         QDialog,
+        QLineEdit,
+        QPlainTextEdit,
         QTextEdit,
         QGraphicsOpacityEffect,
     )
     from PySide6.QtCore import (
         Qt,
+        QObject,
+        QRunnable,
+        QThreadPool,
         QTimer,
         Signal,
         QEvent,
@@ -946,7 +1176,7 @@ def find_gc573_vdev() -> str:
                 return uvc_node
 
     # Default fallback if card has not yet registered
-    return "/dev/video0"
+    return card_profile.default_v4l2_node(MODEL_GC553G2)
 
 
 def find_gc573_adev() -> str:
@@ -1580,6 +1810,109 @@ def set_audio_mute(mute: bool):
         pass
 
 
+class _AudioControlWorker:
+    """Coalesce PipeWire/PulseAudio subprocess updates off the Qt main thread."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._wakeup = threading.Event()
+        self._stop = False
+        self._thread: Optional[threading.Thread] = None
+        self._pending_volume: Optional[int] = None
+        self._pending_mute: Optional[bool] = None
+        self._pending_unity: bool = False
+        self._pending_duo: Optional[Tuple[object, int]] = None
+        self._pending_mv: Dict[str, Tuple[object, int]] = {}
+
+    def _ensure_started(self) -> None:
+        if self._thread is not None or self._stop:
+            return
+        self._thread = threading.Thread(target=self._run, name="hub-audio-ctrl", daemon=True)
+        self._thread.start()
+
+    def set_volume(self, val: int) -> None:
+        with self._lock:
+            self._pending_volume = int(val)
+            self._ensure_started()
+        self._wakeup.set()
+
+    def set_mute(self, mute: bool) -> None:
+        with self._lock:
+            self._pending_mute = bool(mute)
+            self._ensure_started()
+        self._wakeup.set()
+
+    def set_unity(self) -> None:
+        with self._lock:
+            self._pending_unity = True
+            self._ensure_started()
+        self._wakeup.set()
+
+    def set_duo_volume(self, streamer: object, val: int) -> None:
+        with self._lock:
+            self._pending_duo = (streamer, int(val))
+            self._ensure_started()
+        self._wakeup.set()
+
+    def set_multiview_volume(self, runner: object, pci: str, percent: int) -> None:
+        with self._lock:
+            self._pending_mv[str(pci)] = (runner, int(percent))
+            self._ensure_started()
+        self._wakeup.set()
+
+    def stop(self) -> None:
+        self._stop = True
+        self._wakeup.set()
+        t = self._thread
+        if t is not None and t is not threading.current_thread():
+            t.join(timeout=0.3)
+        self._thread = None
+
+    def _run(self) -> None:
+        while True:
+            self._wakeup.wait(timeout=0.5)
+            self._wakeup.clear()
+            with self._lock:
+                if self._stop:
+                    return
+                unity = self._pending_unity
+                self._pending_unity = False
+                vol = self._pending_volume
+                self._pending_volume = None
+                mute = self._pending_mute
+                self._pending_mute = None
+                duo = self._pending_duo
+                self._pending_duo = None
+                mv = dict(self._pending_mv)
+                self._pending_mv.clear()
+
+            if unity:
+                try:
+                    set_audio_stream_unity()
+                except Exception:
+                    pass
+            if duo is not None:
+                try:
+                    duo[0].ctl("volume", str(duo[1]))
+                except Exception:
+                    pass
+            if vol is not None:
+                try:
+                    set_audio_volume(vol)
+                except Exception:
+                    pass
+            if mute is not None:
+                try:
+                    set_audio_mute(mute)
+                except Exception:
+                    pass
+            for pci, (runner, pct) in mv.items():
+                try:
+                    runner.set_volume(pci, pct)
+                except Exception:
+                    pass
+
+
 def default_sink_issue():
     """Return a hint when the default output is muted or at 0%, else None."""
     try:
@@ -1701,13 +2034,14 @@ class GameStreamer:
             "audio_underruns": 0,
             "audio_sdl_bytes": 0,
         }
-        saved_aspect = load_settings().get("aspect_ratio", "auto")
+        saved_cfg = load_settings()
+        saved_aspect = saved_cfg.get("aspect_ratio", "auto")
         self.aspect = saved_aspect if saved_aspect in ASPECT_KEYS else "auto"
         self.headless = False
         self.v4l2_device: Optional[str] = None
         self.v4l2_device_2: Optional[str] = None
         self.duo_input = 0
-        saved_signal = load_settings().get("last_signal")
+        saved_signal = saved_cfg.get("last_signal")
         self._vfio_signal = saved_signal if isinstance(saved_signal, dict) else None
 
     def _update_vfio_signal(
@@ -2764,6 +3098,15 @@ class GameStreamer:
             return True
 
         if self.vfio_mode:
+            if v4l2_device:
+                conflict = card_profile.check_node_conflict(
+                    v4l2_device,
+                    self.model,
+                    card_profile.probe_active_engine_nodes(),
+                )
+                if conflict:
+                    self.error_occurred.emit(conflict)
+                    return False
             if preset_name != "Auto (HDMI Signal)":
                 print(
                     "[*] VFIO mode: the input mode comes from the HDMI "
@@ -3256,6 +3599,154 @@ class GameStreamer:
 
 if HAS_QT:
 
+    class _TaskSignals(QObject):
+        finished = Signal(str, int, object)
+        error = Signal(str, int, object)
+        cancelled = Signal(str, int)
+
+    class _FunctionRunnable(QRunnable):
+        def __init__(
+            self,
+            key: str,
+            token: int,
+            fn,
+            cancel_event: threading.Event,
+            signals: _TaskSignals,
+            cancel_aware: bool = False,
+        ) -> None:
+            super().__init__()
+            self.setAutoDelete(True)
+            self._key = key
+            self._token = token
+            self._fn = fn
+            self._cancel_event = cancel_event
+            self._signals = signals
+            self._cancel_aware = cancel_aware
+
+        def run(self) -> None:
+            if self._cancel_event.is_set():
+                try:
+                    self._signals.cancelled.emit(self._key, self._token)
+                except RuntimeError:
+                    pass
+                return
+            try:
+                res = self._fn(self._cancel_event) if self._cancel_aware else self._fn()
+            except Exception as exc:
+                try:
+                    if self._cancel_event.is_set():
+                        self._signals.cancelled.emit(self._key, self._token)
+                    else:
+                        self._signals.error.emit(self._key, self._token, exc)
+                except RuntimeError:
+                    pass
+                return
+            try:
+                if self._cancel_event.is_set():
+                    self._signals.cancelled.emit(self._key, self._token)
+                else:
+                    self._signals.finished.emit(self._key, self._token, res)
+            except RuntimeError:
+                pass
+
+    class TaskRunner(QObject):
+        """Lightweight QThreadPool task runner with single-flight keys and cancellation."""
+
+        def __init__(self, parent: Optional[QObject] = None, max_threads: int = 4) -> None:
+            super().__init__(parent)
+            self._pool = QThreadPool(self)
+            self._pool.setMaxThreadCount(max(1, int(max_threads)))
+            self._signals = _TaskSignals(self)
+            self._signals.finished.connect(self._on_finished)
+            self._signals.error.connect(self._on_error)
+            self._signals.cancelled.connect(self._on_cancelled)
+            self._next_token = 0
+            self._active: Dict[str, Tuple[int, threading.Event, object, object, object]] = {}
+
+        def is_running(self, key: str) -> bool:
+            return key in self._active
+
+        def cancel(self, key: str) -> bool:
+            entry = self._active.pop(key, None)
+            if entry is None:
+                return False
+            _token, cancel_ev, _on_ok, _on_err, on_cancel = entry
+            cancel_ev.set()
+            if on_cancel is not None:
+                try:
+                    on_cancel()
+                except Exception:
+                    pass
+            return True
+
+        def submit(
+            self,
+            key: str,
+            fn,
+            *,
+            on_success=None,
+            on_error=None,
+            on_cancel=None,
+            single_flight: bool = True,
+            cancel_aware: bool = False,
+        ) -> Optional[int]:
+            if key in self._active:
+                if single_flight:
+                    return None
+                self.cancel(key)
+
+            self._next_token += 1
+            token = self._next_token
+            cancel_ev = threading.Event()
+            self._active[key] = (token, cancel_ev, on_success, on_error, on_cancel)
+            runnable = _FunctionRunnable(
+                key,
+                token,
+                fn,
+                cancel_ev,
+                self._signals,
+                cancel_aware=cancel_aware,
+            )
+            self._pool.start(runnable)
+            return token
+
+        def _pop_matching(self, key: str, token: int):
+            entry = self._active.get(key)
+            if entry is None or entry[0] != token:
+                return None
+            return self._active.pop(key)
+
+        def _on_finished(self, key: str, token: int, result: object) -> None:
+            entry = self._pop_matching(key, token)
+            if entry is None:
+                return
+            _tok, cancel_ev, on_ok, _on_err, _on_cancel = entry
+            if cancel_ev.is_set():
+                return
+            if on_ok is not None:
+                on_ok(result)
+
+        def _on_error(self, key: str, token: int, exc: object) -> None:
+            entry = self._pop_matching(key, token)
+            if entry is None:
+                return
+            _tok, cancel_ev, _on_ok, on_err, _on_cancel = entry
+            if cancel_ev.is_set():
+                return
+            if on_err is not None:
+                on_err(exc)
+
+        def _on_cancelled(self, key: str, token: int) -> None:
+            entry = self._pop_matching(key, token)
+            if entry is None:
+                return
+            _tok, _cancel_ev, _on_ok, _on_err, on_cancel = entry
+            if on_cancel is not None:
+                on_cancel()
+
+        def wait_for_done(self, timeout_ms: int = 5000) -> bool:
+            return self._pool.waitForDone(timeout_ms)
+
     class VeyraPerfOrb(QWidget):
         """Veyra-style circular ring gauge (ProPerfOrb) with neon glow."""
 
@@ -3270,6 +3761,7 @@ if HAS_QT:
             self.known = False
             self.value_text = "—"
             self.setFixedSize(max(size + 6, 56), size + 18)
+            self.setAccessibleName(f"{label} Telemetry Gauge")
 
         def set_state(self, fraction: float, value_text: str, known: bool = True, tip: str = ""):
             self.fraction = max(0.0, min(1.0, float(fraction)))
@@ -3991,49 +4483,79 @@ if HAS_QT:
         """One extra card in the multiview stage.
 
         The card's engine embeds its SDL window into ``host`` (a native
-        child window); the slim bar on top names the card and carries its
-        listen toggle and recording state.
+        child window); the bar on top names the card and carries its
+        input, audio state, listen toggle, recording progress, and any
+        per-tile error banner.
         """
 
         listenToggled = Signal(str, bool)
         volumeChanged = Signal(str, int)
+        volumeCommitted = Signal(str, int)
 
         def __init__(self, card: Dict[str, Optional[str]], parent=None, volume: int = 100):
             super().__init__(parent)
+            self.card = dict(card)
             self.pci = str(card.get("pci") or "")
+            self._display_name = card_display_name(card)
+            self._error_text = ""
             self.setObjectName("multiviewTile")
-            self.setStyleSheet(
-                "QFrame#multiviewTile {"
-                f" background-color: {ui_theme.VIDEO_BG};"
-                f" border: 1px solid {ui_theme.BORDER};"
-                f" border-radius: {ui_theme.SEGMENT_RADIUS_CSS}; }}"
-            )
+            self._apply_border_style(has_error=False)
             lay = QVBoxLayout(self)
             lay.setContentsMargins(1, 1, 1, 1)
             lay.setSpacing(0)
 
             bar = QWidget(self)
-            bar.setFixedHeight(30)
+            bar.setFixedHeight(32)
+            bar.setStyleSheet(
+                f"background-color: {ui_theme.SURFACE}; border-bottom: 1px solid {ui_theme.BORDER};"
+            )
             bar_lay = QHBoxLayout(bar)
-            bar_lay.setContentsMargins(10, 0, 4, 0)
+            bar_lay.setContentsMargins(10, 0, 6, 0)
             bar_lay.setSpacing(8)
-            self.lbl_name = QLabel(card_display_name(card), bar)
+
+            self.lbl_name = QLabel(self._display_name, bar)
             self.lbl_name.setStyleSheet(
                 f"color: {ui_theme.TEXT}; font-size: 11.5px; font-weight: 700;"
-                " letter-spacing: 0.4px;"
+                " letter-spacing: 0.4px; border: none;"
+            )
+            bound, driver = card_bound_state_label(card)
+            model_slug = str(card.get("model") or "")
+            full_name = (
+                card_profile.static_profile(model_slug).display_name
+                if model_slug
+                else self._display_name
+            )
+            self.lbl_name.setToolTip(
+                f"{full_name} ({self.pci or card.get('usb_port') or ''})\n"
+                f"Bound: {bound} · Driver: {driver}"
             )
             bar_lay.addWidget(self.lbl_name)
-            self.lbl_state = QLabel("Starting…", bar)
-            self.lbl_state.setStyleSheet(f"color: {ui_theme.TEXT_MUTED}; font-size: 11px;")
-            bar_lay.addWidget(self.lbl_state, 1)
+
+            init_input = f"{everlive_multi.input_label_for(card)} · Starting…"
+            self.lbl_input = QLabel(init_input, bar)
+            self.lbl_input.setStyleSheet(
+                f"color: {ui_theme.TEXT_MUTED}; font-size: 11px; border: none;"
+            )
+            self.lbl_state = self.lbl_input
+            bar_lay.addWidget(self.lbl_input, 1)
+
+            self.lbl_audio = QLabel("Muted", bar)
+            self.lbl_audio.setStyleSheet(
+                f"color: {ui_theme.TEXT_MUTED}; font-size: 11px; font-weight: 600; border: none;"
+            )
+            self.lbl_audio.setToolTip("Local listening muted (recording still captures card audio)")
+            bar_lay.addWidget(self.lbl_audio)
+
             self.lbl_rec = QLabel("", bar)
             self.lbl_rec.setStyleSheet(
-                f"color: {ui_theme.DANGER}; font-size: 11px; font-weight: 700;"
+                f"color: {ui_theme.DANGER}; font-size: 11px; font-weight: 700; border: none;"
             )
+            self.lbl_rec.setVisible(False)
             bar_lay.addWidget(self.lbl_rec)
+
             self.btn_listen = IconButton(
                 "mute",
-                "Listen to this card (its recording always has sound)",
+                f"Listen to {self._display_name} (its recording always has sound)",
                 bar,
                 checkable=True,
                 size=26,
@@ -4041,22 +4563,38 @@ if HAS_QT:
             )
             self.btn_listen.toggled.connect(self._on_listen)
             bar_lay.addWidget(self.btn_listen)
+
             # Local listening level only; the recording keeps the card's
             # own level (it reads the audio tap).
             self.slider_vol = QSlider(Qt.Horizontal, bar)
             self.slider_vol.setRange(0, 150)
-            self.slider_vol.setFixedWidth(96)
+            self.slider_vol.setFixedWidth(88)
             self.slider_vol.setValue(max(0, min(150, int(volume))))
             self.slider_vol.setToolTip(
-                "Listening volume for this card (recordings are not affected)"
+                f"Listening volume for {self._display_name} (recordings are not affected)"
             )
             self.slider_vol.valueChanged.connect(self._on_volume)
+            self.slider_vol.sliderReleased.connect(self._on_volume_released)
             bar_lay.addWidget(self.slider_vol)
+
             self.lbl_vol = QLabel(f"{self.slider_vol.value()}%", bar)
-            self.lbl_vol.setFixedWidth(38)
-            self.lbl_vol.setStyleSheet(f"color: {ui_theme.TEXT_MUTED}; font-size: 11px;")
+            self.lbl_vol.setFixedWidth(36)
+            self.lbl_vol.setStyleSheet(
+                f"color: {ui_theme.TEXT_MUTED}; font-size: 11px; border: none;"
+            )
             bar_lay.addWidget(self.lbl_vol)
             lay.addWidget(bar)
+
+            self.lbl_error = QLabel("", self)
+            self.lbl_error.setWordWrap(True)
+            self.lbl_error.setStyleSheet(
+                f"background-color: {ui_theme.DANGER_BG};"
+                f" color: {ui_theme.DANGER};"
+                f" border-bottom: 1px solid {ui_theme.DANGER_BORDER};"
+                " padding: 4px 10px; font-size: 11px; font-weight: 600;"
+            )
+            self.lbl_error.setVisible(False)
+            lay.addWidget(self.lbl_error)
 
             self.host = QWidget(self)
             self.host.setAttribute(Qt.WA_NativeWindow, True)
@@ -4065,6 +4603,19 @@ if HAS_QT:
             self.host.setStyleSheet(f"background-color: {ui_theme.VIDEO_BG};")
             lay.addWidget(self.host, 1)
             _ = self.host.winId()
+
+        def _apply_border_style(self, has_error: bool):
+            border_color = ui_theme.DANGER_BORDER if has_error else ui_theme.BORDER
+            self.setStyleSheet(
+                "QFrame#multiviewTile {"
+                f" background-color: {ui_theme.VIDEO_BG};"
+                f" border: 1px solid {border_color};"
+                f" border-radius: {ui_theme.SEGMENT_RADIUS_CSS}; }}"
+            )
+
+        @property
+        def error_text(self) -> str:
+            return self._error_text
 
         def host_winid(self) -> int:
             try:
@@ -4083,13 +4634,48 @@ if HAS_QT:
             if value > 0 and not self.btn_listen.isChecked():
                 self.btn_listen.setChecked(True)
 
+        def set_tile_state(
+            self,
+            *,
+            input_text: str,
+            audio_text: str = "",
+            audio_tone: str = "idle",
+            rec_text: str = "",
+            error_text: str = "",
+        ):
+            if self.lbl_input.text() != input_text:
+                self.lbl_input.setText(input_text)
+            if audio_text:
+                tone_color = {
+                    "active": ui_theme.MINT,
+                    "warn": ui_theme.WARN,
+                }.get(audio_tone, ui_theme.TEXT_MUTED)
+                if self.lbl_audio.text() != audio_text:
+                    self.lbl_audio.setText(audio_text)
+                self.lbl_audio.setStyleSheet(
+                    f"color: {tone_color}; font-size: 11px; font-weight: 600; border: none;"
+                )
+                self.lbl_audio.setToolTip(audio_text)
+            if self.lbl_rec.text() != rec_text:
+                self.lbl_rec.setText(rec_text)
+            self.lbl_rec.setVisible(bool(rec_text))
+
+            err = str(error_text or "").strip()
+            if err != self._error_text:
+                self._error_text = err
+                self.lbl_error.setText(f"⚠ {err}" if err else "")
+                self.lbl_error.setVisible(bool(err))
+                self._apply_border_style(has_error=bool(err))
+
+        def _on_volume_released(self):
+            self.volumeCommitted.emit(self.pci, int(self.slider_vol.value()))
+
         def set_state(self, text: str, rec: str = ""):
-            if self.lbl_state.text() != text:
-                self.lbl_state.setText(text)
-            if self.lbl_rec.text() != rec:
-                self.lbl_rec.setText(rec)
+            self.set_tile_state(input_text=text, rec_text=rec)
 
     class MainWindow(QMainWindow):
+        _serviceStatusReady = Signal(object)
+
         def __init__(
             self,
             streamer: GameStreamer,
@@ -4145,6 +4731,41 @@ if HAS_QT:
             self._handoff_tries = 0
             self.recorder = everlive_recorder.EverLiveRecorder()
             self._rec_was_active = False
+            self._card_errors: Dict[str, str] = {}
+            self._active_take_stamp: str = ""
+            self._primary_rec_error: str = ""
+            self._last_take_entries: List[Dict[str, object]] = []
+            self._mv_seen_rec_errors: Dict[str, str] = {}
+            self._card_refresh_tick: int = 0
+            self._audio_worker = _AudioControlWorker()
+            self._task_runner = TaskRunner(self)
+            self._onboarding_doctor_checks = None
+            self._onboarding_audio_ok = None
+            self._onboarding_obs_detected = None
+            self._onboarding_node_ok = None
+            self._onboarding_node_detail = ""
+            self._onboarding_record_ok = None
+            self._onboarding_record_detail = ""
+            self._onboarding_record_fix = ""
+            self._onboarding_dlg = None
+            self._active_error_recovery = None
+            self._service_refresh_inflight = False
+            self._serviceStatusReady.connect(self._apply_service_status)
+            self._pending_settings_save: Dict[str, object] = {}
+            self._settings_save_timer = QTimer(self)
+            self._settings_save_timer.setSingleShot(True)
+            self._settings_save_timer.setInterval(150)
+            self._settings_save_timer.timeout.connect(self._flush_pending_settings)
+            self._pending_ipc_vol: Optional[float] = None
+            self._ipc_vol_timer = QTimer(self)
+            self._ipc_vol_timer.setSingleShot(True)
+            self._ipc_vol_timer.setInterval(16)
+            self._ipc_vol_timer.timeout.connect(self._flush_ipc_volume)
+            self._pending_ipc_hdr: Optional[Tuple[bool, float]] = None
+            self._ipc_hdr_timer = QTimer(self)
+            self._ipc_hdr_timer.setSingleShot(True)
+            self._ipc_hdr_timer.setInterval(16)
+            self._ipc_hdr_timer.timeout.connect(self._flush_ipc_hdr)
             if streamer_mode:
                 self.saved_cfg["streamer_mode"] = True
             if not self.vfio_mode and self.saved_cfg.get("engine", "native") == "mpv":
@@ -4152,6 +4773,7 @@ if HAS_QT:
 
             self.init_ui()
             self._apply_card_profile()
+            self._refresh_onboarding_banner()
             self._refresh_service_config()
             self._refresh_service_status()
 
@@ -4286,15 +4908,8 @@ if HAS_QT:
                 or bool(getattr(self.streamer, "hw_info", {}).get("usb_port"))
             )
             if card_detected:
-                self._card_full_label = MODEL_NAMES.get(self.model, MODEL_NAMES[MODEL_GC573])
-                if self.model == MODEL_GC570D:
-                    self._card_short_label = "GC570D • DUO"
-                elif self.model == MODEL_HWSUHD:
-                    self._card_short_label = "HWS • 4K"
-                elif self.model == MODEL_GC553G2:
-                    self._card_short_label = "GC553G2 • ULTRA 2.1"
-                else:
-                    self._card_short_label = "GC573 • 4K"
+                self._card_full_label = MODEL_NAMES.get(self.model, self.card_profile.display_name)
+                self._card_short_label = self.card_profile.short_label or self._card_full_label
             else:
                 self._card_full_label = "NO CAPTURE CARD"
                 self._card_short_label = "NO CAPTURE CARD"
@@ -4317,9 +4932,9 @@ if HAS_QT:
                 )
             source_layout.addWidget(self.lbl_card_title, 0, Qt.AlignVCenter)
 
-            # Card selector: only when more than one supported card exists.
+            # Card selector: shown for single or multiple supported cards.
             self._capture_cards = detect_capture_cards(include_usb=True)
-            if len(self._capture_cards) > 1:
+            if len(self._capture_cards) >= 1:
                 current_pci = card_selection_id(self.streamer.hw_info)
                 self.combo_card = QComboBox()
                 self.combo_card.setObjectName("sourceInputCombo")
@@ -4337,18 +4952,29 @@ if HAS_QT:
                 self.combo_card.currentIndexChanged.connect(self.on_card_changed)
                 source_layout.addWidget(self.combo_card, 0, Qt.AlignVCenter)
 
-                # Multiview: every other card in its own tile on the stage.
-                self.btn_multiview = IconButton(
-                    "table-cells-large",
-                    "Multiview: show the other capture cards beside this one. "
-                    "Record then records every card.",
-                    checkable=True,
-                    size=ui_theme.CONTROL_H,
-                    icon_size=15,
-                )
-                self.btn_multiview.setChecked(bool(load_settings().get("multiview", False)))
-                self.btn_multiview.toggled.connect(self.on_multiview_toggled)
-                source_layout.addWidget(self.btn_multiview, 0, Qt.AlignVCenter)
+                self.btn_bind_card = QPushButton("Bind")
+                self.btn_bind_card.setObjectName("sourceBindBtn")
+                self.btn_bind_card.setFixedHeight(ui_theme.CONTROL_H)
+                self.btn_bind_card.setCursor(Qt.PointingHandCursor)
+                self.btn_bind_card.setAccessibleName("Bind Capture Card to VFIO")
+                self.btn_bind_card.setToolTip("Bind the detected PCIe capture card to vfio-pci.")
+                self.btn_bind_card.clicked.connect(self._bind_selected_card)
+                self.btn_bind_card.setVisible(False)
+                source_layout.addWidget(self.btn_bind_card, 0, Qt.AlignVCenter)
+
+                if len(self._capture_cards) > 1:
+                    # Multiview: every other card in its own tile on the stage.
+                    self.btn_multiview = IconButton(
+                        "table-cells-large",
+                        "Multiview: show the other capture cards beside this one. "
+                        "Record then records every card.",
+                        checkable=True,
+                        size=ui_theme.CONTROL_H,
+                        icon_size=15,
+                    )
+                    self.btn_multiview.setChecked(bool(load_settings().get("multiview", False)))
+                    self.btn_multiview.toggled.connect(self.on_multiview_toggled)
+                    source_layout.addWidget(self.btn_multiview, 0, Qt.AlignVCenter)
 
             # Built for every card; _apply_card_profile() shows it on the DUO.
             saved_input = load_settings().get("duo_input", 0)
@@ -4403,9 +5029,10 @@ if HAS_QT:
                 icon_size=16,
             )
             self.btn_studio.setObjectName("actionButton")
+            preload_lib = self.card_profile.preload_library or "userspace SHM"
             self.btn_studio.setToolTip(
                 "Runs the userspace engine headless and publishes native video & audio "
-                "to PipeWire, Userspace SHM (libgc570d-v4l2.so), and optional V4L2 for OBS/Discord."
+                f"to PipeWire, Userspace SHM ({preload_lib}), and optional V4L2 for OBS/Discord."
             )
             self.btn_studio.clicked.connect(self.toggle_studio)
             if not self.vfio_mode:
@@ -4547,7 +5174,81 @@ if HAS_QT:
             self.stage_grid.setContentsMargins(0, 0, 0, 0)
             self.stage_grid.setSpacing(0)
 
-            self.video_host = QWidget(self.stage_grid_host)
+            self.primary_tile_frame = QFrame(self.stage_grid_host)
+            self.primary_tile_frame.setObjectName("primaryTileFrame")
+            self.primary_tile_frame.setStyleSheet(
+                "QFrame#primaryTileFrame { background: transparent; border: none; }"
+            )
+            primary_tile_lay = QVBoxLayout(self.primary_tile_frame)
+            primary_tile_lay.setContentsMargins(0, 0, 0, 0)
+            primary_tile_lay.setSpacing(0)
+
+            self.primary_tile_bar = QWidget(self.primary_tile_frame)
+            self.primary_tile_bar.setFixedHeight(32)
+            self.primary_tile_bar.setStyleSheet(
+                f"background-color: {ui_theme.SURFACE}; border-bottom: 1px solid {ui_theme.BORDER};"
+            )
+            primary_bar_lay = QHBoxLayout(self.primary_tile_bar)
+            primary_bar_lay.setContentsMargins(10, 0, 10, 0)
+            primary_bar_lay.setSpacing(8)
+
+            self.lbl_primary_badge = QLabel("PRIMARY", self.primary_tile_bar)
+            self.lbl_primary_badge.setStyleSheet(
+                "background-color: #25334A;"
+                f" color: {ui_theme.BLUE_TEXT};"
+                " border-radius: 4px; padding: 1px 6px;"
+                " font-size: 10px; font-weight: 700; letter-spacing: 0.5px;"
+            )
+            self.lbl_primary_badge.setToolTip(
+                "Active Hub card — Inspector and bottom-bar controls affect this card"
+            )
+            primary_bar_lay.addWidget(self.lbl_primary_badge)
+
+            self.lbl_primary_tile_name = QLabel(
+                card_display_name(self.streamer.hw_info), self.primary_tile_bar
+            )
+            self.lbl_primary_tile_name.setStyleSheet(
+                f"color: {ui_theme.TEXT}; font-size: 11.5px; font-weight: 700;"
+                " letter-spacing: 0.4px; border: none;"
+            )
+            primary_bar_lay.addWidget(self.lbl_primary_tile_name)
+
+            self.lbl_primary_tile_input = QLabel("HDMI · Standby", self.primary_tile_bar)
+            self.lbl_primary_tile_input.setStyleSheet(
+                f"color: {ui_theme.TEXT_MUTED}; font-size: 11px; border: none;"
+            )
+            primary_bar_lay.addWidget(self.lbl_primary_tile_input, 1)
+
+            self.lbl_primary_tile_audio = QLabel("No Audio", self.primary_tile_bar)
+            self.lbl_primary_tile_audio.setStyleSheet(
+                f"color: {ui_theme.TEXT_MUTED}; font-size: 11px; font-weight: 600; border: none;"
+            )
+            primary_bar_lay.addWidget(self.lbl_primary_tile_audio)
+
+            self.lbl_primary_tile_rec = QLabel("", self.primary_tile_bar)
+            self.lbl_primary_tile_rec.setStyleSheet(
+                f"color: {ui_theme.DANGER}; font-size: 11px; font-weight: 700; border: none;"
+            )
+            self.lbl_primary_tile_rec.setVisible(False)
+            primary_bar_lay.addWidget(self.lbl_primary_tile_rec)
+
+            self.primary_tile_bar.setVisible(False)
+            primary_tile_lay.addWidget(self.primary_tile_bar)
+
+            self.lbl_primary_tile_error = QLabel("", self.primary_tile_frame)
+            self.lbl_primary_tile_error.setWordWrap(True)
+            self.lbl_primary_tile_error.setStyleSheet(
+                f"background-color: {ui_theme.DANGER_BG};"
+                f" color: {ui_theme.DANGER};"
+                f" border-bottom: 1px solid {ui_theme.DANGER_BORDER};"
+                " padding: 4px 10px; font-size: 11px; font-weight: 600;"
+            )
+            self.lbl_primary_tile_error.setVisible(False)
+            primary_tile_lay.addWidget(self.lbl_primary_tile_error)
+
+            self.video_host = QWidget(self.primary_tile_frame)
+            self.video_host.setAccessibleName("Capture Video Stage")
+            self.video_host.setAccessibleDescription("Live hardware capture video preview surface")
             self.video_host.setFocusPolicy(Qt.StrongFocus)
             self.video_host.setAttribute(Qt.WA_NativeWindow, True)
             self.video_host.setAttribute(Qt.WA_DontCreateNativeAncestors, True)
@@ -4559,7 +5260,7 @@ if HAS_QT:
             # SDL window and its native host are rectangular, so this raised
             # sibling covers the corner cut-outs instead of relying on the
             # frame's QSS radius to clip a child window.
-            self.video_corner_overlay = QWidget(self.stage_grid_host)
+            self.video_corner_overlay = QWidget(self.primary_tile_frame)
             self.video_corner_overlay.setObjectName("videoCornerOverlay")
             self.video_corner_overlay.setAttribute(Qt.WA_NativeWindow, True)
             self.video_corner_overlay.setAttribute(Qt.WA_DontCreateNativeAncestors, True)
@@ -4569,7 +5270,7 @@ if HAS_QT:
 
             # Webcam preview: a native sibling raised above video_host (and
             # the engine window inside it).
-            self.pip_host = PipPreview(self.stage_grid_host)
+            self.pip_host = PipPreview(self.primary_tile_frame)
             # The preview is display-only; never let it steal OSD clicks.
             self.pip_host.setAttribute(Qt.WA_TransparentForMouseEvents, True)
             self.pip_host.hide()
@@ -4607,7 +5308,8 @@ if HAS_QT:
             self.btn_remote_takeback.clicked.connect(self._remote_dock)
             remote_lay.addWidget(self.btn_remote_takeback)
 
-            self.stage_grid.addWidget(self.video_host, 0, 0)
+            primary_tile_lay.addWidget(self.video_host, 1)
+            self.stage_grid.addWidget(self.primary_tile_frame, 0, 0)
             stage_frame_layout.addWidget(self.stage_grid_host, 1)
 
             # Force creation of the native X11 window handle early
@@ -4615,6 +5317,184 @@ if HAS_QT:
 
             # The audio transport moved into the full-width bottom bar, so the
             # video card is now a clean, uninterrupted stage.
+            self.onboarding_banner = QFrame()
+            self.onboarding_banner.setObjectName("onboardingBanner")
+            ob_lay = QHBoxLayout(self.onboarding_banner)
+            ob_lay.setContentsMargins(16, 12, 16, 12)
+            ob_lay.setSpacing(16)
+            ob_text = QVBoxLayout()
+            ob_text.setContentsMargins(0, 0, 0, 0)
+            ob_text.setSpacing(4)
+
+            ob_head = QHBoxLayout()
+            ob_head.setContentsMargins(0, 0, 0, 0)
+            ob_head.setSpacing(8)
+            self.lbl_onboarding_badge = StatusChip("First-Run", "accent", height=22)
+            ob_head.addWidget(self.lbl_onboarding_badge, 0, Qt.AlignVCenter)
+            self.lbl_onboarding_title = QLabel("First-Run Setup")
+            self.lbl_onboarding_title.setObjectName("onboardingTitle")
+            ob_head.addWidget(self.lbl_onboarding_title, 0, Qt.AlignVCenter)
+            ob_head.addStretch(1)
+            ob_text.addLayout(ob_head)
+
+            self.lbl_onboarding_summary = QLabel("")
+            self.lbl_onboarding_summary.setObjectName("onboardingSummary")
+            self.lbl_onboarding_summary.setWordWrap(True)
+            ob_text.addWidget(self.lbl_onboarding_summary)
+
+            self.lbl_onboarding_steps = QLabel("")
+            self.lbl_onboarding_steps.setObjectName("onboardingSteps")
+            self.lbl_onboarding_steps.setWordWrap(True)
+            ob_text.addWidget(self.lbl_onboarding_steps)
+            ob_lay.addLayout(ob_text, 1)
+
+            ob_actions = QHBoxLayout()
+            ob_actions.setContentsMargins(0, 0, 0, 0)
+            ob_actions.setSpacing(8)
+            self.btn_onboarding_action = QPushButton("Setup Wizard")
+            self.btn_onboarding_action.setObjectName("btnPrimary")
+            self.btn_onboarding_action.setFixedHeight(ui_theme.BUTTON_H)
+            self.btn_onboarding_action.setCursor(Qt.PointingHandCursor)
+            self.btn_onboarding_action.setToolTip("Open the guided First-Run Setup Wizard.")
+            self.btn_onboarding_action.clicked.connect(self._on_onboarding_banner_action)
+            ob_actions.addWidget(self.btn_onboarding_action)
+
+            self.btn_onboarding_checklist = QPushButton("Checklist")
+            self.btn_onboarding_checklist.setObjectName("btnGhost")
+            self.btn_onboarding_checklist.setFixedHeight(ui_theme.BUTTON_H)
+            self.btn_onboarding_checklist.setCursor(Qt.PointingHandCursor)
+            self.btn_onboarding_checklist.setToolTip("Open the 6-step First-Run Checklist.")
+            self.btn_onboarding_checklist.clicked.connect(self._open_onboarding_dialog)
+            self.btn_onboarding_checklist.setVisible(False)
+            ob_actions.addWidget(self.btn_onboarding_checklist)
+
+            self.btn_onboarding_doctor = QPushButton("Run Diagnostics")
+            self.btn_onboarding_doctor.setObjectName("btnGhost")
+            self.btn_onboarding_doctor.setFixedHeight(ui_theme.BUTTON_H)
+            self.btn_onboarding_doctor.setCursor(Qt.PointingHandCursor)
+            self.btn_onboarding_doctor.setToolTip(
+                "Run everlive-ctl doctor to inspect hardware, permissions, and paths."
+            )
+            self.btn_onboarding_doctor.clicked.connect(self._run_doctor_diagnostics)
+            ob_actions.addWidget(self.btn_onboarding_doctor)
+
+            self.btn_onboarding_dismiss = QPushButton("Dismiss")
+            self.btn_onboarding_dismiss.setObjectName("btnGhost")
+            self.btn_onboarding_dismiss.setFixedHeight(ui_theme.BUTTON_H)
+            self.btn_onboarding_dismiss.setCursor(Qt.PointingHandCursor)
+            self.btn_onboarding_dismiss.setToolTip(
+                "Hide this banner when no critical setup steps remain."
+            )
+            self.btn_onboarding_dismiss.clicked.connect(self._dismiss_onboarding_banner)
+            ob_actions.addWidget(self.btn_onboarding_dismiss)
+            ob_lay.addLayout(ob_actions, 0)
+            ob_lay.setAlignment(ob_actions, Qt.AlignVCenter)
+
+            self._sync_onboarding_banner_buttons()
+            self.onboarding_banner.setVisible(False)
+            stage_col.addWidget(self.onboarding_banner, 0)
+
+            # Inline error recovery & expandable log panel (replaces "see streamer.log")
+            self.error_panel = QFrame()
+            self.error_panel.setObjectName("errorRecoveryPanel")
+            err_lay = QVBoxLayout(self.error_panel)
+            err_lay.setContentsMargins(16, 12, 16, 12)
+            err_lay.setSpacing(8)
+
+            err_head = QHBoxLayout()
+            err_head.setContentsMargins(0, 0, 0, 0)
+            err_head.setSpacing(8)
+            self.lbl_error_badge = StatusChip("Error", "danger", height=22)
+            err_head.addWidget(self.lbl_error_badge, 0, Qt.AlignVCenter)
+            self.lbl_error_title = QLabel("Capture Error")
+            self.lbl_error_title.setObjectName("errorPanelTitle")
+            err_head.addWidget(self.lbl_error_title, 0, Qt.AlignVCenter)
+            err_head.addStretch(1)
+            err_lay.addLayout(err_head)
+
+            self.lbl_error_summary = QLabel("")
+            self.lbl_error_summary.setObjectName("errorPanelSummary")
+            self.lbl_error_summary.setWordWrap(True)
+            err_lay.addWidget(self.lbl_error_summary)
+
+            self.lbl_error_fix_note = QLabel("")
+            self.lbl_error_fix_note.setObjectName("hintText")
+            self.lbl_error_fix_note.setWordWrap(True)
+            self.lbl_error_fix_note.setVisible(False)
+            err_lay.addWidget(self.lbl_error_fix_note)
+
+            self.error_cmd_row = QWidget(self.error_panel)
+            cmd_lay = QHBoxLayout(self.error_cmd_row)
+            cmd_lay.setContentsMargins(0, 0, 0, 0)
+            cmd_lay.setSpacing(8)
+            self.lbl_error_fix_cmd = QLabel("")
+            self.lbl_error_fix_cmd.setObjectName("onboardingCommand")
+            self.lbl_error_fix_cmd.setWordWrap(True)
+            self.lbl_error_fix_cmd.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            cmd_lay.addWidget(self.lbl_error_fix_cmd, 1)
+            self.btn_error_copy_fix = QPushButton("Copy Command")
+            self.btn_error_copy_fix.setObjectName("btnGhost")
+            self.btn_error_copy_fix.setFixedHeight(ui_theme.BUTTON_H)
+            self.btn_error_copy_fix.setCursor(Qt.PointingHandCursor)
+            self.btn_error_copy_fix.clicked.connect(self._copy_error_fix_command)
+            cmd_lay.addWidget(self.btn_error_copy_fix, 0)
+            self.error_cmd_row.setVisible(False)
+            err_lay.addWidget(self.error_cmd_row)
+
+            err_actions = QHBoxLayout()
+            err_actions.setContentsMargins(0, 0, 0, 0)
+            err_actions.setSpacing(8)
+            self.btn_error_primary = QPushButton("Retry")
+            self.btn_error_primary.setObjectName("btnPrimary")
+            self.btn_error_primary.setFixedHeight(ui_theme.BUTTON_H)
+            self.btn_error_primary.setCursor(Qt.PointingHandCursor)
+            self.btn_error_primary.clicked.connect(self._on_error_panel_primary_action)
+            err_actions.addWidget(self.btn_error_primary)
+
+            self.btn_error_toggle_log = QPushButton("Show Log (20 lines)")
+            self.btn_error_toggle_log.setObjectName("btnGhost")
+            self.btn_error_toggle_log.setFixedHeight(ui_theme.BUTTON_H)
+            self.btn_error_toggle_log.setCheckable(True)
+            self.btn_error_toggle_log.setCursor(Qt.PointingHandCursor)
+            self.btn_error_toggle_log.toggled.connect(self._on_error_log_toggled)
+            err_actions.addWidget(self.btn_error_toggle_log)
+
+            self.btn_error_doctor = QPushButton("Run Diagnostics")
+            self.btn_error_doctor.setObjectName("btnGhost")
+            self.btn_error_doctor.setFixedHeight(ui_theme.BUTTON_H)
+            self.btn_error_doctor.setCursor(Qt.PointingHandCursor)
+            self.btn_error_doctor.clicked.connect(self._run_doctor_diagnostics)
+            err_actions.addWidget(self.btn_error_doctor)
+
+            self.btn_error_copy_diag = QPushButton("Copy Diagnostics")
+            self.btn_error_copy_diag.setObjectName("btnGhost")
+            self.btn_error_copy_diag.setFixedHeight(ui_theme.BUTTON_H)
+            self.btn_error_copy_diag.setCursor(Qt.PointingHandCursor)
+            self.btn_error_copy_diag.setToolTip(
+                "Copy everlive-ctl doctor output, versions, paths, and recent log lines."
+            )
+            self.btn_error_copy_diag.clicked.connect(self._copy_full_diagnostics)
+            err_actions.addWidget(self.btn_error_copy_diag)
+
+            err_actions.addStretch(1)
+            self.btn_error_dismiss = QPushButton("Dismiss")
+            self.btn_error_dismiss.setObjectName("btnGhost")
+            self.btn_error_dismiss.setFixedHeight(ui_theme.BUTTON_H)
+            self.btn_error_dismiss.setCursor(Qt.PointingHandCursor)
+            self.btn_error_dismiss.clicked.connect(self._clear_error_panel)
+            err_actions.addWidget(self.btn_error_dismiss)
+            err_lay.addLayout(err_actions)
+
+            self.error_log_view = QTextEdit(self.error_panel)
+            self.error_log_view.setObjectName("errorLogView")
+            self.error_log_view.setReadOnly(True)
+            self.error_log_view.setFixedHeight(170)
+            self.error_log_view.setVisible(False)
+            err_lay.addWidget(self.error_log_view)
+
+            self.error_panel.setVisible(False)
+            stage_col.addWidget(self.error_panel, 0)
+
             stage_col.addWidget(self.video_stage_frame, 1)
 
             # =============================================================
@@ -4671,7 +5551,7 @@ if HAS_QT:
             self.lbl_kv_color.setObjectName("kvKey")
             self.lbl_kv_pclk = QLabel(f"EDID: {self._edid_profile_label()}")
             self.lbl_kv_pclk.setObjectName("kvKey")
-            self.lbl_kv_route = QLabel("SHM (/dev/video63)")
+            self.lbl_kv_route = QLabel(f"SHM ({self._preload_node()})")
             self.lbl_kv_route.setObjectName("kvKey")
             s1_sub.addWidget(self.lbl_kv_color, 0, 0)
             s1_sub.addWidget(self.lbl_kv_pclk, 0, 1)
@@ -4865,9 +5745,10 @@ if HAS_QT:
                 return row
 
             self.inspector_tabbar = SegmentedControl(
-                [("Video && Audio", 0), ("Capture", 1), ("System", 2)],
+                [("Video", 0), ("Capture", 1), ("Integrations", 2), ("System", 3)],
                 button_height=36,
                 object_name="inspectorTabbar",
+                equal_widths=False,
             )
             self.inspector_tabbar.setFixedHeight(ui_theme.CONTROL_H)
             dock_layout.addWidget(self.inspector_tabbar)
@@ -4878,12 +5759,14 @@ if HAS_QT:
 
             tab_video, lay_video = _make_tab_page()
             tab_rec, lay_rec = _make_tab_page()
+            tab_integrations, lay_integrations = _make_tab_page()
             tab_app, lay_app = _make_tab_page()
 
             self.inspector_tabs.addWidget(tab_video)
             self.inspector_tabs.addWidget(tab_rec)
+            self.inspector_tabs.addWidget(tab_integrations)
             self.inspector_tabs.addWidget(tab_app)
-            self.inspector_tabbar.currentIndexChanged.connect(self.inspector_tabs.setCurrentIndex)
+            self.inspector_tabbar.currentIndexChanged.connect(self._on_inspector_tab_changed)
             # --- Pinned EDID & Handshake footer (always visible) ---
             card_edid, grid_edid = _section("EDID & HANDSHAKE", "#38BDF8")
             card_edid.setObjectName("edidCard")
@@ -5051,6 +5934,10 @@ if HAS_QT:
             self.spin_hdr_exposure.valueChanged.connect(self.on_hdr_exposure_changed)
 
             self.slider_hdr_exposure = QSlider(Qt.Horizontal)
+            self.slider_hdr_exposure.setAccessibleName("HDR Exposure")
+            self.slider_hdr_exposure.setAccessibleDescription(
+                "Adjust HDR to SDR exposure compensation in EV"
+            )
             self.slider_hdr_exposure.setRange(-20, 20)
             self.slider_hdr_exposure.setValue(int(round(self.spin_hdr_exposure.value() * 10)))
             self.slider_hdr_exposure.setEnabled(self.chk_hdr.isChecked())
@@ -5100,6 +5987,7 @@ if HAS_QT:
                 self.lbl_hdr_exposure.setText(f"{value:+.1f} EV")
 
             self.slider_hdr_exposure.valueChanged.connect(_on_exposure_slider)
+            self.slider_hdr_exposure.sliderReleased.connect(self._on_hdr_slider_released)
             self.spin_hdr_exposure.valueChanged.connect(_on_exposure_value)
             grid_video.addWidget(exposure_box, 4, 0, 1, 2)
             self._hdr_exposure_box = exposure_box
@@ -5193,6 +6081,10 @@ if HAS_QT:
             h_flow.setContentsMargins(0, 0, 0, 0)
             h_flow.setSpacing(8)
             self.slider_flow = QSlider(Qt.Horizontal)
+            self.slider_flow.setAccessibleName("Frame Generation Flow Scale")
+            self.slider_flow.setAccessibleDescription(
+                "Adjust optical flow resolution scale percentage"
+            )
             self.slider_flow.setMinimumHeight(20)
             self.slider_flow.setRange(50, 100)
             self.slider_flow.setValue(
@@ -5200,7 +6092,7 @@ if HAS_QT:
             )
             self.slider_flow.setToolTip("LSFGVK_FLOW_SCALE: 50% to 100%.")
             self.slider_flow.valueChanged.connect(self.on_flow_scale_changed)
-            self.slider_flow.sliderReleased.connect(lambda: save_settings(self._framegen_config()))
+            self.slider_flow.sliderReleased.connect(self._on_flow_slider_released)
             h_flow.addWidget(self.slider_flow, 1)
 
             self.lbl_flow = QLabel(f"{self.slider_flow.value()}%")
@@ -5542,6 +6434,37 @@ if HAS_QT:
 
             grid_rec.addWidget(_stacked_field("Output Folder", rec_dir_box), 5, 0, 1, 2)
 
+            self.rec_progress_frame = QFrame()
+            self.rec_progress_frame.setStyleSheet(
+                f"QFrame {{ background-color: {ui_theme.SURFACE_SUNKEN};"
+                f" border: 1px solid {ui_theme.BORDER}; border-radius: 8px; }}"
+            )
+            rec_prog_lay = QVBoxLayout(self.rec_progress_frame)
+            rec_prog_lay.setContentsMargins(10, 8, 10, 8)
+            rec_prog_lay.setSpacing(6)
+            self.lbl_rec_take = QLabel("")
+            self.lbl_rec_take.setStyleSheet(
+                f"color: {ui_theme.TEXT_MUTED}; font-family: {ui_theme.MONO_STACK};"
+                " font-size: 11px; font-weight: 600; border: none;"
+            )
+            rec_prog_lay.addWidget(self.lbl_rec_take)
+            self.lbl_rec_cards = QLabel("")
+            self.lbl_rec_cards.setWordWrap(True)
+            self.lbl_rec_cards.setStyleSheet(
+                f"color: {ui_theme.TEXT}; font-family: {ui_theme.MONO_STACK};"
+                " font-size: 11.5px; border: none;"
+            )
+            rec_prog_lay.addWidget(self.lbl_rec_cards)
+            self.btn_rec_stop_all = QPushButton("Stop All Recordings")
+            self.btn_rec_stop_all.setObjectName("btnLaunchStop")
+            self.btn_rec_stop_all.setFixedHeight(ui_theme.BUTTON_H)
+            self.btn_rec_stop_all.setCursor(Qt.PointingHandCursor)
+            self.btn_rec_stop_all.clicked.connect(self.stop_recording)
+            self.btn_rec_stop_all.setVisible(False)
+            rec_prog_lay.addWidget(self.btn_rec_stop_all)
+            self.rec_progress_frame.setVisible(False)
+            grid_rec.addWidget(self.rec_progress_frame, 6, 0, 1, 2)
+
             lay_rec.addWidget(card_rec)
 
             # --- Picture-in-Picture (PiP) Overlay Card ---
@@ -5668,9 +6591,123 @@ if HAS_QT:
 
             lay_rec.addWidget(card_cam_ctrl)
             self._refresh_camera_controls()
+            lay_rec.addStretch(1)
 
-            # --- OBS & Capture Routing Card ---
-            card_obs, grid_obs = _section("OBS & CAPTURE ROUTING", "#5ED4B2")
+            # =============================================================
+            # INTEGRATIONS TAB: OBS, VIRTUAL CAMERA, PRELOAD & AUDIO ROUTING
+            # =============================================================
+            self.btn_int_refresh = IconButton(
+                "rotate",
+                "Re-check OBS, virtual camera, preload and audio routing status",
+                size=24,
+                icon_size=12,
+            )
+            self.btn_int_refresh.clicked.connect(
+                lambda: self._refresh_integrations_view(probe_audio=True)
+            )
+            card_int_status, grid_int_status = _section(
+                "INTEGRATIONS STATUS", "#5ED4B2", self.btn_int_refresh
+            )
+            grid_int_status.setColumnStretch(0, 1)
+            self._integration_rows = {}
+            for row_idx, (key, title) in enumerate(
+                (
+                    ("obs", "OBS Studio"),
+                    ("preload", "Preload Camera"),
+                    ("loopback", "V4L2 Loopback"),
+                    ("audio_tap", "Audio Routing"),
+                )
+            ):
+                int_row = QFrame()
+                int_row.setObjectName("integrationRow")
+                int_lay = QHBoxLayout(int_row)
+                int_lay.setContentsMargins(10, 8, 10, 8)
+                int_lay.setSpacing(8)
+
+                text_col = QVBoxLayout()
+                text_col.setContentsMargins(0, 0, 0, 0)
+                text_col.setSpacing(2)
+                lbl_name = QLabel(title)
+                lbl_name.setObjectName("integrationName")
+                lbl_detail = QLabel("Checking…")
+                lbl_detail.setObjectName("hintText")
+                lbl_detail.setWordWrap(True)
+                text_col.addWidget(lbl_name)
+                text_col.addWidget(lbl_detail)
+                int_lay.addLayout(text_col, 1)
+
+                chip = StatusChip("Checking", "idle", height=24)
+                int_lay.addWidget(chip, 0, Qt.AlignVCenter)
+                grid_int_status.addWidget(int_row, row_idx, 0)
+                self._integration_rows[key] = (lbl_detail, chip)
+            lay_integrations.addWidget(card_int_status)
+
+            # --- OBS Studio Setup Card ---
+            card_obs_setup, grid_obs_setup = _section("OBS STUDIO SETUP", "#38BDF8")
+            grid_obs_setup.setColumnStretch(0, 1)
+
+            self.lbl_obs_detected = _hint("Checking OBS installation…")
+            grid_obs_setup.addWidget(self.lbl_obs_detected, 0, 0)
+
+            self.lbl_obs_path_preload_title = QLabel("1. Preload Virtual Camera")
+            self.lbl_obs_path_preload_title.setObjectName("pathTitle")
+            self.lbl_obs_path_preload_title.setWordWrap(True)
+            grid_obs_setup.addWidget(self.lbl_obs_path_preload_title, 1, 0)
+
+            self.lbl_obs_path_preload_desc = _hint("")
+            grid_obs_setup.addWidget(self.lbl_obs_path_preload_desc, 2, 0)
+
+            self.lbl_obs_path_loopback_title = QLabel("2. V4L2 Loopback")
+            self.lbl_obs_path_loopback_title.setObjectName("pathTitle")
+            self.lbl_obs_path_loopback_title.setWordWrap(True)
+            grid_obs_setup.addWidget(self.lbl_obs_path_loopback_title, 3, 0)
+
+            self.lbl_obs_path_loopback_desc = _hint("")
+            grid_obs_setup.addWidget(self.lbl_obs_path_loopback_desc, 4, 0)
+
+            self.txt_obs_snippet = QTextEdit()
+            self.txt_obs_snippet.setObjectName("setupSnippet")
+            self.txt_obs_snippet.setReadOnly(True)
+            self.txt_obs_snippet.setLineWrapMode(QTextEdit.NoWrap)
+            self.txt_obs_snippet.setFixedHeight(104)
+            grid_obs_setup.addWidget(self.txt_obs_snippet, 5, 0)
+
+            self.btn_copy_obs_snippet = QPushButton("Copy OBS Setup Snippet")
+            self.btn_copy_obs_snippet.setObjectName("btnGhost")
+            self.btn_copy_obs_snippet.setCursor(Qt.PointingHandCursor)
+            self.btn_copy_obs_snippet.setFixedHeight(ui_theme.BUTTON_H)
+            self.btn_copy_obs_snippet.clicked.connect(self._copy_obs_snippet)
+            grid_obs_setup.addWidget(self.btn_copy_obs_snippet, 6, 0)
+
+            obs_links_row = QHBoxLayout()
+            obs_links_row.setContentsMargins(0, 0, 0, 0)
+            obs_links_row.setSpacing(6)
+            self.btn_obs_guide = QPushButton("docs/OBS.md")
+            self.btn_obs_guide.setObjectName("btnGhost")
+            self.btn_obs_guide.setCursor(Qt.PointingHandCursor)
+            self.btn_obs_guide.setFixedHeight(ui_theme.BUTTON_H)
+            self.btn_obs_guide.setToolTip("Open docs/OBS.md for full OBS and PiP workflows.")
+            self.btn_obs_guide.clicked.connect(
+                lambda: QDesktopServices.openUrl(QUrl(app_integrations.OBS_GUIDE_URL))
+            )
+            obs_links_row.addWidget(self.btn_obs_guide, 1)
+
+            self.btn_obs_troubleshooting = QPushButton("Troubleshooting")
+            self.btn_obs_troubleshooting.setObjectName("btnGhost")
+            self.btn_obs_troubleshooting.setCursor(Qt.PointingHandCursor)
+            self.btn_obs_troubleshooting.setFixedHeight(ui_theme.BUTTON_H)
+            self.btn_obs_troubleshooting.setToolTip(
+                "Open docs/TROUBLESHOOTING.md (OBS black screen & preload troubleshooting)."
+            )
+            self.btn_obs_troubleshooting.clicked.connect(
+                lambda: QDesktopServices.openUrl(QUrl(app_integrations.OBS_TROUBLESHOOTING_URL))
+            )
+            obs_links_row.addWidget(self.btn_obs_troubleshooting, 1)
+            grid_obs_setup.addLayout(obs_links_row, 7, 0)
+            lay_integrations.addWidget(card_obs_setup)
+
+            # --- Virtual Camera & Audio Routing Card ---
+            card_obs, grid_obs = _section("VIRTUAL CAMERA & AUDIO ROUTING", "#5ED4B2")
             grid_obs.setColumnStretch(0, 1)
 
             self.chk_audio_tap = QCheckBox("Virtual Audio Track (PipeWire)")
@@ -5680,36 +6717,19 @@ if HAS_QT:
                 "'Monitor of EverLive Capture Audio' as its own audio source."
             )
             self.chk_audio_tap.setChecked(bool(self.saved_cfg.get("audio_tap", False)))
-            self.chk_audio_tap.toggled.connect(lambda val: save_settings({"audio_tap": val}))
+            self.chk_audio_tap.toggled.connect(self._on_audio_tap_toggled)
             if not self.vfio_mode:
                 self.chk_audio_tap.setChecked(False)
                 self.chk_audio_tap.setEnabled(False)
             grid_obs.addWidget(_toggle(self.chk_audio_tap), 0, 0)
 
-            has_loopback_node = os.path.exists(V4L2_DEFAULT_DEVICE)
+            v4l2_nodes = tuple(getattr(self.card_profile, "v4l2_nodes", ()) or ())
+            has_loopback_node = bool(v4l2_nodes) and any(os.path.exists(n) for n in v4l2_nodes)
             self.chk_v4l2 = QCheckBox("Legacy V4L2 Loopback")
             self.chk_v4l2.setChecked(
                 bool(self.saved_cfg.get("v4l2_loopback", False) and has_loopback_node)
             )
             self.chk_v4l2.toggled.connect(self.on_v4l2_toggled)
-            if self.vfio_mode:
-                if has_loopback_node:
-                    self.chk_v4l2.setToolTip(
-                        "Optional system-wide v4l2loopback node (/dev/video10) for OBS/Discord/browsers. "
-                        "Module-free PipeWire & SHM (libgc573-v4l2.so) are always active."
-                    )
-                else:
-                    self.chk_v4l2.setEnabled(False)
-                    self.chk_v4l2.setToolTip(
-                        f"{V4L2_DEFAULT_DEVICE} is not loaded (module-free mode). "
-                        "Use PipeWire capture or LD_PRELOAD=libgc573-v4l2.so for OBS/Discord."
-                    )
-            else:
-                self.chk_v4l2.setChecked(False)
-                self.chk_v4l2.setEnabled(False)
-                self.chk_v4l2.setToolTip(
-                    "Virtual camera output requires the userspace VFIO engine."
-                )
             row_v4l2 = _toggle(self.chk_v4l2)
             v4l2_row = QHBoxLayout()
             v4l2_row.setContentsMargins(0, 0, 0, 0)
@@ -5724,19 +6744,45 @@ if HAS_QT:
             )
             v4l2_row.addWidget(lbl_v4l2_obsolete, 0, Qt.AlignVCenter)
             grid_obs.addLayout(v4l2_row, 1, 0)
-            note = QLabel()
-            note.setObjectName("hintText")
-            note.setWordWrap(True)
-            note.setText(
-                "GC553G2 exposes a native USB UVC camera — add its "
-                "/dev/videoX device directly in OBS / Discord (no "
-                "v4l2loopback or LD_PRELOAD needed)."
-                if self.uvc_mode
-                else "PipeWire video & DMA-BUF Zero-Copy are always active without kernel modules."
+
+            self.lbl_routing_note = _hint("")
+            grid_obs.addWidget(self.lbl_routing_note, 2, 0)
+            lay_integrations.addWidget(card_obs)
+
+            # --- Preload App Launchers Card ---
+            card_camera, grid_camera = _section("PRELOAD APP LAUNCHERS", "#5ED4B2")
+            grid_camera.setColumnStretch(0, 1)
+            self._card_preload_launchers = card_camera
+
+            self.lbl_preload_launcher_summary = _hint(
+                "Create separate per-app launchers for OBS, Discord and "
+                "browsers, or run the installer with --with-preload. Each "
+                "shortcut sets LD_PRELOAD for one process; session-wide "
+                "LD_PRELOAD is never used."
             )
-            grid_obs.addWidget(note, 2, 0)
-            lay_rec.addWidget(card_obs)
-            lay_rec.addStretch(1)
+            grid_camera.addWidget(self.lbl_preload_launcher_summary, 0, 0)
+
+            self.btn_obs_quick_shortcut = QPushButton("Create OBS Shortcut")
+            self.btn_obs_quick_shortcut.setObjectName("btnGhost")
+            self.btn_obs_quick_shortcut.setCursor(Qt.PointingHandCursor)
+            self.btn_obs_quick_shortcut.setFixedHeight(ui_theme.BUTTON_H)
+            self.btn_obs_quick_shortcut.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            self.btn_obs_quick_shortcut.clicked.connect(self._create_obs_shortcut)
+            grid_camera.addWidget(self.btn_obs_quick_shortcut, 1, 0)
+
+            self.btn_app_shortcuts = QPushButton("Manage App Shortcuts…")
+            self.btn_app_shortcuts.setObjectName("btnGhost")
+            self.btn_app_shortcuts.setCursor(Qt.PointingHandCursor)
+            self.btn_app_shortcuts.setFixedHeight(ui_theme.BUTTON_H)
+            self.btn_app_shortcuts.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            self.btn_app_shortcuts.setToolTip(
+                "Create reversible OBS/Discord/browser launchers that use the "
+                "module-free virtual camera."
+            )
+            self.btn_app_shortcuts.clicked.connect(self._open_app_shortcuts)
+            grid_camera.addWidget(self.btn_app_shortcuts, 2, 0)
+            lay_integrations.addWidget(card_camera)
+            lay_integrations.addStretch(1)
 
             # =============================================================
             # SYSTEM TAB: HARDWARE, APP BEHAVIOR & KEYBOARD SHORTCUTS
@@ -5836,6 +6882,14 @@ if HAS_QT:
                 )
                 self.btn_gc553_60.clicked.connect(self._on_gc553_restore_60hz)
                 btn_uvc_row.addWidget(self.btn_gc553_60)
+
+                self.btn_gc553_cancel = QPushButton("Cancel")
+                self.btn_gc553_cancel.setObjectName("btnGhost")
+                self.btn_gc553_cancel.setFixedHeight(ui_theme.BUTTON_H)
+                self.btn_gc553_cancel.setVisible(False)
+                self.btn_gc553_cancel.setToolTip("Cancel pending GC553G2 USB/AT operation.")
+                self.btn_gc553_cancel.clicked.connect(self._cancel_gc553_task)
+                btn_uvc_row.addWidget(self.btn_gc553_cancel)
                 grid_uvc.addLayout(btn_uvc_row, 1, 0, 1, 2)
 
                 self.combo_gc553_preset = _shrinkable(QComboBox())
@@ -5912,6 +6966,16 @@ if HAS_QT:
             self.chk_tray.toggled.connect(lambda val: save_settings({"minimize_to_tray": val}))
             grid_app.addWidget(_toggle(self.chk_tray), 3, 0)
 
+            self.chk_reduced_motion = QCheckBox("Reduced Motion")
+            self.chk_reduced_motion.setToolTip(
+                "Disable animated transitions on switches and overlays."
+            )
+            rm_enabled = bool(self.saved_cfg.get("reduced_motion", False))
+            self.chk_reduced_motion.setChecked(rm_enabled)
+            ToggleSwitch.set_global_reduced_motion(rm_enabled)
+            self.chk_reduced_motion.toggled.connect(self._on_reduced_motion_toggled)
+            grid_app.addWidget(_toggle(self.chk_reduced_motion), 4, 0)
+
             if self.vfio_mode:
                 self.chk_fullscreen.setToolTip(
                     "Starts in Cinema Fullscreen (embedded) or SDL Fullscreen (pop-out). "
@@ -5923,33 +6987,6 @@ if HAS_QT:
                     "mouse cursor in the game window (Tab/'o' toggles at runtime)."
                 )
             lay_app.addWidget(card_app)
-
-            # --- Reversible per-app LD_PRELOAD camera shortcuts -----------
-            card_camera, grid_camera = _section("APP CAMERA SHORTCUTS", "#5ED4B2")
-            grid_camera.setColumnStretch(0, 1)
-
-            self.app_camera_note = _hint(
-                "Create separate per-app launchers for OBS, Discord and "
-                "browsers, or run the installer with --with-preload. Each "
-                "shortcut sets LD_PRELOAD for one process; session-wide "
-                "LD_PRELOAD is never used."
-            )
-            grid_camera.addWidget(self.app_camera_note, 0, 0)
-
-            self.btn_app_shortcuts = QPushButton("App Camera Shortcuts…")
-            self.btn_app_shortcuts.setObjectName("btnGhost")
-            self.btn_app_shortcuts.setCursor(Qt.PointingHandCursor)
-            self.btn_app_shortcuts.setFixedHeight(ui_theme.BUTTON_H)
-            self.btn_app_shortcuts.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-            self.btn_app_shortcuts.setToolTip(
-                "Create reversible OBS/Discord/browser launchers that use the "
-                "module-free virtual camera."
-            )
-            self.btn_app_shortcuts.clicked.connect(self._open_app_shortcuts)
-            grid_camera.addWidget(self.btn_app_shortcuts, 1, 0)
-            if self.uvc_mode:
-                card_camera.setVisible(False)
-            lay_app.addWidget(card_camera)
 
             # --- Background capture service ---------------------------------
             card_integrations, grid_int = _section("BACKGROUND SERVICE", "#5ED4B2")
@@ -6064,6 +7101,16 @@ if HAS_QT:
             )
             self.btn_run_doctor.clicked.connect(self._run_doctor_diagnostics)
             grid_diag.addWidget(self.btn_run_doctor, 2, 0)
+
+            self.btn_setup_wizard = QPushButton("Setup Wizard")
+            self.btn_setup_wizard.setObjectName("btnGhost")
+            self.btn_setup_wizard.setFixedHeight(ui_theme.BUTTON_H)
+            self.btn_setup_wizard.setCursor(Qt.PointingHandCursor)
+            self.btn_setup_wizard.setToolTip(
+                "Run guided first-run onboarding: detect, bind VFIO, permissions, audio, and OBS."
+            )
+            self.btn_setup_wizard.clicked.connect(self._open_onboarding_dialog)
+            grid_diag.addWidget(self.btn_setup_wizard, 3, 0)
             lay_app.addWidget(card_diag)
             lay_app.addStretch(1)
 
@@ -6089,6 +7136,8 @@ if HAS_QT:
             b_layout.addWidget(self.btn_mute, 0, Qt.AlignVCenter)
 
             self.slider_vol = QSlider(Qt.Horizontal)
+            self.slider_vol.setAccessibleName("Playback Volume")
+            self.slider_vol.setAccessibleDescription("Adjust capture audio playback volume")
             self.slider_vol.setRange(0, 150)
             self.slider_vol.setFixedWidth(140)
             self.slider_vol.setToolTip(
@@ -6097,6 +7146,7 @@ if HAS_QT:
             )
             self.slider_vol.setValue(initial_vol)
             self.slider_vol.valueChanged.connect(self.on_volume_changed)
+            self.slider_vol.sliderReleased.connect(self._on_volume_slider_released)
             b_layout.addWidget(self.slider_vol, 0, Qt.AlignVCenter)
 
             self.lbl_vol = QLabel(f"{initial_vol}%")
@@ -6127,6 +7177,15 @@ if HAS_QT:
             self.chip_bar_record = StatusChip("Recording", "danger")
             self.chip_bar_record.setVisible(False)
             b_layout.addWidget(self.chip_bar_record, 0, Qt.AlignVCenter)
+
+            self.btn_stop_all_rec = QPushButton("Stop All")
+            self.btn_stop_all_rec.setObjectName("btnLaunchStop")
+            self.btn_stop_all_rec.setFixedHeight(ui_theme.BUTTON_H)
+            self.btn_stop_all_rec.setCursor(Qt.PointingHandCursor)
+            self.btn_stop_all_rec.setToolTip("Stop all active recordings across every card")
+            self.btn_stop_all_rec.clicked.connect(self.stop_recording)
+            self.btn_stop_all_rec.setVisible(False)
+            b_layout.addWidget(self.btn_stop_all_rec, 0, Qt.AlignVCenter)
             self._sync_recording_ui()
 
             # Device route stays available through the bar tooltip; the mockup
@@ -6186,6 +7245,7 @@ if HAS_QT:
 
             # Apply the persisted shell mode (Simple by default).
             self._apply_ui_mode(self.ui_mode, persist=False)
+            self._refresh_card_switcher()
 
             # Initial status poll
             self.update_status()
@@ -6193,64 +7253,67 @@ if HAS_QT:
             # System Tray Integration
             self._init_tray()
 
+        def _shortcut_text_input_focused(self) -> bool:
+            app = QApplication.instance()
+            if app is None:
+                return False
+            if app.activeModalWidget() is not None:
+                return True
+            fw = app.focusWidget()
+            if fw is None:
+                return False
+            if isinstance(fw, (QLineEdit, QTextEdit, QPlainTextEdit, QAbstractSpinBox)):
+                return True
+            if isinstance(fw, QComboBox) and fw.isEditable():
+                return True
+            return False
+
+        def _connect_window_shortcut(self, seq: str, slot) -> QShortcut:
+            sc = QShortcut(QKeySequence(seq), self)
+            sc.setContext(Qt.ShortcutContext.WindowShortcut)
+            sc.activated.connect(lambda: (not self._shortcut_text_input_focused()) and slot())
+            self._window_shortcuts.append(sc)
+            return sc
+
+        def _connect_app_shortcut(self, seq: str, slot) -> QShortcut:
+            sc = QShortcut(QKeySequence(seq), self)
+            sc.setContext(Qt.ShortcutContext.ApplicationShortcut)
+            sc.activated.connect(slot)
+            self._app_shortcuts.append(sc)
+            return sc
+
         def _init_shortcuts(self):
-            win_ctx = Qt.ShortcutContext.ApplicationShortcut
-            for seq in ("F11", "F"):
-                sc = QShortcut(QKeySequence(seq), self)
-                sc.setContext(win_ctx)
-                sc.activated.connect(self.toggle_cinema_fullscreen)
-            sc_esc = QShortcut(QKeySequence("Escape"), self)
-            sc_esc.setContext(win_ctx)
-            sc_esc.activated.connect(self._exit_cinema_fullscreen)
-            sc_mute = QShortcut(QKeySequence("M"), self)
-            sc_mute.setContext(win_ctx)
-            sc_mute.activated.connect(self.toggle_mute)
-            sc_osd = QShortcut(QKeySequence("Tab"), self)
-            sc_osd.setContext(win_ctx)
-            sc_osd.activated.connect(lambda: self.chk_osd.setChecked(not self.chk_osd.isChecked()))
-            sc_hdr = QShortcut(QKeySequence("H"), self)
-            sc_hdr.setContext(win_ctx)
-            sc_hdr.activated.connect(lambda: self.chk_hdr.setChecked(not self.chk_hdr.isChecked()))
-            sc_fg = QShortcut(QKeySequence("G"), self)
-            sc_fg.setContext(win_ctx)
-            sc_fg.activated.connect(self._cycle_framegen)
-            sc_mode = QShortcut(QKeySequence("Ctrl+Shift+A"), self)
-            sc_mode.setContext(win_ctx)
-            sc_mode.activated.connect(self._toggle_ui_mode)
-            sc_dock = QShortcut(QKeySequence("T"), self)
-            sc_dock.setContext(win_ctx)
-            sc_dock.activated.connect(self._remote_dock)
-            sc_rec = QShortcut(QKeySequence("Ctrl+R"), self)
-            sc_rec.setContext(win_ctx)
-            sc_rec.activated.connect(self.toggle_recording)
-            sc_osd_pos = QShortcut(QKeySequence("P"), self)
-            sc_osd_pos.setContext(win_ctx)
-            sc_osd_pos.activated.connect(self._cycle_osd_position)
-            sc_quicknav = QShortcut(QKeySequence("Alt+Z"), self)
-            sc_quicknav.setContext(win_ctx)
-            sc_quicknav.activated.connect(self._toggle_quicknav)
-            sc_aspect = QShortcut(QKeySequence("A"), self)
-            sc_aspect.setContext(win_ctx)
-            sc_aspect.activated.connect(self._cycle_aspect)
+            self._window_shortcuts: List[QShortcut] = []
+            self._app_shortcuts: List[QShortcut] = []
+
+            # Modified/global shortcuts stay ApplicationShortcut; Tab is never bound so
+            # focus traversal works across every control and dialog.
+            self._connect_app_shortcut("F11", self.toggle_cinema_fullscreen)
+            self._connect_app_shortcut("Ctrl+Shift+A", self._toggle_ui_mode)
+            self._connect_app_shortcut("Ctrl+R", self.toggle_recording)
+            self._connect_app_shortcut("Alt+Z", self._toggle_quicknav)
+
+            # Single-key shortcuts are WindowShortcut and ignore text-entry/modal focus.
+            self._connect_window_shortcut("F", self.toggle_cinema_fullscreen)
+            self._connect_window_shortcut("Escape", self._exit_cinema_fullscreen)
+            self._connect_window_shortcut("M", self.toggle_mute)
+            self._connect_window_shortcut(
+                "H", lambda: self.chk_hdr.setChecked(not self.chk_hdr.isChecked())
+            )
+            self._connect_window_shortcut("G", self._cycle_framegen)
+            self._connect_window_shortcut("T", self._remote_dock)
+            self._connect_window_shortcut("P", self._cycle_osd_position)
+            self._connect_window_shortcut("A", self._cycle_aspect)
             for seq in ("L", "1"):
-                sc_scale = QShortcut(QKeySequence(seq), self)
-                sc_scale.setContext(win_ctx)
-                sc_scale.activated.connect(self._cycle_scale)
-            sc_stats = QShortcut(QKeySequence("I"), self)
-            sc_stats.setContext(win_ctx)
-            sc_stats.activated.connect(
-                lambda: self.chk_osd.setChecked(not self.chk_osd.isChecked())
+                self._connect_window_shortcut(seq, self._cycle_scale)
+            self._connect_window_shortcut(
+                "I", lambda: self.chk_osd.setChecked(not self.chk_osd.isChecked())
             )
             for seq in ("+", "="):
-                sc_vup = QShortcut(QKeySequence(seq), self)
-                sc_vup.setContext(win_ctx)
-                sc_vup.activated.connect(lambda: self._step_volume(5))
-            sc_vdown = QShortcut(QKeySequence("-"), self)
-            sc_vdown.setContext(win_ctx)
-            sc_vdown.activated.connect(lambda: self._step_volume(-5))
-            sc_help = QShortcut(QKeySequence("F1"), self)
-            sc_help.setContext(win_ctx)
-            sc_help.activated.connect(self.on_help_clicked)
+                self._connect_window_shortcut(seq, lambda: self._step_volume(5))
+            self._connect_window_shortcut("-", lambda: self._step_volume(-5))
+            for seq in ("F1", "?"):
+                self._connect_window_shortcut(seq, self.on_help_clicked)
 
         def _cycle_osd_position(self):
             if not hasattr(self, "combo_osd_pos"):
@@ -6359,6 +7422,10 @@ if HAS_QT:
             if hasattr(self, "combo_ui_mode") and isinstance(index_or_mode, int):
                 mode = self.combo_ui_mode.itemData(index_or_mode) or "simple"
             self._apply_ui_mode(str(mode))
+
+        def _on_reduced_motion_toggled(self, enabled: bool) -> None:
+            ToggleSwitch.set_global_reduced_motion(bool(enabled))
+            save_settings({"reduced_motion": bool(enabled)})
 
         def _toggle_ui_mode(self):
             mode = "advanced" if getattr(self, "ui_mode", "simple") == "simple" else "simple"
@@ -6631,7 +7698,7 @@ if HAS_QT:
             host = getattr(self, "video_host", None)
             if overlay is None or host is None:
                 return
-            if getattr(self, "_cinema_fullscreen", False):
+            if getattr(self, "_cinema_fullscreen", False) or getattr(self, "_mv_tiles", None):
                 overlay.hide()
                 return
             width = host.width()
@@ -6754,9 +7821,10 @@ if HAS_QT:
             if self._launch_mode == "studio" and getattr(self, "_cinema_fullscreen", False):
                 self._set_cinema_fullscreen(False)
 
+            preload_lib = self.card_profile.preload_library or "userspace SHM"
             studio_idle_tip = (
                 "Runs the userspace engine headless and publishes native video & audio "
-                "to PipeWire, Userspace SHM (libgc570d-v4l2.so), and optional V4L2 for OBS/Discord."
+                f"to PipeWire, Userspace SHM ({preload_lib}), and optional V4L2 for OBS/Discord."
                 if self.vfio_mode
                 else "Studio / headless mode requires the userspace VFIO engine."
             )
@@ -6956,33 +8024,74 @@ if HAS_QT:
                 message += " · restart the service to apply"
             self._set_vfio_notice("Background Service", message, seconds=6.0)
 
-        def _refresh_service_status(self):
+        def _schedule_settings_save(self, data: Dict[str, object]):
+            self._pending_settings_save.update(data)
+            if hasattr(self, "_settings_save_timer"):
+                self._settings_save_timer.start()
+
+        def _flush_pending_settings(self):
+            if hasattr(self, "_settings_save_timer"):
+                self._settings_save_timer.stop()
+            pending = getattr(self, "_pending_settings_save", None)
+            if pending:
+                payload = dict(pending)
+                pending.clear()
+                save_settings(payload)
+
+        def _refresh_service_status(self, sync: bool = False):
             if self.uvc_mode:
                 return
-            status = service_manager.status()
+            if sync:
+                self._apply_service_status(service_manager.status())
+                return
+            if getattr(self, "_service_refresh_inflight", False):
+                return
+            self._service_refresh_inflight = True
+
+            def _worker():
+                try:
+                    st = service_manager.status()
+                except Exception:
+                    return
+                try:
+                    self._serviceStatusReady.emit(st)
+                except RuntimeError:
+                    pass
+
+            threading.Thread(target=_worker, name="hub-service-status", daemon=True).start()
+
+        def _apply_service_status(self, status):
+            self._service_refresh_inflight = False
+            if self.uvc_mode or status is None:
+                return
             self._background_service_status = status
             self._background_service_active = status.active
             text = status.label
             if status.detail:
                 text += f"\n{status.detail}"
-            self.lbl_background_service.setText(text)
+            if self.lbl_background_service.text() != text:
+                self.lbl_background_service.setText(text)
             if status.active:
-                self.lbl_background_service.setStyleSheet("color: #5ED4B2; font-size: 11px;")
+                _set_stylesheet_cached(
+                    self.lbl_background_service, "color: #5ED4B2; font-size: 11px;"
+                )
                 self.lbl_card_title.setToolTip(f"Status: {status.label}")
             elif status.installed:
-                self.lbl_background_service.setStyleSheet("color: #A8A1BC; font-size: 11px;")
+                _set_stylesheet_cached(
+                    self.lbl_background_service, "color: #A8A1BC; font-size: 11px;"
+                )
                 if self.lbl_card_title.toolTip().startswith("Status: Background service"):
                     self.lbl_card_title.setToolTip("Status: Standby")
             else:
-                self.lbl_background_service.setStyleSheet(
-                    f"color: {ui_theme.WARN}; font-size: 11px;"
+                _set_stylesheet_cached(
+                    self.lbl_background_service,
+                    f"color: {ui_theme.WARN}; font-size: 11px;",
                 )
                 if self.lbl_card_title.toolTip().startswith("Status: Background service"):
                     self.lbl_card_title.setToolTip("Status: Standby")
 
-            self.btn_service_install.setEnabled(
-                bool(not status.installed and service_manager.systemd_available())
-            )
+            systemd_ok = getattr(status, "systemd_available", True)
+            self.btn_service_install.setEnabled(bool(not status.installed and systemd_ok))
             self.btn_service_enable.setEnabled(bool(status.installed and not status.enabled))
             self.btn_service_disable.setEnabled(bool(status.installed and status.enabled))
             self.btn_service_start.setEnabled(bool(status.installed and not status.active))
@@ -7062,33 +8171,205 @@ if HAS_QT:
             text.setReadOnly(True)
             text.setPlainText(service_manager.logs())
             lay.addWidget(text)
+            help_footer = QHBoxLayout()
+            help_footer.setContentsMargins(0, 4, 0, 0)
+            help_footer.setSpacing(8)
+            btn_help_doctor = QPushButton("Run Diagnostics")
+            btn_help_doctor.setObjectName("btnGhost")
+            btn_help_doctor.setFixedHeight(ui_theme.BUTTON_H)
+            btn_help_doctor.clicked.connect(
+                lambda: (dialog.accept(), self._run_doctor_diagnostics())
+            )
+            btn_help_wizard = QPushButton("Setup Wizard")
+            btn_help_wizard.setObjectName("btnGhost")
+            btn_help_wizard.setFixedHeight(ui_theme.BUTTON_H)
+            btn_help_wizard.clicked.connect(
+                lambda: (dialog.accept(), self._open_onboarding_dialog())
+            )
+            help_footer.addWidget(btn_help_doctor)
+            help_footer.addWidget(btn_help_wizard)
+            help_footer.addStretch(1)
             close = QPushButton("Close")
+            close.setFixedHeight(ui_theme.BUTTON_H)
             close.clicked.connect(dialog.accept)
-            lay.addWidget(close, 0, Qt.AlignRight)
+            help_footer.addWidget(close)
+            lay.addLayout(help_footer)
             dialog.exec()
+
+        def _on_inspector_tab_changed(self, index: int):
+            self.inspector_tabs.setCurrentIndex(index)
+            if index == 2:
+                self._refresh_integrations_view(probe_audio=True)
+
+        def _on_audio_tap_toggled(self, val: bool):
+            save_settings({"audio_tap": bool(val)})
+            self._refresh_integrations_view(probe_audio=False)
+
+        def _copy_obs_snippet(self):
+            plan = getattr(self, "_obs_setup_plan", None)
+            text = plan.snippet if plan is not None else self.txt_obs_snippet.toPlainText()
+            if not text:
+                return
+            QApplication.clipboard().setText(text)
+            self._set_vfio_notice(
+                "OBS Setup", "Copied OBS setup snippet to the clipboard.", seconds=4.0
+            )
+
+        def _create_obs_shortcut(self):
+            plan = getattr(self, "_obs_setup_plan", None)
+            if plan is None:
+                self._refresh_integrations_view(probe_audio=False)
+                plan = getattr(self, "_obs_setup_plan", None)
+            if plan is None or not plan.obs.entry or not plan.preload_library_path:
+                self._set_vfio_notice(
+                    "OBS Shortcut",
+                    "Native OBS desktop entry or preload library not found.",
+                    seconds=5.0,
+                )
+                return
+            _ok, message = app_integrations.create_launcher(
+                plan.obs.entry, plan.preload_library_path
+            )
+            self._set_vfio_notice("OBS Shortcut", message, seconds=5.0)
+            self._refresh_integrations_view(probe_audio=False)
+
+        def _refresh_integrations_view(self, probe_audio: bool = True):
+            if not hasattr(self, "_integration_rows"):
+                return
+            if probe_audio and self.vfio_mode:
+                sink_present = app_integrations.probe_audio_tap_sink(AUDIO_TAP_NODE)
+                self._cached_audio_tap_sink = sink_present
+            else:
+                sink_present = getattr(self, "_cached_audio_tap_sink", None)
+
+            plan = app_integrations.build_obs_setup_plan(
+                self.card_profile,
+                v4l2_enabled=hasattr(self, "chk_v4l2") and self.chk_v4l2.isChecked(),
+                audio_tap_enabled=(
+                    hasattr(self, "chk_audio_tap") and self.chk_audio_tap.isChecked()
+                ),
+                audio_tap_node=AUDIO_TAP_NODE,
+                audio_tap_sink_present=sink_present,
+                vfio_mode=self.vfio_mode,
+            )
+            self._obs_setup_plan = plan
+
+            for st in plan.statuses:
+                pair = self._integration_rows.get(st.key)
+                if pair is None:
+                    continue
+                lbl_detail, chip = pair
+                lbl_detail.setText(st.detail)
+                chip.set_state(st.state, st.tone)
+
+            obs_status = plan.obs.status_label
+            if plan.recommended_path == "uvc":
+                rec_text = "Recommended: Direct USB UVC camera in OBS"
+            elif plan.recommended_path == "loopback":
+                rec_text = "Recommended: V4L2 Loopback (OBS is sandboxed or loopback active)"
+            else:
+                rec_text = "Recommended: Preload Virtual Camera (module-free)"
+            self.lbl_obs_detected.setText(
+                f"Card: {plan.card_name} · OBS: {obs_status} · {rec_text}"
+            )
+            self.lbl_obs_path_preload_title.setText(plan.preload_title)
+            self.lbl_obs_path_preload_desc.setText(plan.preload_summary)
+            self.lbl_obs_path_loopback_title.setText(plan.loopback_title)
+            self.lbl_obs_path_loopback_desc.setText(plan.loopback_summary)
+            self.txt_obs_snippet.setPlainText(plan.snippet)
+
+            preload_lib = self.card_profile.preload_library or "userspace SHM"
+            v4l2_nodes = self._v4l2_nodes()
+            v4l2_nodes_str = ", ".join(v4l2_nodes) or V4L2_DEFAULT_DEVICE
+            has_loopback = bool(v4l2_nodes) and any(os.path.exists(n) for n in v4l2_nodes)
+
+            if hasattr(self, "btn_studio"):
+                if self.vfio_mode:
+                    self.btn_studio.setToolTip(
+                        "Runs the userspace engine headless and publishes native video & audio "
+                        f"to PipeWire, Userspace SHM ({preload_lib}), and optional V4L2 "
+                        f"({v4l2_nodes_str}) for OBS/Discord."
+                    )
+                else:
+                    self.btn_studio.setToolTip(
+                        "Studio / headless mode requires the userspace VFIO engine."
+                    )
+
+            if hasattr(self, "chk_v4l2"):
+                if self.vfio_mode:
+                    if has_loopback:
+                        self.chk_v4l2.setEnabled(True)
+                        self.chk_v4l2.setToolTip(
+                            f"Optional system-wide v4l2loopback ({v4l2_nodes_str}) for "
+                            f"OBS/Discord/browsers. Module-free PipeWire & SHM "
+                            f"({preload_lib}) are always active."
+                        )
+                    else:
+                        self.chk_v4l2.setEnabled(False)
+                        self.chk_v4l2.setToolTip(
+                            f"{v4l2_nodes_str} is not loaded (module-free mode). "
+                            f"Use PipeWire capture or LD_PRELOAD={preload_lib} for OBS/Discord."
+                        )
+                else:
+                    self.chk_v4l2.setEnabled(False)
+                    self.chk_v4l2.setToolTip(
+                        "Virtual camera output requires the userspace VFIO engine."
+                    )
+
+            if hasattr(self, "chk_audio_tap"):
+                self.chk_audio_tap.setEnabled(self.vfio_mode)
+                self.chk_audio_tap.setToolTip(
+                    "Publishes the mixed HDMI audio (L-PCM and decoded AC-3/DTS) "
+                    f"to the PipeWire sink '{AUDIO_TAP_NODE}'. In OBS add "
+                    "'Monitor of EverLive Capture Audio' as its own audio source."
+                    if self.vfio_mode
+                    else "Isolated PipeWire audio routing requires the userspace VFIO engine."
+                )
+
+            if hasattr(self, "lbl_routing_note"):
+                if self.card_profile.is_uvc:
+                    self.lbl_routing_note.setText(
+                        f"{self.card_profile.display_name} exposes a native USB UVC camera — "
+                        "add its /dev/videoX device directly in OBS / Discord (no "
+                        "v4l2loopback or LD_PRELOAD needed)."
+                    )
+                else:
+                    preload_nodes = ", ".join(self.card_profile.preload_nodes) or "none"
+                    self.lbl_routing_note.setText(
+                        f"PipeWire video & DMA-BUF Zero-Copy are always active. "
+                        f"Preload ({preload_lib}): {preload_nodes} · "
+                        f"Loopback: {v4l2_nodes_str}."
+                    )
+
+            if hasattr(self, "_card_preload_launchers"):
+                self._card_preload_launchers.setVisible(not self.card_profile.is_uvc)
+            if hasattr(self, "lbl_preload_launcher_summary"):
+                nodes = ", ".join(self.card_profile.preload_nodes) or "none"
+                self.lbl_preload_launcher_summary.setText(
+                    f"{plan.launcher_summary}. Preload node(s): {nodes}."
+                )
+            if hasattr(self, "btn_obs_quick_shortcut"):
+                can_quick_obs = (
+                    not self.card_profile.is_uvc
+                    and plan.obs.installed
+                    and not plan.obs.sandboxed
+                    and plan.obs.entry is not None
+                    and bool(plan.preload_library_path)
+                )
+                self.btn_obs_quick_shortcut.setVisible(can_quick_obs)
+                self.btn_obs_quick_shortcut.setText(
+                    "Recreate OBS Shortcut"
+                    if plan.obs.launcher_installed
+                    else "Create OBS Shortcut"
+                )
 
         def _open_app_shortcuts(self):
             dialog = CameraLauncherDialog(self.card_profile, self)
             dialog.exec()
+            self._refresh_integrations_view(probe_audio=False)
 
-        SHORTCUT_ROWS = (
-            ("F / F11 / Double-click", "Toggle Cinema Fullscreen"),
-            ("Esc", "Exit Fullscreen"),
-            ("G", "Cycle Frame Generation"),
-            ("Tab", "Toggle On-Screen Stats"),
-            ("H", "Toggle HDR Tonemapping"),
-            ("M", "Mute Or Unmute Audio"),
-            ("Ctrl+Shift+A", "Toggle Simple / Advanced View"),
-            ("Ctrl+R", "Start / Stop Video Recording"),
-            ("T", "Dock Remote Video"),
-        )
-
-        ENGINE_SHORTCUT_ROWS = (
-            ("I", "Toggle Performance HUD"),
-            ("L", "Cycle Scaling Mode"),
-            ("Alt + Z", "Toggle Quick Navigation Bar"),
-            ("P", "Toggle OSD Position (Top / Bottom)"),
-        )
+        SHORTCUT_ROWS = HUB_SHORTCUTS
+        ENGINE_SHORTCUT_ROWS = ENGINE_SHORTCUTS
 
         def _open_shortcuts_dialog(self):
             dialog = QDialog(self)
@@ -7146,9 +8427,29 @@ if HAS_QT:
             lay.addLayout(_shortcut_grid(self.ENGINE_SHORTCUT_ROWS))
             lay.addStretch(1)
 
+            help_footer = QHBoxLayout()
+            help_footer.setContentsMargins(0, 4, 0, 0)
+            help_footer.setSpacing(8)
+            btn_help_doctor = QPushButton("Run Diagnostics")
+            btn_help_doctor.setObjectName("btnGhost")
+            btn_help_doctor.setFixedHeight(ui_theme.BUTTON_H)
+            btn_help_doctor.clicked.connect(
+                lambda: (dialog.accept(), self._run_doctor_diagnostics())
+            )
+            btn_help_wizard = QPushButton("Setup Wizard")
+            btn_help_wizard.setObjectName("btnGhost")
+            btn_help_wizard.setFixedHeight(ui_theme.BUTTON_H)
+            btn_help_wizard.clicked.connect(
+                lambda: (dialog.accept(), self._open_onboarding_dialog())
+            )
+            help_footer.addWidget(btn_help_doctor)
+            help_footer.addWidget(btn_help_wizard)
+            help_footer.addStretch(1)
             close = QPushButton("Close")
+            close.setFixedHeight(ui_theme.BUTTON_H)
             close.clicked.connect(dialog.accept)
-            lay.addWidget(close, 0, Qt.AlignRight)
+            help_footer.addWidget(close)
+            lay.addLayout(help_footer)
             dialog.exec()
 
         def _build_diagnostic_report(self) -> str:
@@ -7210,52 +8511,791 @@ if HAS_QT:
             )
             return report
 
+        def _current_onboarding_state(self):
+            cards = getattr(self, "_capture_cards", None) or []
+            if self._onboarding_obs_detected is None:
+                try:
+                    self._onboarding_obs_detected = bool(app_integrations.detect_obs().found)
+                except Exception:
+                    self._onboarding_obs_detected = False
+            if self._onboarding_audio_ok is None:
+                try:
+                    tap = app_integrations.probe_audio_tap_sink()
+                    if tap is not None:
+                        self._onboarding_audio_ok = bool(tap)
+                except Exception:
+                    pass
+
+            streamer = getattr(self, "streamer", None)
+            engine_binary_found = None
+            engine_running = None
+            engine_searched = None
+            engine_install_cmd = ""
+            node_ok = getattr(self, "_onboarding_node_ok", None)
+            node_detail = getattr(self, "_onboarding_node_detail", "")
+
+            if streamer is not None:
+                model = getattr(streamer, "model", self.model)
+                s_bin = getattr(streamer, "streamer_bin", "") or ""
+                if getattr(streamer, "vfio_mode", False) and s_bin:
+                    engine_binary_found = os.path.isfile(s_bin) and os.access(s_bin, os.X_OK)
+                    engine_searched = engine_search_paths(os.path.basename(s_bin), model)
+                    engine_install_cmd = everlive_onboarding.install_command_for_model(model)
+                engine_running = bool(
+                    getattr(streamer, "is_running", False)
+                    or getattr(self, "_remote", False)
+                    or getattr(self, "_background_service_active", False)
+                )
+                if node_ok is None and engine_running:
+                    n_ok, n_detail, _n_fix = everlive_onboarding.probe_capture_node(
+                        model,
+                        vfio_mode=bool(getattr(streamer, "vfio_mode", True)),
+                        vdev=getattr(streamer, "vdev", "") or "",
+                    )
+                    if n_ok:
+                        node_ok = True
+                        node_detail = n_detail
+
+            return everlive_onboarding.evaluate_onboarding_state(
+                cards,
+                doctor_checks=self._onboarding_doctor_checks,
+                engine_binary_found=engine_binary_found,
+                engine_running=engine_running,
+                engine_searched_paths=engine_searched,
+                engine_install_cmd=engine_install_cmd,
+                capture_node_ready=node_ok,
+                capture_node_detail=node_detail,
+                audio_tap_ready=self._onboarding_audio_ok,
+                audio_present=self._onboarding_audio_ok,
+                record_test_ok=getattr(self, "_onboarding_record_ok", None),
+                record_test_detail=getattr(self, "_onboarding_record_detail", ""),
+                record_test_fix=getattr(self, "_onboarding_record_fix", ""),
+                obs_detected=self._onboarding_obs_detected,
+                dismissed=bool(self.saved_cfg.get("onboarding_dismissed", False)),
+                completed=bool(self.saved_cfg.get("onboarding_completed", False)),
+            )
+
+        def _sync_onboarding_banner_buttons(self) -> None:
+            btn_action = getattr(self, "btn_onboarding_action", None)
+            btn_dismiss = getattr(self, "btn_onboarding_dismiss", None)
+            if btn_action is None or btn_dismiss is None:
+                return
+            for btn in (btn_action, btn_dismiss):
+                btn.style().unpolish(btn)
+                btn.style().polish(btn)
+                btn.setFixedHeight(ui_theme.BUTTON_H)
+            width = max(
+                btn_action.sizeHint().width(),
+                btn_dismiss.sizeHint().width(),
+                124,
+            )
+            btn_action.setFixedWidth(width)
+            btn_dismiss.setFixedWidth(width)
+
+        def _refresh_onboarding_banner(self) -> None:
+            banner = getattr(self, "onboarding_banner", None)
+            if banner is None:
+                return
+            state = self._current_onboarding_state()
+            banner.setVisible(state.needs_banner)
+            if not state.needs_banner:
+                return
+            has_action = any(st.status == "action" for st in state.steps)
+            tone = "warn" if has_action else "info"
+            if banner.property("tone") != tone:
+                banner.setProperty("tone", tone)
+                banner.style().unpolish(banner)
+                banner.style().polish(banner)
+            badge = getattr(self, "lbl_onboarding_badge", None)
+            if badge is not None:
+                if has_action:
+                    badge.set_state("Action Needed", "warn")
+                else:
+                    badge.set_state("First-Run", "accent")
+            self.lbl_onboarding_title.setText(state.headline)
+            self.lbl_onboarding_summary.setText(state.summary)
+            pills = []
+            for idx, st in enumerate(state.steps, 1):
+                mark = "✓" if st.status == "done" else ("!" if st.status == "action" else "○")
+                short = st.title.split(". ", 1)[-1]
+                pills.append(f"{idx}. {short} {mark}")
+            self.lbl_onboarding_steps.setText("  ·  ".join(pills))
+            btn_checklist = getattr(self, "btn_onboarding_checklist", None)
+            if state.primary_step == "bind" and state.unbound_cards:
+                self.btn_onboarding_action.setText("Bind")
+                if btn_checklist is not None:
+                    btn_checklist.setVisible(True)
+            else:
+                self.btn_onboarding_action.setText("Setup Wizard")
+                if btn_checklist is not None:
+                    btn_checklist.setVisible(False)
+            sync_fn = getattr(self, "_sync_onboarding_banner_buttons", None)
+            if callable(sync_fn):
+                sync_fn()
+
+        def _dismiss_onboarding_banner(self) -> None:
+            self.saved_cfg["onboarding_dismissed"] = True
+            save_settings(self.saved_cfg)
+            self._refresh_onboarding_banner()
+
+        def _bind_unbound_card(self, card: Dict[str, Optional[str]]) -> None:
+            label = card_display_name(card)
+            if hasattr(self, "_bind_card"):
+                self._bind_card(card, label)
+                return
+            self._open_onboarding_dialog()
+
+        def _bind_selected_card(self) -> None:
+            cards = getattr(self, "_capture_cards", None) or []
+            if not cards:
+                return
+            target = None
+            combo = getattr(self, "combo_card", None)
+            if combo is not None:
+                sel_id = combo.currentData()
+                target = next((c for c in cards if card_selection_id(c) == sel_id), None)
+            if target is None:
+                target = cards[0]
+            self._bind_unbound_card(target)
+
+        def _on_onboarding_banner_action(self) -> None:
+            state = self._current_onboarding_state()
+            if state.primary_step == "bind" and state.unbound_cards:
+                self._bind_unbound_card(state.unbound_cards[0])
+                return
+            self._open_onboarding_dialog()
+
+        def _jump_to_obs_setup(self) -> None:
+            tabbar = getattr(self, "inspector_tabbar", None)
+            if tabbar is not None:
+                tabbar.setCurrentIndex(2)
+            self._on_inspector_tab_changed(2)
+
+        def _open_onboarding_dialog(self) -> None:
+            dlg = QDialog(self)
+            dlg.setWindowTitle("EverLive First-Run Setup Wizard — Checklist")
+            dlg.setStyleSheet(ui_theme.build_stylesheet())
+            dlg.setMinimumSize(680, 580)
+            dlg.resize(700, 620)
+            dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+            lay = QVBoxLayout(dlg)
+            lay.setContentsMargins(18, 16, 18, 16)
+            lay.setSpacing(10)
+
+            head_row = QHBoxLayout()
+            head_row.setContentsMargins(0, 0, 0, 0)
+            head_row.setSpacing(10)
+            title_lbl = QLabel("First-Run Checklist", dlg)
+            title_lbl.setObjectName("dialogTitle")
+            head_row.addWidget(title_lbl, 0, Qt.AlignVCenter)
+            head_row.addStretch(1)
+            progress_chip = StatusChip("0 / 6 Ready", "idle", dlg, height=24)
+            head_row.addWidget(progress_chip, 0, Qt.AlignVCenter)
+            lay.addLayout(head_row)
+
+            intro = QLabel(
+                "Complete these 6 checks to go from fresh hardware to live capture and recording."
+            )
+            intro.setObjectName("hintText")
+            intro.setWordWrap(True)
+            lay.addWidget(intro)
+
+            step_rows: Dict[
+                str, Tuple[QFrame, StatusChip, QLabel, QLabel, QLabel, QPushButton]
+            ] = {}
+            step_buttons: Dict[str, QPushButton] = {}
+
+            def _render_wizard() -> None:
+                state = self._current_onboarding_state()
+                self._refresh_onboarding_banner()
+                done_count = sum(1 for st in state.steps if st.status == "done")
+                has_action = any(st.status == "action" for st in state.steps)
+                progress_tone = (
+                    "active"
+                    if done_count == len(state.steps)
+                    else ("warn" if has_action else "idle")
+                )
+                progress_chip.set_state(f"{done_count} / {len(state.steps)} Ready", progress_tone)
+                for st in state.steps:
+                    box, badge, detail_lbl, fix_lbl, cmd_lbl, btn = step_rows[st.key]
+                    if box.property("stepState") != st.status:
+                        box.setProperty("stepState", st.status)
+                        box.style().unpolish(box)
+                        box.style().polish(box)
+                    if st.status == "done":
+                        badge.set_state("Pass", "active")
+                    elif st.status == "action":
+                        badge.set_state("Fail", "warn")
+                    else:
+                        badge.set_state("Todo", "idle")
+                    detail_lbl.setText(st.detail)
+                    if st.fix and st.status != "done":
+                        fix_lbl.setText(f"Fix: {st.fix}")
+                        fix_lbl.setVisible(True)
+                    else:
+                        fix_lbl.setText("")
+                        fix_lbl.setVisible(False)
+                    if st.command:
+                        cmd_lbl.setText(st.command)
+                        cmd_lbl.setVisible(True)
+                    else:
+                        cmd_lbl.setText("")
+                        cmd_lbl.setVisible(False)
+                    if st.key == "bind":
+                        btn.setEnabled(bool(state.unbound_cards))
+                    target_name = (
+                        "btnPrimary"
+                        if st.key == state.primary_step and btn.isEnabled()
+                        else "btnGhost"
+                    )
+                    if btn.objectName() != target_name:
+                        btn.setObjectName(target_name)
+                        btn.style().unpolish(btn)
+                        btn.style().polish(btn)
+
+            def _run_detect() -> None:
+                runner = getattr(self, "_task_runner", None)
+                if not isinstance(runner, TaskRunner):
+                    self._capture_cards = detect_capture_cards(include_usb=True)
+                    _render_wizard()
+                    return
+                step_buttons["detect"].setEnabled(False)
+                runner.submit(
+                    "onboarding_detect",
+                    lambda: detect_capture_cards(include_usb=True),
+                    on_success=lambda cards: (
+                        setattr(self, "_capture_cards", cards),
+                        step_buttons["detect"].setEnabled(True),
+                        _render_wizard(),
+                    ),
+                    on_error=lambda _exc: step_buttons["detect"].setEnabled(True),
+                )
+
+            def _run_bind() -> None:
+                state = self._current_onboarding_state()
+                if not state.unbound_cards:
+                    return
+                target_card = state.unbound_cards[0]
+                cmd = everlive_onboarding.bind_command_for_card(target_card)
+                if not cmd:
+                    return
+                pkexec = shutil.which("pkexec")
+                runner = getattr(self, "_task_runner", None)
+                if not pkexec or not isinstance(runner, TaskRunner):
+                    QApplication.clipboard().setText(f"sudo {' '.join(cmd)}")
+                    self._set_vfio_notice(
+                        "Bind Command Copied",
+                        "Run the copied sudo command in a terminal, then click Re-Detect.",
+                        seconds=6.0,
+                    )
+                    return
+                step_buttons["bind"].setEnabled(False)
+
+                def _do_bind():
+                    res = subprocess.run(
+                        [pkexec, *cmd], capture_output=True, text=True, timeout=20.0
+                    )
+                    cards = detect_capture_cards(include_usb=True)
+                    return res.returncode, (res.stderr or res.stdout or "").strip(), cards
+
+                def _done_bind(out):
+                    rc, msg, cards = out
+                    self._capture_cards = cards
+                    step_buttons["bind"].setEnabled(True)
+                    fresh = next((c for c in cards if c.get("pci") == target_card.get("pci")), None)
+                    if fresh is not None and fresh.get("mode") == "vfio":
+                        if hasattr(self, "_finish_card_switch"):
+                            self._finish_card_switch(fresh, card_display_name(fresh))
+                    elif rc != 0 and msg:
+                        self._set_vfio_notice("VFIO Bind", msg, seconds=6.0)
+                    _render_wizard()
+
+                runner.submit(
+                    "onboarding_bind",
+                    _do_bind,
+                    on_success=_done_bind,
+                    on_error=lambda exc: (
+                        step_buttons["bind"].setEnabled(True),
+                        self._set_vfio_notice("VFIO Bind Failed", str(exc), seconds=6.0),
+                    ),
+                )
+
+            def _run_engine() -> None:
+                streamer = getattr(self, "streamer", None)
+                if streamer is not None and hasattr(self, "_vfio_preflight"):
+                    if getattr(streamer, "vfio_mode", False):
+                        if not getattr(streamer, "is_running", False):
+                            self.start_gaming_screen()
+                    elif hasattr(self, "start_gaming_screen"):
+                        self.start_gaming_screen()
+                _render_wizard()
+
+            def _run_capture_node() -> None:
+                streamer = getattr(self, "streamer", None)
+                model = getattr(streamer, "model", getattr(self, "model", "gc573"))
+                vfio_mode = bool(getattr(streamer, "vfio_mode", True))
+                vdev = getattr(streamer, "vdev", "") or ""
+                runner = getattr(self, "_task_runner", None)
+                if not isinstance(runner, TaskRunner):
+                    ok, detail, _fix = everlive_onboarding.probe_capture_node(
+                        model, vfio_mode=vfio_mode, vdev=vdev
+                    )
+                    self._onboarding_node_ok = ok
+                    self._onboarding_node_detail = detail
+                    _render_wizard()
+                    return
+                step_buttons["capture_node"].setEnabled(False)
+                runner.submit(
+                    "onboarding_node",
+                    lambda: everlive_onboarding.probe_capture_node(
+                        model, vfio_mode=vfio_mode, vdev=vdev
+                    ),
+                    on_success=lambda res: (
+                        setattr(self, "_onboarding_node_ok", bool(res[0])),
+                        setattr(self, "_onboarding_node_detail", str(res[1])),
+                        step_buttons["capture_node"].setEnabled(True),
+                        _render_wizard(),
+                    ),
+                    on_error=lambda _exc: step_buttons["capture_node"].setEnabled(True),
+                )
+
+            def _run_audio() -> None:
+                runner = getattr(self, "_task_runner", None)
+                if not isinstance(runner, TaskRunner):
+                    ok, _msg = everlive_onboarding.run_audio_test()
+                    self._onboarding_audio_ok = ok
+                    _render_wizard()
+                    return
+                step_buttons["audio"].setEnabled(False)
+                runner.submit(
+                    "onboarding_audio",
+                    everlive_onboarding.run_audio_test,
+                    on_success=lambda res: (
+                        setattr(self, "_onboarding_audio_ok", bool(res[0])),
+                        step_buttons["audio"].setEnabled(True),
+                        _render_wizard(),
+                    ),
+                    on_error=lambda _exc: step_buttons["audio"].setEnabled(True),
+                )
+
+            def _run_record() -> None:
+                rec_dir = str(self.saved_cfg.get("rec_dir") or "")
+                enc_pref = str(self.saved_cfg.get("rec_encoder") or "auto")
+                runner = getattr(self, "_task_runner", None)
+                if not isinstance(runner, TaskRunner):
+                    ok, detail, fix = everlive_onboarding.run_record_test(
+                        rec_dir, encoder_pref=enc_pref
+                    )
+                    self._onboarding_record_ok = ok
+                    self._onboarding_record_detail = detail
+                    self._onboarding_record_fix = fix
+                    _render_wizard()
+                    return
+                step_buttons["record_test"].setEnabled(False)
+                runner.submit(
+                    "onboarding_record_test",
+                    lambda: everlive_onboarding.run_record_test(rec_dir, encoder_pref=enc_pref),
+                    on_success=lambda res: (
+                        setattr(self, "_onboarding_record_ok", bool(res[0])),
+                        setattr(self, "_onboarding_record_detail", str(res[1])),
+                        setattr(self, "_onboarding_record_fix", str(res[2])),
+                        step_buttons["record_test"].setEnabled(True),
+                        _render_wizard(),
+                    ),
+                    on_error=lambda exc: (
+                        setattr(self, "_onboarding_record_ok", False),
+                        setattr(self, "_onboarding_record_detail", str(exc)),
+                        step_buttons["record_test"].setEnabled(True),
+                        _render_wizard(),
+                    ),
+                )
+
+            actions = {
+                "detect": ("Re-Detect", _run_detect),
+                "bind": ("Bind", _run_bind),
+                "engine": ("Start Engine", _run_engine),
+                "capture_node": ("Check Node", _run_capture_node),
+                "audio": ("Test Audio", _run_audio),
+                "record_test": ("Record Test", _run_record),
+            }
+
+            initial_state = self._current_onboarding_state()
+            for st in initial_state.steps:
+                box = QFrame(dlg)
+                box.setObjectName("onboardingStepCard")
+                row = QHBoxLayout(box)
+                row.setContentsMargins(12, 9, 12, 9)
+                row.setSpacing(12)
+
+                badge = StatusChip("Todo", "idle", box, height=24)
+                badge.setFixedWidth(72)
+                row.addWidget(badge, 0, Qt.AlignVCenter)
+
+                col = QVBoxLayout()
+                col.setContentsMargins(0, 0, 0, 0)
+                col.setSpacing(2)
+                title = QLabel(st.title, box)
+                title.setObjectName("onboardingStepTitle")
+                detail_lbl = QLabel(st.detail, box)
+                detail_lbl.setWordWrap(True)
+                detail_lbl.setObjectName("hintText")
+                fix_lbl = QLabel("", box)
+                fix_lbl.setWordWrap(True)
+                fix_lbl.setObjectName("hintText")
+                fix_lbl.setVisible(False)
+                cmd_lbl = QLabel("", box)
+                cmd_lbl.setObjectName("onboardingCommand")
+                cmd_lbl.setWordWrap(True)
+                cmd_lbl.setTextInteractionFlags(Qt.TextSelectableByMouse)
+                cmd_lbl.setVisible(False)
+                col.addWidget(title)
+                col.addWidget(detail_lbl)
+                col.addWidget(fix_lbl)
+                col.addWidget(cmd_lbl)
+                row.addLayout(col, 1)
+
+                btn_label, handler = actions[st.key]
+                btn = QPushButton(btn_label, box)
+                btn.setObjectName("btnGhost")
+                btn.setFixedHeight(ui_theme.BUTTON_H)
+                btn.setCursor(Qt.PointingHandCursor)
+                btn.clicked.connect(handler)
+                row.addWidget(btn, 0, Qt.AlignVCenter)
+                lay.addWidget(box)
+                step_rows[st.key] = (box, badge, detail_lbl, fix_lbl, cmd_lbl, btn)
+                step_buttons[st.key] = btn
+
+            row_btn_w = max(max(b.sizeHint().width() for b in step_buttons.values()), 144)
+            for b in step_buttons.values():
+                b.setFixedWidth(row_btn_w)
+
+            lay.addStretch(1)
+
+            footer = QHBoxLayout()
+            footer.setContentsMargins(0, 4, 0, 0)
+            footer.setSpacing(8)
+            if hasattr(self, "_run_doctor_diagnostics"):
+                btn_doc = QPushButton("Run Diagnostics", dlg)
+                btn_doc.setObjectName("btnGhost")
+                btn_doc.setFixedHeight(ui_theme.BUTTON_H)
+                btn_doc.setCursor(Qt.PointingHandCursor)
+                btn_doc.clicked.connect(self._run_doctor_diagnostics)
+                footer.addWidget(btn_doc)
+            if hasattr(self, "_copy_full_diagnostics"):
+                btn_copy_diag = QPushButton("Copy Diagnostics", dlg)
+                btn_copy_diag.setObjectName("btnGhost")
+                btn_copy_diag.setFixedHeight(ui_theme.BUTTON_H)
+                btn_copy_diag.setCursor(Qt.PointingHandCursor)
+                btn_copy_diag.clicked.connect(self._copy_full_diagnostics)
+                footer.addWidget(btn_copy_diag)
+            footer.addStretch(1)
+            btn_done = QPushButton("Mark Setup Complete", dlg)
+            btn_done.setObjectName("btnPrimary")
+            btn_done.setFixedHeight(ui_theme.BUTTON_H)
+            btn_done.setCursor(Qt.PointingHandCursor)
+            btn_done.setToolTip("Dismiss the first-run banner and mark setup complete.")
+
+            def _complete_onboarding() -> None:
+                self.saved_cfg["onboarding_completed"] = True
+                self.saved_cfg["onboarding_dismissed"] = True
+                save_settings(self.saved_cfg)
+                self._refresh_onboarding_banner()
+                dlg.accept()
+
+            btn_done.clicked.connect(_complete_onboarding)
+            btn_close = QPushButton("Close", dlg)
+            btn_close.setObjectName("btnGhost")
+            btn_close.setFixedHeight(ui_theme.BUTTON_H)
+            btn_close.setMinimumWidth(104)
+            btn_close.setCursor(Qt.PointingHandCursor)
+            btn_close.clicked.connect(dlg.accept)
+            footer.addWidget(btn_done)
+            footer.addWidget(btn_close)
+            lay.addLayout(footer)
+
+            self._onboarding_dlg = dlg
+            _render_wizard()
+            dlg.open()
+
         def _run_doctor_diagnostics(self):
             tools_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
             ctl_bin = os.path.join(tools_dir, "libeverlive-core", "everlive-ctl")
             if not (os.path.isfile(ctl_bin) and os.access(ctl_bin, os.X_OK)):
                 ctl_bin = shutil.which("everlive-ctl") or "everlive-ctl"
-            try:
-                res = subprocess.run(
-                    [ctl_bin, "doctor", "--verbose"],
-                    capture_output=True,
-                    text=True,
-                    timeout=6.0,
-                )
-                output = (res.stdout or "") + (("\n" + res.stderr) if res.stderr else "")
-                output = output.strip() or f"everlive-ctl exited with {res.returncode}"
-            except (OSError, subprocess.SubprocessError) as exc:
-                output = f"Failed to run {ctl_bin} doctor: {exc}"
+
+            def _exec_doctor() -> str:
+                try:
+                    res = subprocess.run(
+                        [ctl_bin, "doctor", "--verbose"],
+                        capture_output=True,
+                        text=True,
+                        timeout=6.0,
+                    )
+                    output = (res.stdout or "") + (("\n" + res.stderr) if res.stderr else "")
+                    return output.strip() or f"everlive-ctl exited with {res.returncode}"
+                except (OSError, subprocess.SubprocessError) as exc:
+                    return f"Failed to run {ctl_bin} doctor: {exc}"
 
             dlg = QDialog(self)
             dlg.setWindowTitle("EverLive Diagnostics (everlive-ctl doctor)")
             dlg.resize(680, 440)
+            dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
             lay = QVBoxLayout(dlg)
             view = QTextEdit(dlg)
             view.setReadOnly(True)
             view.setFontFamily("monospace")
-            view.setPlainText(output)
+            view.setPlainText("Running everlive-ctl doctor --verbose…")
             lay.addWidget(view, 1)
+
+            def _copy_report() -> None:
+                doc_text = view.toPlainText()
+                streamer = getattr(self, "streamer", None)
+                if streamer is not None and hasattr(self, "_build_diagnostic_report"):
+                    s_bin = getattr(streamer, "streamer_bin", "") or ""
+                    searched = (
+                        engine_search_paths(
+                            os.path.basename(s_bin), getattr(self, "model", "gc573")
+                        )
+                        if s_bin
+                        else None
+                    )
+                    bundle = everlive_onboarding.build_diagnostics_bundle(
+                        hub_version=__version__,
+                        hub_report=self._build_diagnostic_report(),
+                        ctl_bin=ctl_bin,
+                        doctor_output=doc_text,
+                        streamer_bin=s_bin,
+                        searched_paths=searched,
+                        log_path=getattr(streamer, "_vfio_log_path", "") or "",
+                    )
+                else:
+                    bundle = doc_text
+                QApplication.clipboard().setText(bundle)
+                self._set_vfio_notice(
+                    "Diagnostics Copied",
+                    "Doctor output, versions, and paths copied to clipboard.",
+                    seconds=3.5,
+                )
 
             row = QHBoxLayout()
             row.addStretch(1)
             btn_copy = QPushButton("Copy Report", dlg)
-            btn_copy.clicked.connect(
-                lambda: (
-                    QApplication.clipboard().setText(output),
-                    self._set_vfio_notice(
-                        "Diagnostics Copied",
-                        "everlive-ctl doctor output copied to clipboard.",
-                        seconds=3.5,
-                    ),
-                )
-            )
+            btn_copy.setEnabled(False)
+            btn_copy.clicked.connect(_copy_report)
             btn_close = QPushButton("Close", dlg)
             btn_close.clicked.connect(dlg.accept)
             row.addWidget(btn_copy)
             row.addWidget(btn_close)
             lay.addLayout(row)
-            dlg.exec()
+            self._doctor_dlg = dlg
+
+            def _apply_output(text: str) -> None:
+                try:
+                    view.setPlainText(text)
+                    btn_copy.setEnabled(True)
+                except RuntimeError:
+                    pass
+
+            runner = getattr(self, "_task_runner", None)
+            if isinstance(runner, TaskRunner):
+                dlg.finished.connect(lambda _code: runner.cancel("doctor_diagnostics"))
+                runner.submit(
+                    "doctor_diagnostics",
+                    _exec_doctor,
+                    on_success=_apply_output,
+                    on_error=lambda exc: _apply_output(f"Failed to run {ctl_bin} doctor: {exc}"),
+                    single_flight=False,
+                )
+                dlg.open()
+            else:
+                _apply_output(_exec_doctor())
+                dlg.exec()
+
+        def _show_error_recovery(
+            self,
+            info: everlive_onboarding.RecoveryInfo,
+            *,
+            expand_details: bool = False,
+        ) -> None:
+            self._active_error_recovery = info
+            panel = getattr(self, "error_panel", None)
+            if panel is None:
+                return
+            tone = "warn" if info.kind in ("unbound", "device_busy") else "danger"
+            if panel.property("tone") != tone:
+                panel.setProperty("tone", tone)
+                panel.style().unpolish(panel)
+                panel.style().polish(panel)
+            badge = getattr(self, "lbl_error_badge", None)
+            if badge is not None:
+                badge.set_state(
+                    "Action Needed" if tone == "warn" else "Error",
+                    "warn" if tone == "warn" else "danger",
+                )
+            self.lbl_error_title.setText(info.title)
+            self.lbl_error_summary.setText(info.summary)
+            if info.fix_note:
+                self.lbl_error_fix_note.setText(info.fix_note)
+                self.lbl_error_fix_note.setVisible(True)
+            else:
+                self.lbl_error_fix_note.setText("")
+                self.lbl_error_fix_note.setVisible(False)
+            if info.fix_command:
+                self.lbl_error_fix_cmd.setText(info.fix_command)
+                self.error_cmd_row.setVisible(True)
+            else:
+                self.lbl_error_fix_cmd.setText("")
+                self.error_cmd_row.setVisible(False)
+
+            if info.action_label:
+                self.btn_error_primary.setText(info.action_label)
+                self.btn_error_primary.setVisible(True)
+            else:
+                self.btn_error_primary.setVisible(False)
+
+            detail_sections: List[str] = []
+            if info.searched_paths:
+                detail_sections.append(
+                    "Searched engine paths:\n" + "\n".join(f"  - {p}" for p in info.searched_paths)
+                )
+            if info.log_lines:
+                header = f"Log: {info.log_path}" if info.log_path else "Engine log"
+                detail_sections.append(
+                    f"{header} (last {len(info.log_lines)} lines):\n" + "\n".join(info.log_lines)
+                )
+            elif info.log_path:
+                detail_sections.append(f"No log lines written yet at {info.log_path}")
+
+            detail_text = "\n\n".join(detail_sections)
+            self.error_log_view.setPlainText(detail_text)
+            has_details = bool(detail_text.strip())
+            self.btn_error_toggle_log.setVisible(has_details)
+            if info.searched_paths and not info.log_lines:
+                self._error_toggle_show_label = "Show Searched Paths"
+                self._error_toggle_hide_label = "Hide Searched Paths"
+            else:
+                n_lines = len(info.log_lines) if info.log_lines else 20
+                self._error_toggle_show_label = f"Show Log ({n_lines} lines)"
+                self._error_toggle_hide_label = "Hide Log"
+            show_now = bool(expand_details and has_details)
+            self.btn_error_toggle_log.blockSignals(True)
+            self.btn_error_toggle_log.setChecked(show_now)
+            self.btn_error_toggle_log.setText(
+                self._error_toggle_hide_label if show_now else self._error_toggle_show_label
+            )
+            self.btn_error_toggle_log.blockSignals(False)
+            self.error_log_view.setVisible(show_now)
+            panel.setVisible(True)
+
+        def _clear_error_panel(self) -> None:
+            self._active_error_recovery = None
+            panel = getattr(self, "error_panel", None)
+            if panel is not None:
+                panel.setVisible(False)
+            log_view = getattr(self, "error_log_view", None)
+            if log_view is not None:
+                log_view.setVisible(False)
+
+        def _on_error_log_toggled(self, checked: bool) -> None:
+            log_view = getattr(self, "error_log_view", None)
+            if log_view is not None:
+                log_view.setVisible(bool(checked))
+            show_lbl = getattr(self, "_error_toggle_show_label", "Show Log (20 lines)")
+            hide_lbl = getattr(self, "_error_toggle_hide_label", "Hide Log")
+            self.btn_error_toggle_log.setText(hide_lbl if checked else show_lbl)
+
+        def _copy_error_fix_command(self) -> None:
+            cmd = self.lbl_error_fix_cmd.text().strip()
+            if cmd:
+                QApplication.clipboard().setText(cmd)
+                self._set_vfio_notice(
+                    "Command Copied",
+                    "Fix command copied to clipboard.",
+                    seconds=3.5,
+                )
+
+        def _on_error_panel_primary_action(self) -> None:
+            info = getattr(self, "_active_error_recovery", None)
+            if info is None:
+                return
+            if info.action_key == "bind":
+                self._bind_selected_card()
+            elif info.action_key == "doctor":
+                self._run_doctor_diagnostics()
+            elif info.action_key == "retry":
+                self._clear_error_panel()
+                self.start_gaming_screen()
+
+        def _show_engine_failure_panel(
+            self,
+            title: str,
+            log_path: Optional[str] = None,
+        ) -> everlive_onboarding.RecoveryInfo:
+            streamer = getattr(self, "streamer", None)
+            eff_log = (
+                log_path
+                or getattr(streamer, "_vfio_log_path", "")
+                or os.path.join(CONFIG_DIR, "streamer.log")
+            )
+            s_bin = getattr(streamer, "streamer_bin", "") or ""
+            hw_info = getattr(streamer, "hw_info", None)
+            info = everlive_onboarding.classify_engine_failure(
+                title,
+                eff_log,
+                max_lines=20,
+                model=getattr(self, "model", MODEL_GC573),
+                streamer_bin=s_bin,
+                card=hw_info,
+                doctor_checks=getattr(self, "_onboarding_doctor_checks", None),
+            )
+            self._show_error_recovery(info, expand_details=(info.kind == "permission"))
+            return info
+
+        def _copy_full_diagnostics(self) -> None:
+            streamer = getattr(self, "streamer", None)
+            s_bin = getattr(streamer, "streamer_bin", "") or ""
+            model = getattr(self, "model", MODEL_GC573)
+            searched = engine_search_paths(os.path.basename(s_bin), model) if s_bin else None
+            log_path = getattr(streamer, "_vfio_log_path", "") or os.path.join(
+                CONFIG_DIR, "streamer.log"
+            )
+            hub_report = (
+                self._build_diagnostic_report()
+                if hasattr(self, "_build_diagnostic_report") and streamer is not None
+                else ""
+            )
+
+            def _build() -> str:
+                return everlive_onboarding.build_diagnostics_bundle(
+                    hub_version=__version__,
+                    hub_report=hub_report,
+                    streamer_bin=s_bin,
+                    searched_paths=searched,
+                    log_path=log_path,
+                    max_log_lines=20,
+                )
+
+            def _done(text: str) -> None:
+                QApplication.clipboard().setText(text)
+                self._set_vfio_notice(
+                    "Diagnostics Copied",
+                    "Doctor output, versions, paths, and log tail copied to clipboard.",
+                    seconds=4.0,
+                )
+
+            runner = getattr(self, "_task_runner", None)
+            if isinstance(runner, TaskRunner):
+                runner.submit(
+                    "copy_full_diagnostics",
+                    _build,
+                    on_success=_done,
+                    on_error=lambda exc: self._set_vfio_notice(
+                        "Diagnostics Error", str(exc), seconds=4.0
+                    ),
+                    single_flight=False,
+                )
+            else:
+                _done(_build())
 
         def _background_service_blocks_local_start(self) -> bool:
             if not self._background_service_active:
@@ -7282,10 +9322,13 @@ if HAS_QT:
                 os.path.isfile(self.streamer.streamer_bin)
                 and os.access(self.streamer.streamer_bin, os.X_OK)
             ):
-                folder = os.path.basename(userd_dir(self.streamer.model))
-                self._set_vfio_notice(
-                    "Userspace Engine Missing", f"Build it with: make -C tools/{folder}"
+                info = everlive_onboarding.describe_missing_engine(
+                    os.path.basename(self.streamer.streamer_bin),
+                    userd_dir(self.streamer.model),
+                    model=self.streamer.model,
                 )
+                self._show_error_recovery(info, expand_details=True)
+                self._set_vfio_notice(info.title, f"Install with: {info.fix_command}")
                 return False
             if self._takeover_pending:
                 return True
@@ -7533,9 +9576,9 @@ if HAS_QT:
 
             # Always sync engine controls (volume, mute, aspect, scale) into the GUI
             self._sync_remote_controls(status, audio)
-            self._update_telemetry_cards(status)
 
             if not self._remote or self.streamer.is_running:
+                self._update_telemetry_cards(status)
                 return
 
             if hasattr(self, "lbl_audio_fmt"):
@@ -7971,6 +10014,32 @@ if HAS_QT:
             return [c for c in detect_capture_cards() if c["pci"] != own]
 
         def on_multiview_toggled(self, checked: bool):
+            if not checked and self._mv_runner is not None and self._mv_runner.is_recording:
+                mv_active = [
+                    f"{it['label']} ({it.get('elapsed') or '00:00'})"
+                    for it in self._mv_runner.recording_progress()
+                    if it.get("active")
+                ]
+                title, body = format_card_switch_prompt(
+                    "Single-card view",
+                    active_recordings=mv_active,
+                    take_stamp=self._active_take_stamp,
+                )
+                if not self._confirm_card_switch(title, body, recording=True):
+                    if getattr(self, "btn_multiview", None) is not None:
+                        self.btn_multiview.blockSignals(True)
+                        self.btn_multiview.setChecked(True)
+                        self.btn_multiview.blockSignals(False)
+                    return
+                results = self._mv_runner.stop_recording()
+                stop_entries = [
+                    {"label": r.label, "ok": r.ok, "message": r.message} for r in results
+                ]
+                if stop_entries:
+                    ntitle, ndetail, _tone = summarize_take_results(
+                        self._active_take_stamp, stop_entries, action="stop"
+                    )
+                    self._set_vfio_notice(ntitle, ndetail, seconds=8.0)
             save_settings({"multiview": bool(checked)})
             if checked:
                 self._multiview_start()
@@ -7993,16 +10062,15 @@ if HAS_QT:
         def _multiview_start(self):
             if self._mv_runner is not None:
                 return
-            cards = self._multiview_cards()
-            ready = [c for c in cards if c["mode"] == "vfio"][:3]
-            skipped = [card_display_name(c) for c in cards if c["mode"] != "vfio"]
-            if not ready:
-                detail = (
-                    "No other capture card is installed."
-                    if not cards
-                    else f"{', '.join(skipped)} not bound to vfio-pci; run ./play.sh --all once."
+            cards = self._multiview_cards()[:3]
+            if not cards:
+                self._set_vfio_notice(
+                    "Multiview", "No other capture card is installed.", seconds=8.0
                 )
-                self._set_vfio_notice("Multiview", detail, seconds=8.0)
+                if getattr(self, "btn_multiview", None) is not None:
+                    self.btn_multiview.blockSignals(True)
+                    self.btn_multiview.setChecked(False)
+                    self.btn_multiview.blockSignals(False)
                 return
             if not os.environ.get("DISPLAY"):
                 self._set_vfio_notice("Multiview", "Embedding needs X11 or XWayland.", seconds=8.0)
@@ -8011,7 +10079,7 @@ if HAS_QT:
             volumes = load_settings().get("multiview_volumes", {})
             if not isinstance(volumes, dict):
                 volumes = {}
-            for card in ready:
+            for card in cards:
                 try:
                     vol = int(volumes.get(card["pci"], 100))
                 except (TypeError, ValueError):
@@ -8019,6 +10087,7 @@ if HAS_QT:
                 tile = MultiviewTile(card, self.stage_grid_host, volume=vol)
                 tile.listenToggled.connect(self._multiview_listen)
                 tile.volumeChanged.connect(self._multiview_volume)
+                tile.volumeCommitted.connect(self._multiview_volume_committed)
                 self._mv_tiles[card["pci"]] = tile
             self._multiview_layout()
             for tile in self._mv_tiles.values():
@@ -8026,7 +10095,7 @@ if HAS_QT:
             QApplication.processEvents()
 
             runner = everlive_multi.MultiCardRunner(
-                ready,
+                cards,
                 parent_winids={pci: t.host_winid() for pci, t in self._mv_tiles.items()},
                 silent_playback=True,
             )
@@ -8034,23 +10103,60 @@ if HAS_QT:
                 runner.set_volume(pci, tile.slider_vol.value())
             started = runner.start_engines()
             _MULTIVIEW_PIDS.update(runner.engine_pids())
-            if started == 0:
-                self._multiview_clear_tiles()
+            self._mv_runner = runner
+
+            failed_cards: List[str] = []
+            for sess in runner.sessions:
+                pci = sess.card.get("pci")
+                sel_id = card_selection_id(sess.card)
+                tile = self._mv_tiles.get(pci)
+                inp = everlive_multi.input_label_for(sess.card)
+                if sess.alive:
+                    if sel_id:
+                        self._card_errors.pop(sel_id, None)
+                    if tile is not None:
+                        audio_text, audio_tone = format_tile_audio_state(
+                            listening=sess.listening,
+                            volume=sess.volume,
+                            is_primary=False,
+                        )
+                        tile.set_tile_state(
+                            input_text=f"{inp} · Starting…",
+                            audio_text=audio_text,
+                            audio_tone=audio_tone,
+                            error_text="",
+                        )
+                else:
+                    err = sess.last_error or "Engine failed to start"
+                    failed_cards.append(f"{card_display_name(sess.card)}: {err}")
+                    if sel_id:
+                        self._card_errors[sel_id] = err
+                    if tile is not None:
+                        tile.set_tile_state(
+                            input_text=f"{inp} · Unavailable",
+                            audio_text="Unavailable",
+                            audio_tone="idle",
+                            error_text=err,
+                        )
+
+            if started > 0:
+                self._mv_timer.start()
+                # The streams appear within the first second; mute them early.
+                for delay in (300, 700):
+                    QTimer.singleShot(delay, self._multiview_mute_now)
+                note = f"{started} more card{'s' if started != 1 else ''} running"
+                if failed_cards:
+                    note += f"; {len(failed_cards)} unavailable (see tile error)"
+                self._set_vfio_notice("Multiview", note, seconds=6.0)
+            else:
                 self._set_vfio_notice(
                     "Multiview Failed",
-                    "No engine started; see ~/.config/everlive/multi/.",
+                    "; ".join(failed_cards) or "No engine started; see tile errors.",
                     seconds=8.0,
                 )
-                return
-            self._mv_runner = runner
-            self._mv_timer.start()
-            # The streams appear within the first second; mute them early.
-            for delay in (300, 700):
-                QTimer.singleShot(delay, self._multiview_mute_now)
-            note = f"{started} more card{'s' if started != 1 else ''} running"
-            if skipped:
-                note += f"; {', '.join(skipped)} not bound to vfio-pci"
-            self._set_vfio_notice("Multiview", note, seconds=6.0)
+            self._refresh_primary_tile_bar()
+            self._update_video_corner_overlay()
+            self._refresh_card_switcher(rescan_bindings=True)
 
         def _multiview_clear_tiles(self):
             for tile in self._mv_tiles.values():
@@ -8556,21 +10662,135 @@ if HAS_QT:
             self._cam_ctrl_layout.addWidget(col_group, row, 0, 1, 2)
             row += 1
 
+        def _refresh_primary_tile_bar(self):
+            """Sync the primary card's tile header and error banner."""
+            if not hasattr(self, "primary_tile_bar"):
+                return
+            multiview_on = bool(getattr(self, "_mv_tiles", None))
+            self.primary_tile_bar.setVisible(multiview_on)
+            hw = getattr(self.streamer, "hw_info", {}) or {}
+            sel_id = card_selection_id(hw)
+            primary_err = str(
+                getattr(self, "_primary_rec_error", "")
+                or getattr(self, "_card_errors", {}).get(sel_id or "", "")
+            ).strip()
+
+            if multiview_on:
+                border = ui_theme.DANGER_BORDER if primary_err else "#4A6FA5"
+                self.primary_tile_frame.setStyleSheet(
+                    "QFrame#primaryTileFrame {"
+                    f" background-color: {ui_theme.VIDEO_BG};"
+                    f" border: 1px solid {border};"
+                    f" border-radius: {ui_theme.SEGMENT_RADIUS_CSS}; }}"
+                )
+            else:
+                self.primary_tile_frame.setStyleSheet(
+                    "QFrame#primaryTileFrame { background: transparent; border: none; }"
+                )
+
+            self.lbl_primary_tile_name.setText(card_display_name(hw))
+
+            duo_inp = None
+            if getattr(self, "duo_mode", False) and hasattr(self, "combo_duo_input"):
+                duo_inp = self.combo_duo_input.currentData()
+            inp = everlive_multi.input_label_for(hw, duo_input=duo_inp)
+            live = getattr(self, "_live", None) or {}
+            if live.get("locked"):
+                res = str(live.get("resolution") or "—")
+                fps = str(live.get("framerate") or "")
+                sig_txt = f"{res} @ {fps}" if fps else res
+            elif getattr(self, "_remote", False):
+                sig_txt = "Remote"
+            elif getattr(self, "_launch_mode", None) or self.streamer.is_running:
+                sig_txt = "No signal"
+            else:
+                sig_txt = "Standby"
+            self.lbl_primary_tile_input.setText(f"{inp} · {sig_txt}")
+
+            audio_lbl = (
+                self.lbl_audio_fmt.state_text() if hasattr(self, "lbl_audio_fmt") else "No Audio"
+            )
+            audio_present = audio_lbl.strip().lower() not in ("", "no audio", "no hdmi audio")
+            vol = self.slider_vol.value() if hasattr(self, "slider_vol") else 100
+            audio_text, audio_tone = format_tile_audio_state(
+                audio_label=audio_lbl,
+                audio_present=audio_present,
+                volume=vol,
+                is_primary=True,
+                muted=bool(getattr(self, "muted", False)),
+            )
+            tone_color = {
+                "active": ui_theme.MINT,
+                "warn": ui_theme.WARN,
+            }.get(audio_tone, ui_theme.TEXT_MUTED)
+            self.lbl_primary_tile_audio.setText(audio_text)
+            self.lbl_primary_tile_audio.setStyleSheet(
+                f"color: {tone_color}; font-size: 11px; font-weight: 600; border: none;"
+            )
+
+            rec_active = bool(getattr(self, "recorder", None) and self.recorder.is_recording)
+            if rec_active:
+                rec_txt = f"● REC {self.recorder.format_elapsed()} · {self.recorder.format_size()}"
+                self.lbl_primary_tile_rec.setText(rec_txt)
+                self.lbl_primary_tile_rec.setVisible(True)
+            else:
+                self.lbl_primary_tile_rec.setText("")
+                self.lbl_primary_tile_rec.setVisible(False)
+
+            show_err = multiview_on and bool(primary_err)
+            self.lbl_primary_tile_error.setText(f"⚠ {primary_err}" if show_err else "")
+            self.lbl_primary_tile_error.setVisible(show_err)
+
         def _multiview_stop(self):
             runner = getattr(self, "_mv_runner", None)
             if runner is None:
+                self._refresh_primary_tile_bar()
+                self._update_video_corner_overlay()
                 return
             self._mv_runner = None
             self._mv_timer.stop()
+            for sess in runner.sessions:
+                sel_id = card_selection_id(sess.card)
+                if sel_id:
+                    self._card_errors.pop(sel_id, None)
             runner.stop_recording()
             # Engines first: their windows live inside the tiles.
             runner.stop_engines()
             _MULTIVIEW_PIDS.clear()
             self._multiview_clear_tiles()
+            self._refresh_primary_tile_bar()
+            self._update_video_corner_overlay()
+            self._sync_recording_ui()
+            self._refresh_card_switcher(rescan_bindings=True)
+
+        def _sync_mv_tile_audio(self, pci: str):
+            runner = getattr(self, "_mv_runner", None)
+            tile = self._mv_tiles.get(pci) if hasattr(self, "_mv_tiles") else None
+            if runner is None or tile is None:
+                return
+            sess = runner.session_for(pci)
+            if sess is None:
+                return
+            audio_lbl, audio_ok = everlive_multi.audio_state_from_status(sess.last_status)
+            audio_text, audio_tone = format_tile_audio_state(
+                audio_label=audio_lbl,
+                audio_present=audio_ok,
+                listening=sess.listening,
+                volume=sess.volume,
+                is_primary=False,
+            )
+            tile.set_tile_state(
+                input_text=tile.lbl_input.text(),
+                audio_text=audio_text,
+                audio_tone=audio_tone,
+                rec_text=tile.lbl_rec.text(),
+                error_text=tile.error_text,
+            )
 
         def _multiview_listen(self, pci: str, enabled: bool):
             if self._mv_runner is not None:
                 self._mv_runner.set_listen(pci, enabled)
+                self._sync_mv_tile_audio(pci)
 
         def _multiview_mute_now(self):
             if self._mv_runner is not None:
@@ -8578,41 +10798,101 @@ if HAS_QT:
 
         def _multiview_volume(self, pci: str, percent: int):
             if self._mv_runner is not None:
-                self._mv_runner.set_volume(pci, percent)
-            volumes = load_settings().get("multiview_volumes", {})
-            if not isinstance(volumes, dict):
-                volumes = {}
+                self._audio_worker.set_multiview_volume(self._mv_runner, pci, percent)
+                self._sync_mv_tile_audio(pci)
+            volumes = dict(self.saved_cfg.get("multiview_volumes") or {})
             volumes[pci] = int(percent)
-            save_settings({"multiview_volumes": volumes})
+            self.saved_cfg["multiview_volumes"] = volumes
+            tile = self._mv_tiles.get(pci)
+            if tile is not None and tile.slider_vol.isSliderDown():
+                self._pending_settings_save["multiview_volumes"] = volumes
+            else:
+                self._schedule_settings_save({"multiview_volumes": volumes})
+
+        def _multiview_volume_committed(self, pci: str, percent: int):
+            volumes = dict(self.saved_cfg.get("multiview_volumes") or {})
+            volumes[pci] = int(percent)
+            self.saved_cfg["multiview_volumes"] = volumes
+            self._pending_settings_save["multiview_volumes"] = volumes
+            self._flush_pending_settings()
 
         def _multiview_poll(self):
             runner = self._mv_runner
             if runner is None:
                 return
             alive = runner.poll()
+            progress_by_pci: Dict[str, List[Dict[str, object]]] = {}
+            for item in runner.recording_progress():
+                progress_by_pci.setdefault(str(item.get("pci") or ""), []).append(item)
+
             for sess in runner.sessions:
-                tile = self._mv_tiles.get(sess.card["pci"])
+                pci = str(sess.card.get("pci") or "")
+                sel_id = card_selection_id(sess.card)
+                tile = self._mv_tiles.get(pci)
                 if tile is None:
                     continue
+                rec_badge, rec_err = format_tile_recording_badge(progress_by_pci.get(pci, ()))
                 if not sess.alive:
-                    tile.set_state("Engine stopped (see ~/.config/everlive/multi/)")
+                    err = sess.last_error or "Engine stopped — inspect inline log"
+                    inp = everlive_multi.input_label_for(sess.card, sess.last_status)
+                    tile.set_tile_state(
+                        input_text=f"{inp} · Stopped",
+                        audio_text="No Audio",
+                        audio_tone="idle",
+                        rec_text="",
+                        error_text=err,
+                    )
+                    if sel_id:
+                        if self._card_errors.get(sel_id) != err:
+                            self._show_engine_failure_panel(
+                                f"{card_display_name(sess.card)} Engine Stopped",
+                                log_path=sess.log_path,
+                            )
+                        self._card_errors[sel_id] = err
                     continue
-                w, h, fps, locked = everlive_multi.signal_geometry(sess.status(timeout=0.2))
-                state = f"{w}×{h} @ {fps:.0f}" if locked else "No signal"
-                rec = ""
-                for src in sess.sources:
-                    if src.active:
-                        rec = f"● REC {src.recorder.format_elapsed()}"
-                tile.set_state(state, rec)
-            if not alive:
-                self._set_vfio_notice(
-                    "Multiview", "The other cards' engines have exited.", seconds=6.0
+
+                st = sess.status(timeout=0.2)
+                sess.last_status = st
+                inp = everlive_multi.input_label_for(sess.card, st)
+                w, h, fps, locked = everlive_multi.signal_geometry(st)
+                if locked:
+                    sig_text = f"{w}×{h} @ {fps:.0f}"
+                elif st is None:
+                    sig_text = "Connecting…"
+                else:
+                    sig_text = "No signal"
+                audio_lbl, audio_ok = everlive_multi.audio_state_from_status(st)
+                audio_text, audio_tone = format_tile_audio_state(
+                    audio_label=audio_lbl,
+                    audio_present=audio_ok,
+                    listening=sess.listening,
+                    volume=sess.volume,
+                    is_primary=False,
                 )
-                self._multiview_stop()
-                if getattr(self, "btn_multiview", None) is not None:
-                    self.btn_multiview.blockSignals(True)
-                    self.btn_multiview.setChecked(False)
-                    self.btn_multiview.blockSignals(False)
+                tile_err = rec_err or sess.last_error
+                tile.set_tile_state(
+                    input_text=f"{inp} · {sig_text}",
+                    audio_text=audio_text,
+                    audio_tone=audio_tone,
+                    rec_text=rec_badge,
+                    error_text=tile_err,
+                )
+                if sel_id:
+                    if tile_err:
+                        self._card_errors[sel_id] = tile_err
+                    else:
+                        self._card_errors.pop(sel_id, None)
+
+            if not alive:
+                self._mv_timer.stop()
+                self._set_vfio_notice(
+                    "Multiview",
+                    "Secondary engine(s) stopped — see tile errors.",
+                    seconds=8.0,
+                )
+            self._refresh_primary_tile_bar()
+            self._sync_recording_ui()
+            self._refresh_card_switcher()
 
         def _multiview_recording_settings(self):
             def _combo(name, default):
@@ -8629,24 +10909,105 @@ if HAS_QT:
                 container=_combo("combo_rec_format", "mkv"),
             )
 
-        def _sync_recording_ui(self):
-            active = bool(getattr(self, "recorder", None) and self.recorder.is_recording)
-            plan = self.recorder.current_plan if active else None
+        def _is_any_recording(self) -> bool:
+            primary = bool(getattr(self, "recorder", None) and self.recorder.is_recording)
+            mv = getattr(self, "_mv_runner", None)
+            secondary = bool(mv is not None and mv.is_recording)
+            return primary or secondary
 
-            if getattr(self, "_osd_recording_state", None) != active:
-                self._osd_recording_state = active
+        def _collect_recording_entries(self) -> List[Dict[str, object]]:
+            """Unified per-card recording progress & error entries."""
+            entries: List[Dict[str, object]] = []
+            hw = getattr(self.streamer, "hw_info", {}) or {}
+            primary_label = card_display_name(hw)
+            primary_rec = getattr(self, "recorder", None)
+            primary_active = bool(primary_rec and primary_rec.is_recording)
+            primary_err = str(getattr(self, "_primary_rec_error", "") or "").strip()
+            if primary_active or primary_err or getattr(self, "_mv_runner", None) is not None:
+                plan = primary_rec.current_plan if primary_rec else None
+                entries.append(
+                    {
+                        "label": primary_label,
+                        "pci": str(hw.get("pci") or ""),
+                        "active": primary_active,
+                        "elapsed": primary_rec.format_elapsed() if primary_active else "",
+                        "size": primary_rec.format_size() if primary_active else "",
+                        "error": primary_err,
+                        "output_path": plan.output_path if plan is not None else "",
+                    }
+                )
+            mv = getattr(self, "_mv_runner", None)
+            if mv is not None:
+                entries.extend(mv.recording_progress())
+            return entries
+
+        def _active_recording_labels(self) -> List[str]:
+            labels: List[str] = []
+            for entry in self._collect_recording_entries():
+                if entry.get("active"):
+                    lbl = str(entry.get("label") or "Card")
+                    elapsed = str(entry.get("elapsed") or "00:00")
+                    labels.append(f"{lbl} ({elapsed})")
+            return labels
+
+        def _sync_mv_tiles_recording(self):
+            mv = getattr(self, "_mv_runner", None)
+            tiles = getattr(self, "_mv_tiles", None)
+            if mv is None or not tiles:
+                return
+            by_pci: Dict[str, List[Dict[str, object]]] = {}
+            for item in mv.recording_progress():
+                by_pci.setdefault(str(item.get("pci") or ""), []).append(item)
+            for sess in mv.sessions:
+                pci = str(sess.card.get("pci") or "")
+                tile = tiles.get(pci)
+                if tile is None:
+                    continue
+                rec_badge, rec_err = format_tile_recording_badge(by_pci.get(pci, ()))
+                tile.set_tile_state(
+                    input_text=tile.lbl_input.text(),
+                    rec_text=rec_badge,
+                    error_text=rec_err or sess.last_error,
+                )
+
+        def _sync_recording_ui(self):
+            primary_active = bool(getattr(self, "recorder", None) and self.recorder.is_recording)
+            active = self._is_any_recording()
+            plan = self.recorder.current_plan if primary_active else None
+            mv = getattr(self, "_mv_runner", None)
+            entries = self._collect_recording_entries()
+            active_entries = [e for e in entries if e.get("active")]
+            failed_entries = [e for e in entries if e.get("error")]
+            active_count = len(active_entries)
+            total_count = len(entries)
+            is_multi = mv is not None or total_count > 1
+
+            if getattr(self, "_osd_recording_state", None) != primary_active:
+                self._osd_recording_state = primary_active
                 ipc = getattr(self, "_ipc", None)
                 if ipc is not None and ipc.connected:
-                    ipc.set_recording(active)
+                    ipc.set_recording(primary_active)
 
             if hasattr(self, "btn_record"):
                 self.btn_record.set_icon(
                     "stop" if active else "record",
                     color=ui_theme.ON_ACCENT if active else ui_theme.DANGER,
                 )
-                self.btn_record.setToolTip(
-                    "Stop Video Recording (Ctrl+R)" if active else "Start Video Recording (Ctrl+R)"
-                )
+                if active and is_multi:
+                    take_txt = (
+                        f" · Take {self._active_take_stamp}"
+                        if getattr(self, "_active_take_stamp", "")
+                        else ""
+                    )
+                    self.btn_record.setToolTip(
+                        f"Stop All Recordings ({active_count}/{total_count} active{take_txt})"
+                    )
+                elif active:
+                    self.btn_record.setToolTip("Stop Video Recording (Ctrl+R)")
+                elif is_multi:
+                    self.btn_record.setToolTip("Start Recording All Cards (Ctrl+R)")
+                else:
+                    self.btn_record.setToolTip("Start Video Recording (Ctrl+R)")
                 if bool(self.btn_record.property("recording")) != active:
                     self.btn_record.setProperty("recording", active)
                     self.btn_record.style().unpolish(self.btn_record)
@@ -8654,16 +11015,94 @@ if HAS_QT:
 
             if hasattr(self, "chip_bar_record"):
                 self.chip_bar_record.setVisible(active)
+                if active:
+                    elapsed = str(
+                        (active_entries[0].get("elapsed") if active_entries else "") or "00:00"
+                    )
+                    if is_multi:
+                        if failed_entries:
+                            chip_txt = (
+                                f"REC {active_count}/{total_count}"
+                                f" ({len(failed_entries)} failed) · {elapsed}"
+                            )
+                            chip_tone = "warn"
+                        else:
+                            chip_txt = f"REC {active_count}/{total_count} · {elapsed}"
+                            chip_tone = "danger"
+                    else:
+                        chip_txt = f"REC {elapsed}"
+                        chip_tone = "danger"
+                    if (
+                        self.chip_bar_record.state_text() != chip_txt
+                        or self.chip_bar_record.tone() != chip_tone
+                    ):
+                        self.chip_bar_record.set_state(chip_txt, chip_tone)
+                    tip_lines = []
+                    if getattr(self, "_active_take_stamp", ""):
+                        tip_lines.append(f"Take: {self._active_take_stamp}")
+                    for ent in entries:
+                        if ent.get("active"):
+                            sz = f" · {ent['size']}" if ent.get("size") else ""
+                            tip_lines.append(f"● {ent['label']}: {ent.get('elapsed', '00:00')}{sz}")
+                        elif ent.get("error"):
+                            tip_lines.append(f"⚠ {ent['label']}: {ent['error']}")
+                    if tip_lines:
+                        self.chip_bar_record.setToolTip("\n".join(tip_lines))
+
+            if hasattr(self, "btn_stop_all_rec"):
+                self.btn_stop_all_rec.setVisible(active and is_multi)
+                if active and is_multi:
+                    self.btn_stop_all_rec.setText(f"Stop All ({active_count})")
 
             if hasattr(self, "lbl_rec_status"):
-                if active and plan is not None:
+                if active and is_multi:
+                    if failed_entries:
+                        self.lbl_rec_status.setText(
+                            f"● {active_count}/{total_count} active · {len(failed_entries)} failed"
+                        )
+                        self.lbl_rec_status.setStyleSheet(
+                            f"color: {ui_theme.WARN}; font-weight: 700;"
+                        )
+                    else:
+                        elapsed = str(
+                            (active_entries[0].get("elapsed") if active_entries else "") or "00:00"
+                        )
+                        self.lbl_rec_status.setText(
+                            f"● {active_count}/{total_count} cards · {elapsed}"
+                        )
+                        self.lbl_rec_status.setStyleSheet("color: #FF6B7A; font-weight: 700;")
+                elif primary_active and plan is not None:
                     self.lbl_rec_status.setText(
                         f"● {self.recorder.format_elapsed()} · {plan.fps} fps"
                     )
                     self.lbl_rec_status.setStyleSheet("color: #FF6B7A; font-weight: 700;")
+                elif failed_entries:
+                    self.lbl_rec_status.setText(f"⚠ {len(failed_entries)} failed")
+                    self.lbl_rec_status.setStyleSheet(
+                        f"color: {ui_theme.DANGER}; font-weight: 700;"
+                    )
                 else:
                     self.lbl_rec_status.setText("Standby")
                     self.lbl_rec_status.setStyleSheet("")
+
+            if hasattr(self, "rec_progress_frame"):
+                show_prog = is_multi and (active or bool(failed_entries))
+                self.rec_progress_frame.setVisible(show_prog)
+                if show_prog:
+                    stamp = getattr(self, "_active_take_stamp", "")
+                    self.lbl_rec_take.setText(f"Take {stamp}" if stamp else "Multi-card take")
+                    lines = []
+                    for ent in entries:
+                        lbl = str(ent.get("label") or "Card")
+                        if ent.get("active"):
+                            sz = f" · {ent['size']}" if ent.get("size") else ""
+                            lines.append(f"● {lbl}: {ent.get('elapsed', '00:00')}{sz}")
+                        elif ent.get("error"):
+                            lines.append(f"⚠ {lbl}: {ent['error']}")
+                        else:
+                            lines.append(f"○ {lbl}: Idle")
+                    self.lbl_rec_cards.setText("\n".join(lines))
+                    self.btn_rec_stop_all.setVisible(active)
 
             for attr in (
                 "combo_rec_fps",
@@ -8680,41 +11119,91 @@ if HAS_QT:
         def _poll_recording_state(self):
             if not hasattr(self, "recorder"):
                 return
+            changed = False
             if self.recorder.is_recording or self._rec_was_active:
                 alive = self.recorder.poll()
                 if not alive and self._rec_was_active:
                     self._rec_was_active = False
-                    self._sync_recording_ui()
+                    changed = True
+                    hw = getattr(self.streamer, "hw_info", {}) or {}
+                    sel_id = card_selection_id(hw)
                     if self.recorder.last_error:
-                        self._set_vfio_notice(
-                            "Recording Error", self.recorder.last_error, seconds=8.0
-                        )
-                    else:
+                        self._primary_rec_error = self.recorder.last_error
+                        if sel_id:
+                            self._card_errors[sel_id] = self.recorder.last_error
+                        if self._is_any_recording():
+                            self._set_vfio_notice(
+                                "Partial Recording Failure",
+                                f"{card_display_name(hw)}: {self.recorder.last_error} · "
+                                "other card(s) still recording.",
+                                seconds=8.0,
+                            )
+                        else:
+                            self._set_vfio_notice(
+                                "Recording Error", self.recorder.last_error, seconds=8.0
+                            )
+                    elif not self._is_any_recording():
                         self._set_vfio_notice(
                             "Recording Stopped", "Capture writer exited cleanly.", seconds=5.0
                         )
                 else:
-                    self._sync_recording_ui()
+                    changed = True
+
+            mv = getattr(self, "_mv_runner", None)
+            if mv is not None:
+                for item in mv.recording_progress():
+                    key = f"{item.get('pci')}:{item.get('input_index')}"
+                    err = str(item.get("error") or "").strip()
+                    if err and self._mv_seen_rec_errors.get(key) != err:
+                        self._mv_seen_rec_errors[key] = err
+                        changed = True
+                        still = self._active_recording_labels()
+                        suffix = (
+                            f" · {len(still)} still recording."
+                            if still
+                            else " · all recordings stopped."
+                        )
+                        self._set_vfio_notice(
+                            "Partial Recording Failure" if still else "Recording Error",
+                            f"{item.get('label')}: {err}{suffix}",
+                            seconds=8.0,
+                        )
+
+            if changed or self._is_any_recording():
+                self._sync_recording_ui()
+                if getattr(self, "_mv_tiles", None):
+                    self._refresh_primary_tile_bar()
+                    self._sync_mv_tiles_recording()
+                self._refresh_card_switcher()
 
         def toggle_recording(self):
-            if self.recorder.is_recording:
+            if self._is_any_recording():
                 self.stop_recording()
             else:
                 self.start_recording()
 
-        def start_recording(self) -> bool:
-            if self.recorder.is_recording:
+        def _set_record_checking_ui(self, checking: bool) -> None:
+            btn = getattr(self, "btn_record", None)
+            if btn is not None:
+                btn.setEnabled(not checking)
+                if checking:
+                    btn.setToolTip("Checking available video encoder…")
+                else:
+                    self._sync_recording_ui()
+
+        def start_recording(self, _resolved_encoder: Optional[str] = None) -> bool:
+            if self._is_any_recording():
                 return True
-            shm_alive = any(
-                os.path.exists(f"/dev/shm/{m}_v4l2_shm")
-                for m in (MODEL_GC573, MODEL_GC570D, MODEL_HWSUHD)
-            )
-            if self.vfio_mode and not (
+            mv = getattr(self, "_mv_runner", None)
+            mv_has_alive = bool(mv is not None and any(s.alive for s in mv.sessions))
+            shm_alive = card_profile.any_framestore_shm_exists()
+            primary_ready = (not self.vfio_mode) or bool(
                 self.streamer.is_running
                 or self._remote
                 or self._background_service_active
                 or shm_alive
-            ):
+            )
+            if not primary_ready and not mv_has_alive:
                 self._set_vfio_notice(
                     "Capture Inactive",
                     "Start Gaming or Studio first before recording.",
@@ -8722,144 +11211,286 @@ if HAS_QT:
                 )
                 return False
 
-            w, h, src_fps = self._recording_geometry_and_fps()
-            fg_cfg = self._framegen_config()
-            win_id = self._get_video_host_winid() if self._is_embedded_gaming_active() else None
-            win_rect = None
-            if win_id is not None and hasattr(self, "video_host"):
-                try:
-                    tl = self.video_host.mapToGlobal(QPointF(0, 0).toPoint())
-                    sz = self.video_host.size()
-                    dpr = float(self.video_host.devicePixelRatioF() or 1.0)
-                    win_rect = (
-                        int(round(tl.x() * dpr)),
-                        int(round(tl.y() * dpr)),
-                        max(2, int(round(sz.width() * dpr)) & ~1),
-                        max(2, int(round(sz.height() * dpr)) & ~1),
-                    )
-                except Exception:
-                    win_rect = None
-            preload_lib = (
-                app_integrations.find_preload_library(self.card_profile) if self.vfio_mode else None
+            enc_setting = (
+                self.combo_rec_encoder.currentData()
+                if hasattr(self, "combo_rec_encoder")
+                else "auto"
             )
-            duo_inp = (
-                self.combo_duo_input.currentData()
-                if hasattr(self, "combo_duo_input")
-                else self.saved_cfg.get("duo_input", 0)
-            )
-            rec_audio = (
-                self.combo_rec_audio.currentData()
-                if hasattr(self, "combo_rec_audio")
-                else self.saved_cfg.get("rec_audio", "everlive")
-            )
-            audio_tap_active = bool(
-                self.vfio_mode and hasattr(self, "chk_audio_tap") and self.chk_audio_tap.isChecked()
-            )
-            audio_source = everlive_recorder.resolve_pulse_monitor(
-                audio_tap_active=audio_tap_active,
-                audio_tap_node=AUDIO_TAP_NODE,
-                audio_mode=rec_audio or "everlive",
-                model=self.model,
-                duo_input=int(duo_inp or 0),
-            )
-            out_dir = (
-                self.saved_cfg.get("rec_dir", "").strip()
-                or everlive_recorder.default_recording_dir()
-            )
-            v4l2_dev = None if self.vfio_mode else getattr(self.streamer, "vdev", None)
-
-            plan_args = dict(
-                output_dir=out_dir,
-                model=self.model,
-                duo_input=int(duo_inp or 0),
-                vfio_mode=self.vfio_mode,
-                v4l2_device=v4l2_dev,
-                preload_library=preload_lib,
-                width=w,
-                height=h,
-                source_fps=src_fps,
-                fps_setting=(
-                    self.combo_rec_fps.currentData() if hasattr(self, "combo_rec_fps") else "auto"
-                ),
-                source_setting=(
-                    self.combo_rec_source.currentData()
-                    if hasattr(self, "combo_rec_source")
-                    else "auto"
-                ),
-                framegen_mode=fg_cfg.get("framegen_mode", "off"),
-                fg_multiplier=int(fg_cfg.get("fg_multiplier", 2)),
-                encoder_setting=(
-                    self.combo_rec_encoder.currentData()
-                    if hasattr(self, "combo_rec_encoder")
-                    else "auto"
-                ),
-                quality_setting=(
-                    self.combo_rec_quality.currentData()
-                    if hasattr(self, "combo_rec_quality")
-                    else "high"
-                ),
-                container_format=(
-                    self.combo_rec_format.currentData()
-                    if hasattr(self, "combo_rec_format")
-                    else "mkv"
-                ),
-                window_id=win_id,
-                window_rect=win_rect,
-                audio_source=audio_source,
-            )
-            plan = everlive_recorder.build_recording_plan(**plan_args)
-            if plan.stop_signal is None:
-                pip = self._webcam_recording_overlay(plan)
-                if pip is not None:
-                    plan_args["pip"] = pip
-                    plan = everlive_recorder.build_recording_plan(**plan_args)
-            mv = self._mv_runner
-            stamp = everlive_multi.take_stamp()
-            if mv is not None:
-                # One take: every card's file carries the same timestamp.
-                plan = everlive_recorder.build_recording_plan(
-                    **plan_args,
-                    filename=everlive_multi.take_filename_for(
-                        self.model,
-                        getattr(self.streamer, "hw_info", {}).get("pci") or "card",
-                        int(duo_inp or 0) if self.duo_mode else 0,
-                        stamp,
-                        plan.fps,
-                        plan_args["container_format"],
+            runner = getattr(self, "_task_runner", None)
+            probe_may_block = getattr(
+                everlive_recorder.resolve_encoder, "__module__", ""
+            ) == "everlive_recorder" and not everlive_recorder.is_encoder_probe_cached(enc_setting)
+            if (
+                primary_ready
+                and _resolved_encoder is None
+                and isinstance(runner, TaskRunner)
+                and probe_may_block
+            ):
+                if runner.is_running("encoder_probe"):
+                    return False
+                self._set_record_checking_ui(True)
+                self._set_vfio_notice(
+                    "Checking Encoder",
+                    "Checking available video encoder…",
+                    seconds=4.0,
+                )
+                runner.submit(
+                    "encoder_probe",
+                    lambda: everlive_recorder.warm_probe_cache(enc_setting),
+                    on_success=lambda info: (
+                        self._set_record_checking_ui(False),
+                        self.start_recording(
+                            _resolved_encoder=str((info or {}).get("encoder") or "libx264")
+                        ),
                     ),
+                    on_error=lambda exc: (
+                        self._set_record_checking_ui(False),
+                        self._set_vfio_notice(
+                            "Recording Failed", f"Encoder probe failed: {exc}", seconds=6.0
+                        ),
+                    ),
+                    on_cancel=lambda: self._set_record_checking_ui(False),
+                )
+                return False
+
+            stamp = everlive_multi.take_stamp()
+            self._active_take_stamp = stamp
+            self._primary_rec_error = ""
+            self._mv_seen_rec_errors.clear()
+
+            hw = getattr(self.streamer, "hw_info", {}) or {}
+            primary_id = card_selection_id(hw)
+            primary_label = card_display_name(hw)
+            if primary_id:
+                self._card_errors.pop(primary_id, None)
+
+            entries: List[Dict[str, object]] = []
+            plan = None
+            ok_primary = False
+            msg_primary = ""
+
+            if primary_ready:
+                w, h, src_fps = self._recording_geometry_and_fps()
+                fg_cfg = self._framegen_config()
+                win_id = self._get_video_host_winid() if self._is_embedded_gaming_active() else None
+                win_rect = None
+                if win_id is not None and hasattr(self, "video_host"):
+                    try:
+                        tl = self.video_host.mapToGlobal(QPointF(0, 0).toPoint())
+                        sz = self.video_host.size()
+                        dpr = float(self.video_host.devicePixelRatioF() or 1.0)
+                        win_rect = (
+                            int(round(tl.x() * dpr)),
+                            int(round(tl.y() * dpr)),
+                            max(2, int(round(sz.width() * dpr)) & ~1),
+                            max(2, int(round(sz.height() * dpr)) & ~1),
+                        )
+                    except Exception:
+                        win_rect = None
+                preload_lib = (
+                    app_integrations.find_preload_library(self.card_profile)
+                    if self.vfio_mode
+                    else None
+                )
+                duo_inp = (
+                    self.combo_duo_input.currentData()
+                    if hasattr(self, "combo_duo_input")
+                    else self.saved_cfg.get("duo_input", 0)
+                )
+                rec_audio = (
+                    self.combo_rec_audio.currentData()
+                    if hasattr(self, "combo_rec_audio")
+                    else self.saved_cfg.get("rec_audio", "everlive")
+                )
+                audio_tap_active = bool(
+                    self.vfio_mode
+                    and hasattr(self, "chk_audio_tap")
+                    and self.chk_audio_tap.isChecked()
+                )
+                audio_mode = rec_audio or "everlive"
+                audio_source = everlive_recorder.resolve_pulse_monitor(
+                    audio_tap_active=audio_tap_active,
+                    audio_tap_node=AUDIO_TAP_NODE,
+                    audio_mode=audio_mode,
+                    model=self.model,
+                    duo_input=int(duo_inp or 0),
+                    ensure_links=False,
+                )
+                if audio_mode == "everlive" and not audio_tap_active and self.model != MODEL_GC570D:
+                    threading.Thread(
+                        target=everlive_recorder.ensure_isolated_audio_links,
+                        args=(AUDIO_TAP_NODE,),
+                        name="hub-rec-audio-links",
+                        daemon=True,
+                    ).start()
+                out_dir = (
+                    self.saved_cfg.get("rec_dir", "").strip()
+                    or everlive_recorder.default_recording_dir()
+                )
+                v4l2_dev = None if self.vfio_mode else getattr(self.streamer, "vdev", None)
+
+                plan_args = dict(
+                    output_dir=out_dir,
+                    model=self.model,
+                    duo_input=int(duo_inp or 0),
+                    vfio_mode=self.vfio_mode,
+                    v4l2_device=v4l2_dev,
+                    preload_library=preload_lib,
+                    width=w,
+                    height=h,
+                    source_fps=src_fps,
+                    fps_setting=(
+                        self.combo_rec_fps.currentData()
+                        if hasattr(self, "combo_rec_fps")
+                        else "auto"
+                    ),
+                    source_setting=(
+                        self.combo_rec_source.currentData()
+                        if hasattr(self, "combo_rec_source")
+                        else "auto"
+                    ),
+                    framegen_mode=fg_cfg.get("framegen_mode", "off"),
+                    fg_multiplier=int(fg_cfg.get("fg_multiplier", 2)),
+                    encoder_setting=(
+                        self.combo_rec_encoder.currentData()
+                        if hasattr(self, "combo_rec_encoder")
+                        else "auto"
+                    ),
+                    quality_setting=(
+                        self.combo_rec_quality.currentData()
+                        if hasattr(self, "combo_rec_quality")
+                        else "high"
+                    ),
+                    container_format=(
+                        self.combo_rec_format.currentData()
+                        if hasattr(self, "combo_rec_format")
+                        else "mkv"
+                    ),
+                    window_id=win_id,
+                    window_rect=win_rect,
+                    audio_source=audio_source,
+                )
+                if _resolved_encoder is not None:
+                    plan_args["resolved_encoder"] = _resolved_encoder
+                plan = everlive_recorder.build_recording_plan(**plan_args)
+                if plan.stop_signal is None:
+                    pip = self._webcam_recording_overlay(plan)
+                    if pip is not None:
+                        plan_args["pip"] = pip
+                        plan = everlive_recorder.build_recording_plan(**plan_args)
+                if mv is not None:
+                    # One take: every card's file carries the same timestamp.
+                    plan = everlive_recorder.build_recording_plan(
+                        **plan_args,
+                        filename=everlive_multi.take_filename_for(
+                            self.model,
+                            hw.get("pci") or "card",
+                            int(duo_inp or 0) if self.duo_mode else 0,
+                            stamp,
+                            plan.fps,
+                            plan_args["container_format"],
+                        ),
+                    )
+                ok_primary, msg_primary = self.recorder.start(plan, startup_check_s=0.02)
+                self._rec_was_active = ok_primary
+                if ok_primary:
+                    QTimer.singleShot(250, self._poll_recording_state)
+                if not ok_primary:
+                    self._primary_rec_error = msg_primary
+                    if primary_id:
+                        self._card_errors[primary_id] = msg_primary
+                entries.append({"label": primary_label, "ok": ok_primary, "message": msg_primary})
+            elif mv is not None:
+                self._primary_rec_error = "Primary capture inactive"
+                if primary_id:
+                    self._card_errors[primary_id] = self._primary_rec_error
+                entries.append(
+                    {
+                        "label": primary_label,
+                        "ok": False,
+                        "message": self._primary_rec_error,
+                    }
                 )
 
-            ok, msg = self.recorder.start(plan)
-            self._rec_was_active = ok
-            extra = 0
-            if mv is not None and ok:
+            if mv is not None:
                 self._multiview_recording_settings()
-                extra = mv.start_recording(stamp)
+                _mv_stamp, mv_results = mv.start_recording_detailed(stamp)
+                for res in mv_results:
+                    entries.append({"label": res.label, "ok": res.ok, "message": res.message})
+                    if not res.ok:
+                        key = f"{res.pci}:{res.input_index}"
+                        self._mv_seen_rec_errors[key] = res.message
+                        if res.pci:
+                            self._card_errors[res.pci] = res.message
+
+            self._last_take_entries = entries
             self._sync_recording_ui()
-            if ok:
-                more = f" + {extra} more card{'s' if extra != 1 else ''}" if extra else ""
-                if plan.pip is not None:
-                    more += " · webcam overlay"
+            self._refresh_primary_tile_bar()
+            self._sync_mv_tiles_recording()
+            self._refresh_card_switcher()
+
+            any_ok = any(e["ok"] for e in entries)
+            all_ok = bool(entries) and all(e["ok"] for e in entries)
+            if mv is None:
+                if ok_primary and plan is not None:
+                    more = " · webcam overlay" if plan.pip is not None else ""
+                    self._set_vfio_notice(
+                        "Recording Started",
+                        f"{plan.width}×{plan.height} @ {plan.fps} FPS ({plan.encoder}) → "
+                        f"{os.path.basename(plan.output_path)}{more}",
+                        seconds=6.0,
+                    )
+                else:
+                    self._set_vfio_notice("Recording Failed", msg_primary, seconds=8.0)
+            else:
+                title, detail, _tone = summarize_take_results(stamp, entries, action="start")
+                if all_ok and plan is not None:
+                    detail = f"{detail} · {os.path.basename(plan.output_path)}"
+                self._set_vfio_notice(title, detail, seconds=8.0)
+            return any_ok
+
+        def stop_recording(self):
+            mv = getattr(self, "_mv_runner", None)
+            primary_was = bool(
+                getattr(self, "recorder", None)
+                and (self.recorder.is_recording or self._rec_was_active)
+            )
+            mv_was = bool(mv is not None and mv.is_recording)
+            if not primary_was and not mv_was:
+                return
+
+            stop_entries: List[Dict[str, object]] = []
+            hw = getattr(self.streamer, "hw_info", {}) or {}
+            if primary_was:
+                try:
+                    ok_p, msg_p = self.recorder.stop()
+                except Exception as exc:
+                    ok_p, msg_p = False, str(exc) or "Stop failed"
+                self._rec_was_active = False
+                stop_entries.append({"label": card_display_name(hw), "ok": ok_p, "message": msg_p})
+
+            if mv is not None:
+                for res in mv.stop_recording():
+                    stop_entries.append({"label": res.label, "ok": res.ok, "message": res.message})
+
+            self._sync_recording_ui()
+            self._refresh_primary_tile_bar()
+            self._sync_mv_tiles_recording()
+            self._refresh_card_switcher()
+
+            if mv is None and len(stop_entries) == 1:
+                ok_single = bool(stop_entries[0]["ok"])
+                msg_single = str(stop_entries[0]["message"])
                 self._set_vfio_notice(
-                    "Recording Started",
-                    f"{plan.width}×{plan.height} @ {plan.fps} FPS ({plan.encoder}) → {os.path.basename(plan.output_path)}{more}",
+                    "Recording Saved" if ok_single else "Recording Stopped",
+                    msg_single,
                     seconds=6.0,
                 )
             else:
-                self._set_vfio_notice("Recording Failed", msg, seconds=8.0)
-            return ok
-
-        def stop_recording(self):
-            if self._mv_runner is not None:
-                self._mv_runner.stop_recording()
-            if not self.recorder.is_recording and not self._rec_was_active:
-                return
-            ok, msg = self.recorder.stop()
-            self._rec_was_active = False
-            self._sync_recording_ui()
-            self._set_vfio_notice(
-                "Recording Saved" if ok else "Recording Stopped", msg, seconds=6.0
-            )
+                title, detail, _tone = summarize_take_results(
+                    self._active_take_stamp, stop_entries, action="stop"
+                )
+                self._set_vfio_notice(title, detail, seconds=8.0)
 
         def _stop_stream(self):
             self._multiview_stop()
@@ -8984,6 +11615,7 @@ if HAS_QT:
                     parent_winid=parent_wid,
                 )
                 if success:
+                    self._clear_error_panel()
                     self._set_launch_running(True, "gaming")
                     if getattr(self.streamer, "_stopped_duo_service", False):
                         self._service_was_active = True
@@ -8997,13 +11629,35 @@ if HAS_QT:
                     QTimer.singleShot(350, self._ipc_try_attach)
                 else:
                     self._refresh_stage_overlay()
-                    self._set_vfio_notice(
-                        "Userspace Engine Failed",
-                        "See ~/.config/everlive/streamer.log for the hardware error",
-                    )
+                    info = self._show_engine_failure_panel("Userspace Engine Failed")
+                    self._set_vfio_notice(info.title, info.summary)
                     self._restore_service_after_failed_start()
                     QTimer.singleShot(300, self._restore_led_after_stream)
                 return
+
+            if not self.uvc_mode and not getattr(self.streamer, "kernel_mode", False):
+                cards = getattr(self, "_capture_cards", None) or []
+                unbound = [
+                    c for c in cards if c.get("pci") and str(c.get("driver") or "") != "vfio-pci"
+                ]
+                if unbound:
+                    card = unbound[0]
+                    cmd = everlive_onboarding.bind_command_for_card(card)
+                    info = everlive_onboarding.RecoveryInfo(
+                        kind="unbound",
+                        title="Card detected, not bound → Bind",
+                        summary=(
+                            f"{card_display_name(card)} is not bound to vfio-pci yet. "
+                            "Click Bind to attach the VFIO driver."
+                        ),
+                        fix_command=f"sudo {' '.join(cmd)}" if cmd else "",
+                        fix_note="Click Bind to attach vfio-pci without opening a terminal.",
+                        action_label="Bind",
+                        action_key="bind",
+                    )
+                    self._show_error_recovery(info)
+                    self._set_vfio_notice(info.title, info.summary)
+                    return
 
             preset = self.combo_presets.currentText()
             vol = self.slider_vol.value() / 100.0
@@ -9126,6 +11780,7 @@ if HAS_QT:
                 fg_low_latency=fg_cfg["fg_low_latency"],
             )
             if success:
+                self._clear_error_panel()
                 self._set_launch_running(True, "studio")
                 if getattr(self.streamer, "_stopped_duo_service", False):
                     self._service_was_active = True
@@ -9148,10 +11803,8 @@ if HAS_QT:
                     )
                 self._check_audio_sink()
             else:
-                self._set_vfio_notice(
-                    "Studio Engine Failed",
-                    "See ~/.config/everlive/streamer.log for the hardware error",
-                )
+                info = self._show_engine_failure_panel("Studio Engine Failed")
+                self._set_vfio_notice(info.title, info.summary)
                 self._restore_service_after_failed_start()
                 QTimer.singleShot(300, self._restore_led_after_stream)
 
@@ -9218,92 +11871,111 @@ if HAS_QT:
             for all cards; this decides what the current card shows.  The
             GC573 and GC570D keep exactly the controls they always had.
             """
-            duo = self.duo_mode
-            gc573 = self.model == MODEL_GC573
-            avermedia = self.model in (MODEL_GC573, MODEL_GC570D)
             profile = self.card_profile
+            hello_methods = (
+                getattr(self._ipc, "hello_methods", None)
+                if getattr(self, "_ipc", None) is not None
+                and getattr(self._ipc, "connected", False)
+                else None
+            )
 
             # Header: card name and the DUO input selector.
             hw = getattr(self.streamer, "hw_info", {}) or {}
             if getattr(self.streamer, "mode", "unknown") != "unknown" or hw.get("pci"):
-                self._card_full_label = MODEL_NAMES.get(self.model, MODEL_NAMES[MODEL_GC573])
-                self._card_short_label = (
-                    "GC570D • DUO"
-                    if duo
-                    else "HWS • 4K"
-                    if self.model == MODEL_HWSUHD
-                    else "GC573 • 4K"
-                )
+                self._card_full_label = MODEL_NAMES.get(self.model, profile.display_name)
+                self._card_short_label = profile.short_label or self._card_full_label
                 self.lbl_card_title.setStyleSheet("")
-            self.combo_duo_input.setVisible(duo)
+            dual_ok, _ = card_profile.ui_control_state(profile, "dual_input", hello_methods)
+            self.combo_duo_input.setVisible(dual_ok)
             if hasattr(self, "combo_card"):
+                target_id = card_selection_id(hw)
                 self.combo_card.blockSignals(True)
                 for i in range(self.combo_card.count()):
-                    if self.combo_card.itemData(i) == hw.get("pci"):
+                    if self.combo_card.itemData(i) == target_id:
                         self.combo_card.setCurrentIndex(i)
                 self.combo_card.blockSignals(False)
+                self._refresh_card_switcher()
 
-            # EDID & handshake (the HWS UHD card has no host-side EDID).
-            self._card_edid.setVisible(profile.supports(CAP_EDID) or avermedia)
-            self._set_edid_mode_text("Downstream Copy" if duo else self._edid_profile_label())
-            self.btn_edid_bridge.setVisible(duo)
-            self.btn_edid_copy.setVisible(duo)
+            # EDID & handshake (driven by manifest ui.controls + capabilities + hello.methods).
+            edid_ok, edid_tip = card_profile.ui_control_state(profile, "edid", hello_methods)
+            edid_policy_ok, _ = card_profile.ui_control_state(profile, "edid_policy", hello_methods)
+            edid_presets_ok, _ = card_profile.ui_control_state(
+                profile, "edid_presets", hello_methods
+            )
+            self._card_edid.setVisible(edid_ok)
+            if not edid_ok:
+                self._card_edid.setToolTip(edid_tip)
+            self._set_edid_mode_text(
+                "Downstream Copy" if edid_policy_ok else self._edid_profile_label()
+            )
+            self.btn_edid_bridge.setVisible(edid_policy_ok)
+            self.btn_edid_copy.setVisible(edid_policy_ok)
             self._grid_edid.removeWidget(self.btn_edid_hpd)
-            self._grid_edid.addWidget(self.btn_edid_hpd, 2 if duo else 1, 0, 1, 2)
+            self._grid_edid.addWidget(self.btn_edid_hpd, 2 if edid_policy_ok else 1, 0, 1, 2)
             self.btn_edid_hpd.setToolTip(
                 "Re-trigger the HDMI hot-plug handshake on the selected input."
-                if duo
+                if edid_policy_ok
                 else "Trigger a hardware HDMI handshake (HPD pulse)."
             )
 
             # EDID profile / preset.
-            self._presets_field.setVisible(
-                not self.vfio_mode or profile.supports(CAP_EDID) or avermedia
-            )
-            self.combo_presets.setEnabled(not duo)
-            if duo:
+            self._presets_field.setVisible(not self.vfio_mode or edid_ok)
+            self.combo_presets.setEnabled(edid_presets_ok or not self.vfio_mode)
+            if edid_policy_ok:
                 self.combo_presets.setToolTip(
-                    "The Live Gamer DUO selects the EDID policy with the "
-                    "EDID: Bridge / Copy buttons in the transport bar."
+                    "This card selects the EDID policy with the EDID: Bridge / Copy buttons."
                 )
+            elif not edid_presets_ok and self.vfio_mode:
+                self.combo_presets.setToolTip(card_profile.NOT_SUPPORTED_TOOLTIP)
             elif self.vfio_mode:
                 self.combo_presets.setToolTip(getattr(self, "_presets_tooltip", ""))
             self._update_edid_port_label()
 
-            # HDR tonemapping (the DUO keeps the controls it always showed).
-            show_hdr = profile.supports_hdr or avermedia
+            # HDR tonemapping.
+            show_hdr, hdr_tip = card_profile.ui_control_state(profile, "hdr", hello_methods)
             self._toggle_rows[self.chk_hdr].setVisible(show_hdr)
             self._hdr_exposure_box.setVisible(show_hdr)
+            if not show_hdr:
+                self.chk_hdr.setToolTip(hdr_tip)
 
-            # Frame generation: GC573 only, as before.
-            self._card_fg.setVisible(not duo and profile.supports_framegen)
+            # Frame generation.
+            show_fg, fg_tip = card_profile.ui_control_state(profile, "framegen", hello_methods)
+            self._card_fg.setVisible(show_fg)
+            if not show_fg:
+                self._card_fg.setToolTip(fg_tip)
 
-            # Audio layout: both other cards publish stereo only.
-            if duo:
-                self.combo_audio_channels.setEnabled(False)
-                self.combo_audio_channels.setToolTip(
-                    "The Live Gamer DUO engine publishes stereo only."
-                )
-            elif self.model == MODEL_HWSUHD:
-                self.combo_audio_channels.setEnabled(False)
-                self.combo_audio_channels.setToolTip("This card delivers 48 kHz stereo only.")
-            else:
-                self.combo_audio_channels.setEnabled(True)
+            # Audio layout.
+            audio_ok, audio_tip = card_profile.ui_control_state(
+                profile, "bitstream_audio", hello_methods
+            )
+            self.combo_audio_channels.setEnabled(audio_ok)
+            if audio_ok:
                 self.combo_audio_channels.setToolTip("")
+            else:
+                note = str(profile.ui_meta.get("audio_channels_note") or "").strip()
+                self.combo_audio_channels.setToolTip(note or audio_tip)
 
-            # RGB LED and the GC573-only service audio tap.
-            self._card_led.setVisible(profile.supports_rgb_led or avermedia)
-            self._toggle_rows[self.chk_service_audio_tap].setVisible(gc573)
+            # RGB LED and service audio tap.
+            show_led, led_tip = card_profile.ui_control_state(profile, "rgb_led", hello_methods)
+            self._card_led.setVisible(show_led)
+            if not show_led:
+                self._card_led.setToolTip(led_tip)
+            tap_ok, tap_tip = card_profile.ui_control_state(
+                profile, "service_audio_tap", hello_methods
+            )
+            self._toggle_rows[self.chk_service_audio_tap].setVisible(tap_ok)
+            if not tap_ok:
+                self.chk_service_audio_tap.setToolTip(tap_tip)
 
             self._update_vdev_label()
+            self._refresh_integrations_view(probe_audio=False)
             self._apply_responsive_chrome()
 
         def _card_has_hdr(self) -> bool:
-            # The DUO keeps the HDR wording it always showed.
-            return self.card_profile.supports_hdr or self.model in (MODEL_GC573, MODEL_GC570D)
+            return self.card_profile.supports_hdr
 
         def _card_has_edid(self) -> bool:
-            return self.card_profile.supports(CAP_EDID) or self.model in (MODEL_GC573, MODEL_GC570D)
+            return self.card_profile.supports(CAP_EDID)
 
         def _kv_hdr_text(self, tonemap_on: str, tonemap_off: str) -> str:
             if not self._card_has_hdr():
@@ -9315,15 +11987,144 @@ if HAS_QT:
                 return first
             return f"{first} · EDID: {self._edid_profile_label()}"
 
+        def _v4l2_nodes(self) -> Tuple[str, ...]:
+            nodes = getattr(self.card_profile, "v4l2_nodes", ()) or ()
+            return tuple(nodes) if nodes else (V4L2_DEFAULT_DEVICE,)
+
         def _preload_node(self) -> str:
             nodes = getattr(self.card_profile, "preload_nodes", ()) or ()
-            return nodes[0] if nodes else "/dev/video63"
+            return nodes[0] if nodes else card_profile.default_preload_node(self.model)
 
         def _on_hpd_clicked(self, *_):
             if self.duo_mode:
                 self._duo_hpd_action()
             else:
                 self.force_resync()
+
+        def _refresh_pci_bindings(self):
+            """Refresh PCIe driver/bound state for ``self._capture_cards``."""
+            cards = getattr(self, "_capture_cards", None)
+            if not cards:
+                return
+            for card in cards:
+                pci = card.get("pci")
+                if not pci:
+                    continue
+                driver_link = os.path.join("/sys/bus/pci/devices", pci, "driver")
+                driver = None
+                mode = "unknown"
+                try:
+                    if os.path.islink(driver_link):
+                        driver = os.path.basename(os.path.realpath(driver_link))
+                        if driver == "vfio-pci":
+                            mode = "vfio"
+                        elif card.get("model") != MODEL_HWSUHD and driver in (
+                            "open_gc573",
+                            "gc570d",
+                        ):
+                            mode = "kernel"
+                except OSError:
+                    pass
+                card["driver"] = driver
+                card["mode"] = mode
+
+        def _card_clean_label(self, sel_id: Optional[str]) -> str:
+            if sel_id:
+                for card in getattr(self, "_capture_cards", ()):
+                    if card_selection_id(card) == sel_id:
+                        return card_display_name(card)
+            hw = getattr(self.streamer, "hw_info", None) or {}
+            if card_selection_id(hw) == sel_id:
+                return card_display_name(hw)
+            return str(sel_id or "Capture Card")
+
+        def _refresh_card_switcher(self, *, rescan_bindings: bool = False):
+            """Update each card-switcher entry with bound state, driver, recording and error."""
+            combo = getattr(self, "combo_card", None)
+            if combo is None:
+                return
+            if rescan_bindings:
+                self._refresh_pci_bindings()
+            hw = getattr(self.streamer, "hw_info", {}) or {}
+            current_id = card_selection_id(hw)
+            cards_by_id = {card_selection_id(c): c for c in getattr(self, "_capture_cards", ())}
+            mv = getattr(self, "_mv_runner", None)
+            mv_progress: Dict[str, List[Dict[str, object]]] = {}
+            if mv is not None:
+                for item in mv.recording_progress():
+                    mv_progress.setdefault(str(item.get("pci") or ""), []).append(item)
+
+            active_tip = ""
+            combo.blockSignals(True)
+            for idx in range(combo.count()):
+                sel_id = combo.itemData(idx)
+                card = cards_by_id.get(sel_id)
+                if card is None:
+                    continue
+                is_active = sel_id == current_id
+                rec_text = ""
+                err_text = str(getattr(self, "_card_errors", {}).get(sel_id or "", "")).strip()
+                if is_active:
+                    if getattr(self, "recorder", None) and self.recorder.is_recording:
+                        rec_text = f"REC {self.recorder.format_elapsed()}"
+                    if getattr(self, "_primary_rec_error", ""):
+                        err_text = self._primary_rec_error
+                elif mv is not None:
+                    pci = str(card.get("pci") or "")
+                    sess = mv.session_for(pci)
+                    items = mv_progress.get(pci, [])
+                    active_srcs = [it for it in items if it.get("active")]
+                    if active_srcs:
+                        rec_text = f"REC {active_srcs[0].get('elapsed') or '00:00'}"
+                    if not err_text and sess is not None and sess.last_error:
+                        err_text = sess.last_error
+
+                text, tip = format_card_switcher_item(
+                    card,
+                    is_active=is_active,
+                    recording_text=rec_text,
+                    error=err_text,
+                )
+                combo.setItemText(idx, text)
+                combo.setItemData(idx, tip, Qt.ToolTipRole)
+                if err_text or rec_text:
+                    combo.setItemData(idx, QColor(ui_theme.DANGER), Qt.ForegroundRole)
+                elif card.get("mode") == "unknown":
+                    combo.setItemData(idx, QColor(ui_theme.WARN), Qt.ForegroundRole)
+                else:
+                    combo.setItemData(idx, QColor(ui_theme.TEXT), Qt.ForegroundRole)
+                if is_active:
+                    active_tip = tip
+            combo.blockSignals(False)
+
+            view = combo.view()
+            if view is not None:
+                view.setMinimumWidth(360)
+
+            base_tip = (
+                "Capture card used by the Console Hub. Inspector and bottom-bar "
+                "controls affect the selected card."
+            )
+            combo.setToolTip(f"{active_tip}\n\n{base_tip}" if active_tip else base_tip)
+            active_name = self._card_clean_label(current_id)
+            if hasattr(self, "btn_mute") and combo.count() > 1:
+                self.btn_mute.setToolTip(f"Mute HDMI audio for {active_name} (active Hub card).")
+            if hasattr(self, "slider_vol") and combo.count() > 1:
+                self.slider_vol.setToolTip(f"Volume 0-150% for {active_name} (active Hub card).")
+            btn_bind = getattr(self, "btn_bind_card", None)
+            if btn_bind is not None:
+                active_card = cards_by_id.get(current_id) or (
+                    next(iter(cards_by_id.values()), None) if len(cards_by_id) == 1 else None
+                )
+                needs_bind = bool(
+                    active_card
+                    and active_card.get("pci")
+                    and str(active_card.get("driver") or "") != "vfio-pci"
+                    and active_card.get("mode") != "uvc"
+                )
+                btn_bind.setVisible(needs_bind)
+                if needs_bind and active_card is not None:
+                    btn_bind.setToolTip(f"Bind {card_display_name(active_card)} to vfio-pci.")
 
         def _select_card_combo(self, pci: Optional[str]):
             if not hasattr(self, "combo_card"):
@@ -9334,9 +12135,23 @@ if HAS_QT:
                     self.combo_card.setCurrentIndex(i)
             self.combo_card.blockSignals(False)
 
+        def _confirm_card_switch(self, title: str, body: str, *, recording: bool) -> bool:
+            """Confirm stopping capture/recording before switching; defaults to Cancel."""
+            box = QMessageBox(self)
+            box.setIcon(QMessageBox.Warning if recording else QMessageBox.Question)
+            box.setWindowTitle(title)
+            box.setText(body)
+            confirm_label = "Stop Recording && Switch" if recording else "Switch"
+            confirm_btn = box.addButton(confirm_label, QMessageBox.AcceptRole)
+            cancel_btn = box.addButton("Cancel", QMessageBox.RejectRole)
+            box.setDefaultButton(cancel_btn)
+            box.setEscapeButton(cancel_btn)
+            box.exec()
+            return box.clickedButton() == confirm_btn
+
         def on_card_changed(self, index: int):
             pci = self.combo_card.itemData(index)
-            label = self.combo_card.itemText(index)
+            label = self._card_clean_label(pci)
             current = card_selection_id(self.streamer.hw_info)
             if not pci or pci == current or getattr(self, "_card_switching", False):
                 return
@@ -9346,18 +12161,23 @@ if HAS_QT:
                     "Remote Session", "Take back capture before switching cards.", seconds=6.0
                 )
                 return
-            busy = self.streamer.is_running or bool(
-                getattr(self, "recorder", None) and self.recorder.is_recording
-            )
+            active_recs = self._active_recording_labels()
+            is_recording = bool(active_recs)
+            mv_running = getattr(self, "_mv_runner", None) is not None
+            busy = self.streamer.is_running or is_recording or mv_running
             if busy:
-                answer = QMessageBox.question(
-                    self,
-                    "Switch Capture Card",
-                    f"Switch to {label}?\n\nThe current capture and any recording stop.",
+                title, body = format_card_switch_prompt(
+                    label,
+                    active_recordings=active_recs,
+                    capture_running=self.streamer.is_running,
+                    multiview_running=mv_running,
+                    take_stamp=self._active_take_stamp,
                 )
-                if answer != QMessageBox.Yes:
+                if not self._confirm_card_switch(title, body, recording=is_recording):
                     self._select_card_combo(current)
                     return
+            if self._is_any_recording() or getattr(self, "_rec_was_active", False):
+                self.stop_recording()
             if not self.vfio_mode or pci.startswith("usb:"):
                 # Kernel and USB sessions build a different UI from VFIO.
                 save_settings({"card_pci": pci})
@@ -9370,11 +12190,10 @@ if HAS_QT:
             """Move the Hub to another capture card without restarting."""
             self._card_switching = True
             self._switch_pending = None
+            if self._is_any_recording() or getattr(self, "_rec_was_active", False):
+                self.stop_recording()
             # The new card may be one of the multiview tiles.
             self._multiview_stop()
-            if getattr(self, "recorder", None) and self.recorder.is_recording:
-                self.recorder.stop()
-                self._sync_recording_ui()
             was_running = self.streamer.is_running
             if was_running:
                 self.streamer.stop()
@@ -9384,7 +12203,7 @@ if HAS_QT:
 
             card = next((c for c in detect_capture_cards() if c["pci"] == pci), None)
             if card is None:
-                self._card_switch_failed(f"{label} is no longer present.")
+                self._card_switch_failed(f"{label} is no longer present.", pci=pci)
                 return
             if card["mode"] == "vfio":
                 self._finish_card_switch(card, label)
@@ -9426,15 +12245,28 @@ if HAS_QT:
                 )
                 args = [script, "--bind"] if script is not None else []
             if script is None or not shutil.which("pkexec"):
-                self._card_switch_failed(
-                    f"{label} is not bound to vfio-pci; run sudo ./install.sh or ./play.sh once."
+                cmd = everlive_onboarding.bind_command_for_card(card)
+                cmd_str = f"sudo {' '.join(cmd)}" if cmd else "sudo ./install.sh"
+                msg = f"{label} is not bound to vfio-pci; run {cmd_str} or ./play.sh once."
+                self._show_error_recovery(
+                    everlive_onboarding.RecoveryInfo(
+                        kind="unbound",
+                        title="Card detected, not bound → Bind",
+                        summary=msg,
+                        fix_command=cmd_str,
+                        fix_note="pkexec or everlive-vfio-bind was not available for GUI binding.",
+                        action_label="Run Diagnostics",
+                        action_key="doctor",
+                    )
                 )
+                self._card_switch_failed(msg, pci=card_selection_id(card))
                 return
             pci = card.get("pci")
             if pci:
                 if not _VALID_BDF_RE.match(pci):
                     self._card_switch_failed(
-                        f"Refusing to bind {label}: invalid PCI address {pci!r}."
+                        f"Refusing to bind {label}: invalid PCI address {pci!r}.",
+                        pci=pci,
                     )
                     return
                 args.extend(["--bdf", pci])
@@ -9452,7 +12284,23 @@ if HAS_QT:
                 if fresh is not None and fresh["mode"] == "vfio":
                     self._finish_card_switch(fresh, label)
                 else:
-                    self._card_switch_failed(f"Could not bind {label} to vfio-pci.")
+                    cmd = everlive_onboarding.bind_command_for_card(card)
+                    cmd_str = f"sudo {' '.join(cmd)}" if cmd else ""
+                    self._show_error_recovery(
+                        everlive_onboarding.RecoveryInfo(
+                            kind="unbound",
+                            title="Card Bind Failed",
+                            summary=f"Could not bind {label} to vfio-pci.",
+                            fix_command=cmd_str,
+                            fix_note="Run the command above or check IOMMU/VFIO via Run Diagnostics.",
+                            action_label="Bind",
+                            action_key="bind",
+                            log_lines=out.splitlines()[-20:] if out else [],
+                        )
+                    )
+                    self._card_switch_failed(
+                        f"Could not bind {label} to vfio-pci.", pci=card_selection_id(card)
+                    )
                 proc.deleteLater()
 
             proc.finished.connect(_done)
@@ -9468,16 +12316,49 @@ if HAS_QT:
             self.duo_mode = new.duo_mode
             self.model = new.model
             self.card_profile = detect_card_profile(self.model)
+            sel_id = card_selection_id(card)
+            if sel_id:
+                self._card_errors.pop(sel_id, None)
+                for entry in getattr(self, "_capture_cards", ()):
+                    if card_selection_id(entry) == sel_id:
+                        entry.update(card)
+                        break
+            self._primary_rec_error = ""
             save_settings({"card_pci": card["pci"]})
+            if hasattr(self, "btn_studio"):
+                self.btn_studio.setEnabled(self.vfio_mode)
+                preload_lib = self.card_profile.preload_library or "userspace SHM"
+                self.btn_studio.setToolTip(
+                    (
+                        "Runs the userspace engine headless and publishes native video & audio "
+                        f"to PipeWire, Userspace SHM ({preload_lib}), and optional V4L2 for "
+                        "OBS/Discord."
+                    )
+                    if self.vfio_mode
+                    else "Studio / headless mode requires the userspace VFIO engine."
+                )
+            if hasattr(self, "btn_resync"):
+                self.btn_resync.setToolTip(
+                    "Restart the userspace VFIO engine. HDMI hot-switching is automatic."
+                    if self.vfio_mode
+                    else "Trigger hardware HDMI handshake (HPD pulse) - also key 'H' in window"
+                )
+            self._clear_error_panel()
             self._apply_card_profile()
+            self._refresh_primary_tile_bar()
+            self._refresh_card_switcher(rescan_bindings=True)
+            self._refresh_onboarding_banner()
             self._card_switching = False
             print(f"[*] Console Hub switched to {label} ({new.model_label}).")
             self._set_vfio_notice("Capture Card", f"Switched to {label}", seconds=5.0)
             self.update_status()
 
-        def _card_switch_failed(self, detail: str):
+        def _card_switch_failed(self, detail: str, pci: Optional[str] = None):
             self._card_switching = False
-            self._select_card_combo(getattr(self.streamer, "hw_info", {}).get("pci"))
+            if pci:
+                self._card_errors[pci] = detail
+            self._select_card_combo(card_selection_id(getattr(self.streamer, "hw_info", {})))
+            self._refresh_card_switcher(rescan_bindings=True)
             self._set_vfio_notice("Card Switch Failed", detail, seconds=8.0)
 
         def on_duo_input_changed(self, index: int):
@@ -9603,12 +12484,15 @@ if HAS_QT:
             self.saved_cfg["v4l2_loopback"] = bool(enabled)
 
             if self._ipc is None or not self._ipc.connected:
+                self._refresh_integrations_view(probe_audio=False)
                 return  # applied by the next start
 
-            if enabled and not os.path.exists(V4L2_DEFAULT_DEVICE):
+            v4l2_dev = self._v4l2_nodes()[0]
+            if enabled and not os.path.exists(v4l2_dev):
+                preload_lib = self.card_profile.preload_library or "userspace SHM"
                 self._set_vfio_notice(
                     "Loopback Node Absent",
-                    f"{V4L2_DEFAULT_DEVICE} not found. PipeWire and Userspace SHM (libgc570d-v4l2.so) are already active module-free.",
+                    f"{v4l2_dev} not found. PipeWire and Userspace SHM ({preload_lib}) are already active module-free.",
                     seconds=6.0,
                 )
                 self.chk_v4l2.blockSignals(True)
@@ -9616,16 +12500,13 @@ if HAS_QT:
                 self.chk_v4l2.blockSignals(False)
                 save_settings({"v4l2_loopback": False})
                 self.saved_cfg["v4l2_loopback"] = False
+                self._refresh_integrations_view(probe_audio=False)
                 return
 
-            if self._ipc.set_v4l2(bool(enabled), V4L2_DEFAULT_DEVICE):
+            if self._ipc.set_v4l2(bool(enabled), v4l2_dev):
                 self._set_vfio_notice(
                     "Virtual Camera",
-                    (
-                        f"Dynamically attached to {V4L2_DEFAULT_DEVICE}"
-                        if enabled
-                        else "Dynamically detached"
-                    ),
+                    (f"Dynamically attached to {v4l2_dev}" if enabled else "Dynamically detached"),
                     seconds=5.0,
                 )
                 print(f"[*] Virtual Camera {'attached' if enabled else 'detached'} live")
@@ -9635,6 +12516,7 @@ if HAS_QT:
                     "Live switch refused; it applies on the next start",
                     seconds=8.0,
                 )
+            self._refresh_integrations_view(probe_audio=False)
 
         def on_hdr_toggled(self, enabled: bool):
             save_settings({"hdr_tonemap": bool(enabled)})
@@ -9651,10 +12533,30 @@ if HAS_QT:
                 print("[*] HDR setting saved; applies on the next start.")
 
         def on_hdr_exposure_changed(self, value: float):
-            save_settings({"hdr_exposure": float(value)})
-            self.saved_cfg["hdr_exposure"] = float(value)
+            val = float(value)
+            self.saved_cfg["hdr_exposure"] = val
+            if hasattr(self, "slider_hdr_exposure") and self.slider_hdr_exposure.isSliderDown():
+                self._pending_settings_save["hdr_exposure"] = val
+            else:
+                self._schedule_settings_save({"hdr_exposure": val})
             if self._ipc is not None and self._ipc.connected:
-                self._ipc.set_hdr(self.chk_hdr.isChecked(), float(value))
+                self._pending_ipc_hdr = (self.chk_hdr.isChecked(), val)
+                if not self._ipc_hdr_timer.isActive():
+                    self._ipc_hdr_timer.start()
+
+        def _flush_ipc_hdr(self):
+            pending = getattr(self, "_pending_ipc_hdr", None)
+            if pending is not None:
+                self._pending_ipc_hdr = None
+                if self._ipc is not None and self._ipc.connected:
+                    self._ipc.set_hdr(pending[0], pending[1])
+
+        def _on_hdr_slider_released(self):
+            if hasattr(self, "_ipc_hdr_timer"):
+                self._ipc_hdr_timer.stop()
+            self._flush_ipc_hdr()
+            self._pending_settings_save["hdr_exposure"] = float(self.spin_hdr_exposure.value())
+            self._flush_pending_settings()
 
         # -----------------------------------------------------------------
         # Frame generation & CAS
@@ -9738,8 +12640,13 @@ if HAS_QT:
 
         def on_flow_scale_changed(self, value: int):
             self.lbl_flow.setText(f"{value}%")
-            # Live while dragging, persisted once the handle is released.
-            self._apply_framegen(persist=not self.slider_flow.isSliderDown())
+            self.saved_cfg["fg_flow_scale"] = max(0.5, min(1.0, value / 100.0))
+            if self.slider_flow.isSliderDown():
+                return
+            self._apply_framegen(persist=True)
+
+        def _on_flow_slider_released(self):
+            self._apply_framegen(persist=True)
 
         def _set_fg_readiness(
             self,
@@ -10075,12 +12982,7 @@ if HAS_QT:
                 tip="Negotiated USB link speed",
             )
             interval = 1000 / fps if fps else None
-            self.bar_latency.set_metric(
-                render_ms / interval if render_ms and interval else 0.0,
-                f"{render_ms:.2f} ms" if render_ms else "—",
-                known=bool(render_ms),
-                tip="mpv GPU render passes for a new video frame",
-            )
+            self.bar_latency.set_metric()
             interval_label = f"Frame interval {interval:.1f} ms" if interval else "Frame interval —"
             self.lbl_budget_note.setText(f"{interval_label} · HDMI latency —")
             if (
@@ -10229,24 +13131,27 @@ if HAS_QT:
             if hasattr(self, "lbl_sig_tag"):
                 if active_stream and is_locked:
                     self.lbl_sig_tag.setText("● LOCKED")
-                    self.lbl_sig_tag.setStyleSheet(
+                    _set_stylesheet_cached(
+                        self.lbl_sig_tag,
                         "color: #7FD8C0; background: transparent; "
                         "border: none; padding: 0px; "
-                        "font-size: 13px; font-weight: 800;"
+                        "font-size: 13px; font-weight: 800;",
                     )
                 elif active_stream:
                     self.lbl_sig_tag.setText("● NO SIGNAL")
-                    self.lbl_sig_tag.setStyleSheet(
+                    _set_stylesheet_cached(
+                        self.lbl_sig_tag,
                         "color: #E8B36B; background: transparent; "
                         "border: none; padding: 0px; "
-                        "font-size: 13px; font-weight: 800;"
+                        "font-size: 13px; font-weight: 800;",
                     )
                 else:
                     self.lbl_sig_tag.setText("● STANDBY")
-                    self.lbl_sig_tag.setStyleSheet(
+                    _set_stylesheet_cached(
+                        self.lbl_sig_tag,
                         "color: #9AA0B0; background: transparent; "
                         "border: none; padding: 0px; "
-                        "font-size: 13px; font-weight: 800;"
+                        "font-size: 13px; font-weight: 800;",
                     )
             if hasattr(self, "lbl_kv_route"):
                 want_v4l2 = hasattr(self, "chk_v4l2") and self.chk_v4l2.isChecked()
@@ -10365,9 +13270,10 @@ if HAS_QT:
                         fg_mult = int(getattr(self, "_fg_mult", 2) or 2)
                         base_fps = float(getattr(self, "_fg_present_fps", 0.0) or 0.0) or fps
                         self.lbl_fps_hero.setText(f"{fg_output_fps:.0f}")
-                        self.lbl_fps_hero.setStyleSheet(
+                        _set_stylesheet_cached(
+                            self.lbl_fps_hero,
                             f"color: #FF9EBC; font-family: {ui_theme.MONO_STACK}; "
-                            "font-size: 24px; font-weight: 800; background: transparent; border: none;"
+                            "font-size: 24px; font-weight: 800; background: transparent; border: none;",
                         )
                         if hasattr(self, "lbl_fps_unit"):
                             self.lbl_fps_unit.setText(f"fps ({fg_mult}x from {base_fps:.0f})")
@@ -10376,18 +13282,20 @@ if HAS_QT:
                         )
                     else:
                         self.lbl_fps_hero.setText(f"{fps:.1f}")
-                        self.lbl_fps_hero.setStyleSheet(
+                        _set_stylesheet_cached(
+                            self.lbl_fps_hero,
                             f"color: #7EE8C8; font-family: {ui_theme.MONO_STACK}; "
-                            "font-size: 24px; font-weight: 800; background: transparent; border: none;"
+                            "font-size: 24px; font-weight: 800; background: transparent; border: none;",
                         )
                         if hasattr(self, "lbl_fps_unit"):
                             self.lbl_fps_unit.setText("fps")
                         self.fps_sparkline.push_sample(fps, target=target_fps, accent_hex="#7EE8C8")
                 else:
                     self.lbl_fps_hero.setText("0.0")
-                    self.lbl_fps_hero.setStyleSheet(
+                    _set_stylesheet_cached(
+                        self.lbl_fps_hero,
                         f"color: #FFF6FB; font-family: {ui_theme.MONO_STACK}; "
-                        "font-size: 24px; font-weight: 800; background: transparent; border: none;"
+                        "font-size: 24px; font-weight: 800; background: transparent; border: none;",
                     )
                     if hasattr(self, "lbl_fps_unit"):
                         self.lbl_fps_unit.setText("fps")
@@ -10396,14 +13304,16 @@ if HAS_QT:
             if hasattr(self, "lbl_drops_counter"):
                 self.lbl_drops_counter.setText(f"{drops} drops · {underruns} underrun")
                 if drops > 0 or underruns > 0:
-                    self.lbl_drops_counter.setStyleSheet(
+                    _set_stylesheet_cached(
+                        self.lbl_drops_counter,
                         f"color: #F5C84B; font-family: {ui_theme.MONO_STACK}; "
-                        "font-size: 11px; font-weight: 700; background: transparent; border: none;"
+                        "font-size: 11px; font-weight: 700; background: transparent; border: none;",
                     )
                 else:
-                    self.lbl_drops_counter.setStyleSheet(
+                    _set_stylesheet_cached(
+                        self.lbl_drops_counter,
                         f"color: #ACA5C0; font-family: {ui_theme.MONO_STACK}; "
-                        "font-size: 11px; font-weight: 500; background: transparent; border: none;"
+                        "font-size: 11px; font-weight: 500; background: transparent; border: none;",
                     )
 
             if hasattr(self, "orb_budget"):
@@ -10501,7 +13411,8 @@ if HAS_QT:
                         f" + {self.streamer.v4l2_device_2 or V4L2_DUO_SECOND_DEVICE}"
                     )
                 else:
-                    out = "PipeWire & SHM (/dev/video63 + /dev/video62)"
+                    shm_nodes = " + ".join(self.card_profile.preload_nodes) or self._preload_node()
+                    out = f"PipeWire & SHM ({shm_nodes})"
                 edid = (
                     "internal bridge"
                     if load_settings().get("duo_edid_bridge", True)
@@ -10648,21 +13559,24 @@ if HAS_QT:
             if selected in presets:
                 self.combo_presets.setCurrentText(selected)
 
-        def _refresh_gc553_status(self, include_at: bool = True):
-            if not (
-                self.uvc_mode and _gc553g2_control is not None and hasattr(self, "lbl_gc553_status")
-            ):
-                return
-            # libusb AT reads temporarily detach uvcvideo: never during playback.
-            at_skipped = include_at and self.streamer.is_running
-            include_at = include_at and not at_skipped
-            try:
-                st = _gc553g2_control.query_device_status(
-                    port=self._gc553_usb_port(), include_at=include_at
-                )
-            except Exception as exc:
-                self.lbl_gc553_status.setText(f"GC553G2 query error: {exc}")
-                return
+        def _set_gc553_busy(self, busy: bool, status_text: Optional[str] = None) -> None:
+            for attr in ("btn_gc553_refresh", "btn_gc553_144", "btn_gc553_60"):
+                btn = getattr(self, attr, None)
+                if btn is not None:
+                    btn.setEnabled(not busy)
+            cancel_btn = getattr(self, "btn_gc553_cancel", None)
+            if cancel_btn is not None:
+                cancel_btn.setVisible(busy)
+                cancel_btn.setEnabled(busy)
+            if status_text and hasattr(self, "lbl_gc553_status"):
+                self.lbl_gc553_status.setText(status_text)
+
+        def _cancel_gc553_task(self) -> None:
+            runner = getattr(self, "_task_runner", None)
+            if isinstance(runner, TaskRunner):
+                runner.cancel("gc553")
+
+        def _apply_gc553_status_result(self, st: Dict, include_at: bool, at_skipped: bool) -> None:
             if include_at:
                 self._gc553_settings = st
             else:
@@ -10705,6 +13619,42 @@ if HAS_QT:
             self.lbl_gc553_status.setText(" · ".join(parts))
             self._apply_gc553_settings(st)
 
+        def _refresh_gc553_status(self, include_at: bool = True):
+            if not (
+                self.uvc_mode and _gc553g2_control is not None and hasattr(self, "lbl_gc553_status")
+            ):
+                return
+            # libusb AT reads temporarily detach uvcvideo: never during playback.
+            at_skipped = include_at and self.streamer.is_running
+            include_at = include_at and not at_skipped
+            port = self._gc553_usb_port()
+            runner = getattr(self, "_task_runner", None)
+            if isinstance(runner, TaskRunner):
+                self._set_gc553_busy(True, "Refreshing GC553G2 status…")
+                runner.submit(
+                    "gc553",
+                    lambda: _gc553g2_control.query_device_status(port=port, include_at=include_at),
+                    on_success=lambda st: (
+                        self._set_gc553_busy(False),
+                        self._apply_gc553_status_result(st, include_at, at_skipped),
+                    ),
+                    on_error=lambda exc: (
+                        self._set_gc553_busy(False),
+                        self.lbl_gc553_status.setText(f"GC553G2 query error: {exc}"),
+                    ),
+                    on_cancel=lambda: self._set_gc553_busy(
+                        False, "GC553G2 status refresh cancelled."
+                    ),
+                )
+                return
+
+            try:
+                st = _gc553g2_control.query_device_status(port=port, include_at=include_at)
+            except Exception as exc:
+                self.lbl_gc553_status.setText(f"GC553G2 query error: {exc}")
+                return
+            MainWindow._apply_gc553_status_result(self, st, include_at, at_skipped)
+
         def _apply_gc553_settings(self, st):
             for combo, key in (
                 (getattr(self, "combo_gc553_preset", None), st.get("hdmi_preset")),
@@ -10726,29 +13676,61 @@ if HAS_QT:
                     chk.setChecked(bool(st[key]))
                     chk.blockSignals(False)
 
-        def _run_gc553_op(self, fn, *args):
+        def _format_gc553_op_error(self, exc: Exception) -> str:
+            if isinstance(exc, PermissionError):
+                return "USB/HID permission denied. Run 'sudo ./install.sh' to install udev rules for 07ca:2553 / 07ca:d553."
+            msg = str(exc)
+            if "LIBUSB_ERROR_ACCESS" in msg:
+                return "USB permission denied (LIBUSB_ERROR_ACCESS). Run 'sudo ./install.sh' for 07ca:2553 udev rules."
+            return f"GC553G2 error: {msg}"
+
+        def _run_gc553_op(self, fn, *args, on_complete=None):
             if not (self.uvc_mode and _gc553g2_control is not None):
-                return
+                return None
             if self.streamer.is_running and fn is not _gc553g2_control.set_rgb_mode:
-                self.lbl_gc553_status.setText("Stop the stream before changing USB/AT settings.")
-                return
+                self.lbl_gc553_status.setText(
+                    "Stop the stream before changing USB/AT settings (USB/AT commands temporarily detach uvcvideo)."
+                )
+                return None
+            port = self._gc553_usb_port()
+            runner = getattr(self, "_task_runner", None)
+            if isinstance(runner, TaskRunner):
+                self._set_gc553_busy(True, "Applying GC553G2 USB/AT setting…")
+
+                def _on_ok(res):
+                    self._set_gc553_busy(False)
+                    self._gc553_settings.update(res)
+                    if on_complete is not None:
+                        on_complete(res)
+                    self._refresh_gc553_status(include_at=False)
+
+                def _on_err(exc):
+                    self._set_gc553_busy(False)
+                    self.lbl_gc553_status.setText(self._format_gc553_op_error(exc))
+                    self._apply_gc553_settings(self._gc553_settings)
+
+                def _on_cancel():
+                    self._set_gc553_busy(False, "GC553G2 operation cancelled.")
+                    self._apply_gc553_settings(self._gc553_settings)
+
+                runner.submit(
+                    "gc553",
+                    lambda: fn(*args, port=port),
+                    on_success=_on_ok,
+                    on_error=_on_err,
+                    on_cancel=_on_cancel,
+                )
+                return None
+
             try:
-                res = fn(*args, port=self._gc553_usb_port())
+                res = fn(*args, port=port)
                 self._gc553_settings.update(res)
+                if on_complete is not None:
+                    on_complete(res)
                 self._refresh_gc553_status(include_at=False)
                 return res
-            except PermissionError:
-                self.lbl_gc553_status.setText(
-                    "USB/HID permission denied. Run 'sudo ./install.sh' to install udev rules for 07ca:2553 / 07ca:d553."
-                )
             except Exception as exc:
-                msg = str(exc)
-                if "LIBUSB_ERROR_ACCESS" in msg:
-                    self.lbl_gc553_status.setText(
-                        "USB permission denied (LIBUSB_ERROR_ACCESS). Run 'sudo ./install.sh' for 07ca:2553 udev rules."
-                    )
-                else:
-                    self.lbl_gc553_status.setText(f"GC553G2 error: {msg}")
+                self.lbl_gc553_status.setText(self._format_gc553_op_error(exc))
             self._apply_gc553_settings(self._gc553_settings)
             return None
 
@@ -10764,12 +13746,18 @@ if HAS_QT:
                 )
 
         def _on_gc553_enable_high_fps(self):
-            res = self._run_gc553_op(_gc553g2_control.set_descriptor_index, 1)
-            self._apply_gc553_descriptor_result(1, res)
+            self._run_gc553_op(
+                _gc553g2_control.set_descriptor_index,
+                1,
+                on_complete=lambda res: self._apply_gc553_descriptor_result(1, res),
+            )
 
         def _on_gc553_restore_60hz(self):
-            res = self._run_gc553_op(_gc553g2_control.set_descriptor_index, 0)
-            self._apply_gc553_descriptor_result(0, res)
+            self._run_gc553_op(
+                _gc553g2_control.set_descriptor_index,
+                0,
+                on_complete=lambda res: self._apply_gc553_descriptor_result(0, res),
+            )
 
         def _on_gc553_hdmi_preset(self):
             preset = self.combo_gc553_preset.currentData()
@@ -10824,17 +13812,38 @@ if HAS_QT:
 
         def on_volume_changed(self, val: int):
             self.lbl_vol.setText(f"{val}%")
-            save_settings({"volume": val / 100.0})
+            vol_norm = val / 100.0
+            self.saved_cfg["volume"] = vol_norm
+            if hasattr(self, "slider_vol") and self.slider_vol.isSliderDown():
+                self._pending_settings_save["volume"] = vol_norm
+            else:
+                self._schedule_settings_save({"volume": vol_norm})
             if self.muted:
                 return
             if self._ipc is not None and self._ipc.connected:
-                self._ipc.set_volume(val / 100.0)
+                self._pending_ipc_vol = vol_norm
+                if not self._ipc_vol_timer.isActive():
+                    self._ipc_vol_timer.start()
                 return
             if self.duo_mode and self.streamer.is_running:
-                self.streamer.ctl("volume", str(val))
-            set_audio_volume(val)
+                self._audio_worker.set_duo_volume(self.streamer, val)
+            self._audio_worker.set_volume(val)
             if self.vfio_mode:
                 self._vfio_volume_applies = 0
+
+        def _flush_ipc_volume(self):
+            pending = getattr(self, "_pending_ipc_vol", None)
+            if pending is not None:
+                self._pending_ipc_vol = None
+                if self._ipc is not None and self._ipc.connected:
+                    self._ipc.set_volume(pending)
+
+        def _on_volume_slider_released(self):
+            if hasattr(self, "_ipc_vol_timer"):
+                self._ipc_vol_timer.stop()
+            self._flush_ipc_volume()
+            self._pending_settings_save["volume"] = self.slider_vol.value() / 100.0
+            self._flush_pending_settings()
 
         def force_resync(self, *args):
             """Kernel: HPD re-sync. VFIO: restart the userspace engine."""
@@ -11024,10 +14033,8 @@ if HAS_QT:
                     self._set_launch_running(False)
                     QTimer.singleShot(900, self._restore_led_after_stream)
                     if not self.streamer._vfio_saw_output:
-                        self._set_vfio_notice(
-                            "Userspace Engine Stopped",
-                            "See ~/.config/everlive/streamer.log for the hardware error",
-                        )
+                        info = self._show_engine_failure_panel("Userspace Engine Stopped")
+                        self._set_vfio_notice(info.title, info.summary)
                     else:
                         self._set_vfio_standby(self.streamer.get_signal_info())
                     return
@@ -11039,10 +14046,10 @@ if HAS_QT:
                     # the first audio period, and the status poll is cheap.
                     if self._vfio_volume_applies < 4:
                         if self.vfio_mode:
-                            set_audio_stream_unity()
+                            self._audio_worker.set_unity()
                         else:
-                            set_audio_volume(self.slider_vol.value())
-                        set_audio_mute(self.muted)
+                            self._audio_worker.set_volume(self.slider_vol.value())
+                        self._audio_worker.set_mute(self.muted)
                         self._vfio_volume_applies += 1
                     self._show_live(info)
                 elif info.get("starting"):
@@ -11109,6 +14116,11 @@ if HAS_QT:
 
         def update_status(self):
             self._poll_recording_state()
+            self._card_refresh_tick = (getattr(self, "_card_refresh_tick", 0) + 1) % 5
+            if self._card_refresh_tick == 0 or self._is_any_recording():
+                self._refresh_card_switcher(rescan_bindings=(self._card_refresh_tick == 0))
+            if getattr(self, "_mv_tiles", None):
+                self._refresh_primary_tile_bar()
             if self.vfio_mode:
                 self._update_status_vfio()
                 return
@@ -11158,8 +14170,9 @@ if HAS_QT:
                 self._show_live(info)
             else:
                 self.lbl_pill.setText("○ Standby")
-                self.lbl_pill.setStyleSheet(
-                    "background-color: #1C192C; color: #ACA5C0; border: 1px solid #2A2540;"
+                _set_stylesheet_cached(
+                    self.lbl_pill,
+                    "background-color: #1C192C; color: #ACA5C0; border: 1px solid #2A2540;",
                 )
                 self.lbl_hero_signal.setText("No HDMI Signal")
                 self.lbl_hero_meta.setText(
@@ -11298,6 +14311,9 @@ if HAS_QT:
 
         def _force_quit(self):
             self._switch_pending = None
+            self._flush_pending_settings()
+            if hasattr(self, "_audio_worker"):
+                self._audio_worker.stop()
             if getattr(self, "recorder", None) and self.recorder.is_recording:
                 self.recorder.stop()
             self._release_remote_preview()
@@ -11344,6 +14360,9 @@ if HAS_QT:
                 return
 
             self._ipc_shutdown = True
+            self._flush_pending_settings()
+            if hasattr(self, "_audio_worker"):
+                self._audio_worker.stop()
             if getattr(self, "recorder", None) and self.recorder.is_recording:
                 self.recorder.stop()
             self._multiview_stop()
@@ -11403,9 +14422,34 @@ def _restart_on_card(pci: str):
         print(f"[!] Restart failed ({exc}); start EverLive again to use {pci}.")
 
 
+def _set_stylesheet_cached(widget, css: str) -> None:
+    """Apply QSS only when it changed to avoid redundant style reparses."""
+    if widget.styleSheet() != css:
+        widget.setStyleSheet(css)
+
+
+PERF_BUDGETS: Dict[str, float] = {
+    "app_start_warm_ms": 2000.0,
+    "status_poll_main_thread_ms": 20.0,
+    "recording_start_cached_ms": 300.0,
+    "slider_drag_frame_budget_ms": 16.67,
+    "slider_drag_max_dropped_frames": 0.0,
+}
+
+
 def _hub_debug_enabled() -> bool:
     """Return True when Hub debug diagnostics are enabled via EVERLIVE_DEBUG."""
     return os.environ.get("EVERLIVE_DEBUG", "").strip().lower() in ("1", "true", "yes")
+
+
+def _watchdog_threshold_ms(default: float = 50.0) -> float:
+    raw = os.environ.get("EVERLIVE_WATCHDOG_MS", "").strip()
+    if not raw:
+        return default
+    try:
+        return max(5.0, float(raw))
+    except ValueError:
+        return default
 
 
 class MainThreadWatchdog:
@@ -11421,6 +14465,26 @@ class MainThreadWatchdog:
         self._stop_event = threading.Event()
         self._on_stall = on_stall
         self._thread: Optional[threading.Thread] = None
+        self.stall_count: int = 0
+        self.max_stall_ms: float = 0.0
+        self.stalls: List[Tuple[float, str]] = []
+
+    def reset_stats(self) -> None:
+        with self._lock:
+            self.stall_count = 0
+            self.max_stall_ms = 0.0
+            self.stalls.clear()
+            self._last_beat = time.monotonic()
+            self._stalled = False
+
+    def summary(self) -> Dict[str, object]:
+        with self._lock:
+            return {
+                "threshold_ms": round(self.threshold_s * 1000.0, 2),
+                "stall_count": self.stall_count,
+                "max_stall_ms": round(self.max_stall_ms, 2),
+                "stalls": list(self.stalls),
+            }
 
     def beat(self) -> None:
         with self._lock:
@@ -11444,8 +14508,13 @@ class MainThreadWatchdog:
             if elapsed <= self.threshold_s or self._stalled:
                 return False
             self._stalled = True
-        callsite = self._format_callsite()
-        elapsed_ms = elapsed * 1000.0
+            elapsed_ms = elapsed * 1000.0
+            self.stall_count += 1
+            if elapsed_ms > self.max_stall_ms:
+                self.max_stall_ms = elapsed_ms
+            callsite = self._format_callsite()
+            if len(self.stalls) < 200:
+                self.stalls.append((round(elapsed_ms, 2), callsite))
         if self._on_stall is not None:
             self._on_stall(elapsed_ms, callsite)
         else:
@@ -11476,13 +14545,17 @@ class MainThreadWatchdog:
         self._thread = None
 
 
-def install_main_thread_watchdog(app) -> Optional[MainThreadWatchdog]:
+def install_main_thread_watchdog(
+    app, threshold_ms: Optional[float] = None
+) -> Optional[MainThreadWatchdog]:
     """Attach the main-thread stall watchdog when EVERLIVE_DEBUG=1 is set."""
     if not _hub_debug_enabled() or not HAS_QT or app is None:
         return None
-    watchdog = MainThreadWatchdog(threshold_ms=50.0, poll_interval_s=0.015)
+    eff_ms = _watchdog_threshold_ms() if threshold_ms is None else max(5.0, float(threshold_ms))
+    poll_s = min(0.015, max(0.002, eff_ms / 3000.0))
+    watchdog = MainThreadWatchdog(threshold_ms=eff_ms, poll_interval_s=poll_s)
     timer = QTimer(app)
-    timer.setInterval(15)
+    timer.setInterval(max(4, min(15, int(eff_ms // 3))))
     timer.timeout.connect(watchdog.beat)
 
     def _cleanup() -> None:
@@ -11535,7 +14608,7 @@ def main():
         "-d",
         "--device",
         default=None,
-        help="V4L2 video device (e.g. /dev/video0, default: auto-detect)",
+        help="V4L2 video device (default: auto-detect)",
     )
     parser.add_argument(
         "-a",

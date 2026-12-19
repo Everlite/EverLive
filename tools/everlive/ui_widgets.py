@@ -48,6 +48,11 @@ if HAS_QT:
         TRACK_DISABLED = QColor("#2A2C38")
         KNOB = QColor("#F8FAFC")
         KNOB_DISABLED = QColor("#7A7E8C")
+        _global_reduced_motion = False
+
+        @classmethod
+        def set_global_reduced_motion(cls, enabled: bool) -> None:
+            cls._global_reduced_motion = bool(enabled)
 
         def __init__(self, parent=None, *, width: int = 40, height: int = 22):
             super().__init__(parent)
@@ -66,6 +71,9 @@ if HAS_QT:
         # -- animation --------------------------------------------------
         def _animate(self, checked: bool):
             self._anim.stop()
+            if self._global_reduced_motion or not self.isVisible():
+                self.set_knob_position(1.0 if checked else 0.0)
+                return
             self._anim.setStartValue(self._position)
             self._anim.setEndValue(1.0 if checked else 0.0)
             self._anim.start()
@@ -121,8 +129,8 @@ if HAS_QT:
 
             if self.hasFocus():
                 painter.setBrush(Qt.NoBrush)
-                painter.setPen(QPen(QColor("#C689F0"), 1))
-                painter.drawRoundedRect(0, 0, self._w - 1, self._h - 1, radius, radius)
+                painter.setPen(QPen(QColor("#C689F0"), 2))
+                painter.drawRoundedRect(1, 1, self._w - 2, self._h - 2, radius, radius)
             painter.end()
 
     class ToggleRow(QWidget):
@@ -138,6 +146,9 @@ if HAS_QT:
             layout.setSpacing(10)
 
             self.switch = ToggleSwitch(self)
+            self.switch.setAccessibleName(text)
+            if hint:
+                self.switch.setAccessibleDescription(hint)
             self.switch.toggled.connect(self.toggled)
             layout.addWidget(self.switch, 0, Qt.AlignVCenter)
 
@@ -190,6 +201,8 @@ if HAS_QT:
                     self.setEnabled(obj.isEnabled())
                 elif event.type() in (QEvent.Show, QEvent.Hide):
                     self.setVisible(not obj.isHidden())
+                elif event.type() == QEvent.ToolTipChange:
+                    self.setToolTip(obj.toolTip())
             return False
 
     class SegmentedControl(QWidget):
@@ -205,6 +218,7 @@ if HAS_QT:
             *,
             button_height: int = 32,
             object_name: str = "segmentedControl",
+            equal_widths: bool = True,
         ):
             super().__init__(parent)
             self.setObjectName(object_name)
@@ -212,7 +226,9 @@ if HAS_QT:
             # and group outline.
             self.setAttribute(Qt.WA_StyledBackground, True)
             self._button_height = int(button_height)
+            self._equal_widths = bool(equal_widths)
             self.setFixedHeight(self._button_height)
+            self.setAccessibleName(object_name)
             self._layout = QHBoxLayout(self)
             # No gutter between segments: adjacent edges stay square so the
             # selected slot fills its half of the control like the mockup.
@@ -231,6 +247,8 @@ if HAS_QT:
             index = len(self._buttons)
             button = QPushButton(str(label), self)
             button.setObjectName("segmentButton")
+            button.setAccessibleName(str(label))
+            button.setFocusPolicy(Qt.StrongFocus)
             button.setCheckable(True)
             button.setCursor(Qt.PointingHandCursor)
             button.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
@@ -239,7 +257,7 @@ if HAS_QT:
             self._group.addButton(button, index)
             self._buttons.append(button)
             self._data.append(data)
-            self._layout.addWidget(button, 1)
+            self._layout.addWidget(button, 1 if self._equal_widths else 0)
             self._update_segment_positions()
             if index == 0:
                 button.setChecked(True)
@@ -318,11 +336,21 @@ if HAS_QT:
             "accent": ("#2A2036", "#C689F0", "#4A3A63"),
         }
 
-        def __init__(self, text: str = "", tone: str = "idle", parent=None, *, dot: bool = False):
+        def __init__(
+            self,
+            text: str = "",
+            tone: str = "idle",
+            parent=None,
+            *,
+            dot: bool = False,
+            height: int | None = None,
+        ):
             super().__init__(parent)
             self.setObjectName("statusChip")
             self.setAlignment(Qt.AlignCenter)
-            self.setFixedHeight(ui_theme.BUTTON_H)
+            chip_h = ui_theme.BUTTON_H if height is None else int(height)
+            self.setFixedHeight(chip_h)
+            self._compact = chip_h < ui_theme.BUTTON_H
             self._dot = dot
             self._tone = "idle"
             self.set_state(text, tone)
@@ -332,14 +360,17 @@ if HAS_QT:
             self._tone = tone
             self._text = str(text)
             self.setText(f"● {text}" if self._dot and text else str(text))
+            radius = "6px" if self._compact else "8px"
+            padding = "0px 8px" if self._compact else "0px 12px"
+            font_size = "11px" if self._compact else "12.5px"
             self.setStyleSheet(
                 "QLabel#statusChip {"
                 f"background-color: {background};"
                 f"color: {foreground};"
                 f"border: 1px solid {border};"
-                "border-radius: 8px;"
-                "padding: 0px 12px;"
-                "font-size: 12.5px;"
+                f"border-radius: {radius};"
+                f"padding: {padding};"
+                f"font-size: {font_size};"
                 "font-weight: 600;"
                 "}"
             )
@@ -407,6 +438,14 @@ if HAS_QT:
             self.set_icon(icon_name)
             if tooltip:
                 self.setToolTip(tooltip)
+
+        def setToolTip(self, text: str):  # noqa: N802
+            super().setToolTip(text)
+            desc = str(text or "").strip()
+            self.setAccessibleDescription(desc)
+            if desc:
+                short = desc.split("(")[0].strip()
+                self.setAccessibleName(short or desc)
 
         def set_icon(
             self, icon_name: str, *, color: str | None = None, active_color: str | None = None

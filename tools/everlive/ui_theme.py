@@ -28,7 +28,7 @@ LABEL = "#AEB4C4"
 
 TEXT = "#E7EBF2"
 TEXT_MUTED = "#9AA0B0"
-TEXT_DIM = "#6E7485"
+TEXT_DIM = "#969CAE"
 
 ACCENT = "#D93B86"
 ACCENT_SOFT = "#C689F0"
@@ -85,7 +85,7 @@ RADIUS_CSS = "12px"
 SEGMENT_RADIUS_CSS = "6px"
 HEADER_HEIGHT = 64
 BOTTOM_BAR_HEIGHT = 56
-INSPECTOR_WIDTH = 372
+INSPECTOR_WIDTH = 424
 
 # One control rhythm across the header, inspector, dialogs and bottom bar.
 CONTROL_H = 36
@@ -250,6 +250,84 @@ QFrame#cardFrame {
     border: 1px solid @BORDER@;
     border-radius: @RADIUS@;
 }
+QFrame#onboardingBanner {
+    background-color: @SURFACE@;
+    border: 1px solid @BLUE@;
+    border-radius: @RADIUS@;
+}
+QFrame#onboardingBanner[tone="warn"] {
+    border-color: @WARN_BORDER@;
+}
+QLabel#onboardingTitle {
+    color: @TEXT@;
+    font-size: 15px;
+    font-weight: 700;
+}
+QLabel#onboardingSummary {
+    color: @TEXT_MUTED@;
+    font-size: 13px;
+}
+QLabel#onboardingSteps {
+    color: @TEXT_DIM@;
+    font-size: 12px;
+    font-weight: 600;
+}
+QLabel#dialogTitle {
+    color: @TEXT@;
+    font-size: 16px;
+    font-weight: 700;
+}
+QFrame#onboardingStepCard {
+    background-color: @SURFACE@;
+    border: 1px solid @BORDER@;
+    border-radius: 8px;
+}
+QFrame#onboardingStepCard[stepState="action"] {
+    border-color: @WARN_BORDER@;
+}
+QFrame#onboardingStepCard[stepState="done"] {
+    border-color: @MINT_BORDER@;
+}
+QLabel#onboardingStepTitle {
+    color: @TEXT@;
+    font-size: 14px;
+    font-weight: 700;
+}
+QLabel#onboardingCommand {
+    background-color: @KBD_BG@;
+    color: @TEXT@;
+    border: 1px solid @BORDER@;
+    border-radius: @SEGMENT_RADIUS@;
+    padding: 4px 8px;
+    font-family: @MONO_STACK@;
+    font-size: 11.5px;
+}
+QFrame#errorRecoveryPanel {
+    background-color: @SURFACE@;
+    border: 1px solid @DANGER_BORDER@;
+    border-radius: @RADIUS@;
+}
+QFrame#errorRecoveryPanel[tone="warn"] {
+    border-color: @WARN_BORDER@;
+}
+QLabel#errorPanelTitle {
+    color: @TEXT@;
+    font-size: 14px;
+    font-weight: 700;
+}
+QLabel#errorPanelSummary {
+    color: @TEXT_MUTED@;
+    font-size: 13px;
+}
+QTextEdit#errorLogView {
+    background-color: @SURFACE_SUNKEN@;
+    color: @TEXT@;
+    border: 1px solid @BORDER@;
+    border-radius: 8px;
+    padding: 8px;
+    font-family: @MONO_STACK@;
+    font-size: 11.5px;
+}
 QGroupBox#cameraGroup {
     background: transparent;
     border: none;
@@ -330,6 +408,28 @@ QComboBox#sourceInputCombo:hover::drop-down {
 }
 QComboBox#sourceInputCombo:on::drop-down {
     border-bottom-right-radius: 0px;
+}
+QPushButton#sourceBindBtn {
+    background-color: @BLUE@;
+    color: @BLUE_TEXT@;
+    border: none;
+    border-left: 1px solid @GROUP_BORDER@;
+    border-top-left-radius: 0px;
+    border-bottom-left-radius: 0px;
+    border-top-right-radius: 7px;
+    border-bottom-right-radius: 7px;
+    min-height: 34px;
+    max-height: 34px;
+    padding: 0px 12px;
+    font-size: 13px;
+    font-weight: 700;
+}
+QPushButton#sourceBindBtn:hover {
+    background-color: @BLUE_HOVER@;
+}
+QPushButton#sourceBindBtn:disabled {
+    background-color: @SURFACE_RAISED@;
+    color: @TEXT_DIM@;
 }
 QLabel#sourceName {
     color: @TEXT@;
@@ -457,6 +557,30 @@ QLabel#numericValue {
     font-family: @MONO_STACK@;
     font-size: 13px;
 }
+QFrame#integrationRow {
+    background-color: @SURFACE_SUNKEN@;
+    border: 1px solid @BORDER@;
+    border-radius: 8px;
+}
+QTextEdit#setupSnippet {
+    background-color: @SURFACE_SUNKEN@;
+    color: @TEXT@;
+    border: 1px solid @BORDER@;
+    border-radius: 8px;
+    padding: 8px;
+    font-family: @MONO_STACK@;
+    font-size: 11.5px;
+}
+QLabel#pathTitle {
+    color: @TEXT@;
+    font-size: 13px;
+    font-weight: 700;
+}
+QLabel#integrationName {
+    color: @TEXT@;
+    font-size: 13px;
+    font-weight: 600;
+}
 
 QScrollArea#inspectorScroll, QScrollArea#inspectorScroll > QWidget > QWidget {
     background: transparent;
@@ -502,6 +626,10 @@ QPushButton#segmentButton:checked {
 QPushButton#segmentButton:disabled {
     color: @TEXT_DIM@;
 }
+QPushButton#segmentButton:focus {
+    outline: none;
+    border: 2px solid @ACCENT_SOFT@;
+}
 
 QWidget#inspectorTabbar {
     background-color: @SURFACE@;
@@ -509,7 +637,7 @@ QWidget#inspectorTabbar {
     border-radius: @SEGMENT_RADIUS@;
 }
 QWidget#inspectorTabbar QPushButton#segmentButton {
-    padding: 0px 4px;
+    padding: 0px 8px;
     font-size: 13px;
     font-weight: 600;
 }
@@ -531,6 +659,9 @@ QPushButton#iconButton:checked {
     background-color: @BLUE@;
     border-color: @BLUE_HOVER@;
     color: @BLUE_TEXT@;
+}
+QPushButton#iconButton:focus {
+    border: 2px solid @ACCENT_SOFT@;
 }
 
 /* Inputs */
@@ -630,6 +761,15 @@ QTextEdit {
     border: 1px solid @BORDER@;
     border-radius: @RADIUS@;
     padding: 6px;
+}
+QTextEdit:focus, QLineEdit:focus {
+    border: 2px solid @ACCENT_SOFT@;
+}
+QPushButton:focus, QCheckBox:focus {
+    outline: 2px solid @ACCENT_SOFT@;
+}
+QSlider::handle:horizontal:focus {
+    border: 2px solid @ACCENT_SOFT@;
 }
 
 /* Fused header action group */
@@ -735,14 +875,32 @@ QPushButton#btnGhost:checked {
     color: @BLUE_TEXT@;
     border-color: @BLUE_HOVER@;
 }
+QPushButton#btnPrimary {
+    background-color: @BLUE@;
+    color: @BLUE_TEXT@;
+    border: 1px solid @BLUE_HOVER@;
+    font-weight: 600;
+}
+QPushButton#btnPrimary:hover {
+    background-color: @BLUE_HOVER@;
+    border-color: @BLUE_HOVER@;
+}
+QPushButton#btnPrimary:pressed {
+    background-color: @INPUT_BG@;
+}
+QPushButton#btnPrimary:disabled {
+    background-color: @SURFACE_RAISED@;
+    color: @TEXT_DIM@;
+    border-color: @BORDER@;
+}
 QPushButton#btnLaunchStart {
     background-color: qlineargradient(x1:0, y1:0, x2:1, y2:0,
         stop:0 #25856B, stop:1 #36A888);
     border: 1px solid #5ED4B2;
     color: #FFFFFF;
-    font-size: 12px;
+    font-size: 13px;
     font-weight: 700;
-    padding: 5px 15px;
+    padding: 0px 15px;
 }
 QPushButton#btnLaunchStart:hover {
     background-color: qlineargradient(x1:0, y1:0, x2:1, y2:0,

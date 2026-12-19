@@ -72,6 +72,15 @@ EVERLIVE_API int everlive_ipc_resolve_socket_path(char *buf, size_t size,
 				     const char *override_path);
 
 /*
+ * Resolve a manifest-driven socket path for a specific card model and optional
+ * PCI BDF: <runtime_dir>/<socket_or_expanded_template>.
+ * Returns 0, -EINVAL, -ENOENT, -ENOTSUP, or -ENAMETOOLONG.
+ */
+EVERLIVE_API int everlive_ipc_resolve_card_socket_path(const char *model_slug,
+					  const char *pci_bdf,
+					  char *buf, size_t size);
+
+/*
  * Same as resolve, then ensures the parent directory exists.  Auto-resolved
  * runtime directories are validated as private; explicit override paths are
  * operator-controlled and only have a missing parent created 0700.

@@ -131,18 +131,57 @@ void everlive_v4l2_test_get_counters(struct everlive_v4l2_test_counters *out)
 }
 #endif
 
+static const char *resolve_shm_override(const struct everlive_v4l2_card *card)
+{
+	char env_key[64];
+	const char *val = NULL;
+
+	if (card && card->slug && *card->slug &&
+	    strlen(card->slug) + 14U < sizeof(env_key)) {
+		size_t out = 13;
+
+		memcpy(env_key, "EVERLIVE_SHM_", 13);
+		for (const char *p = card->slug; *p; p++) {
+			unsigned char ch = (unsigned char)*p;
+
+			if (ch == '-')
+				env_key[out++] = '_';
+			else if (ch >= 'a' && ch <= 'z')
+				env_key[out++] = (char)(ch - 'a' + 'A');
+			else
+				env_key[out++] = (char)ch;
+		}
+		env_key[out] = '\0';
+		val = getenv(env_key);
+	}
+
+	if ((!val || !*val) &&
+	    (!card || !card->slug || strcmp(card->slug, "everlive-cam") != 0))
+		val = getenv("EVERLIVE_SHM");
+
+	if (!val || !*val)
+		return NULL;
+	if (val[0] != '/' || strlen(val) < 2 || strchr(val + 1, '/') != NULL)
+		return NULL;
+	return val;
+}
+
 static struct everlive_framestore *get_framestore(void)
 {
 	const struct everlive_v4l2_card *card;
+	const char *shm_name;
 
 	if (g_framestore)
 		return g_framestore;
 
 	card = state_card();
-	if (!card || !card->shm_name)
+	shm_name = resolve_shm_override(card);
+	if (!shm_name)
+		shm_name = card ? card->shm_name : NULL;
+	if (!shm_name || !*shm_name)
 		return NULL;
 
-	g_framestore = everlive_framestore_attach(card->shm_name);
+	g_framestore = everlive_framestore_attach(shm_name);
 	return g_framestore;
 }
 

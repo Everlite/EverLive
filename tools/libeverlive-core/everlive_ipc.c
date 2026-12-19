@@ -4,6 +4,7 @@
  */
 
 #include "everlive_ipc.h"
+#include "everlive_card.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -270,6 +271,33 @@ int everlive_ipc_resolve_socket_path(char *buf, size_t size,
 				     const char *override_path)
 {
 	return ipc_resolve_socket_path(buf, size, override_path, NULL);
+}
+
+int everlive_ipc_resolve_card_socket_path(const char *model_slug,
+					  const char *pci_bdf,
+					  char *buf, size_t size)
+{
+	char dir[EVERLIVE_IPC_PATH_MAX];
+	char name[EVERLIVE_IPC_PATH_MAX];
+	int ret;
+	int n;
+
+	if (!model_slug || !*model_slug || !buf || size == 0)
+		return -EINVAL;
+
+	ret = everlive_card_socket_name(model_slug, pci_bdf, name, sizeof(name));
+	if (ret < 0)
+		return ret;
+
+	ret = everlive_ipc_runtime_dir(dir, sizeof(dir));
+	if (ret < 0)
+		return ret;
+
+	n = snprintf(buf, size, "%s/%s", dir, name);
+	if (n < 0 || (size_t)n >= size || (size_t)n >= EVERLIVE_IPC_PATH_MAX)
+		return -ENAMETOOLONG;
+
+	return 0;
 }
 
 int everlive_ipc_prepare_socket_path(char *buf, size_t size,

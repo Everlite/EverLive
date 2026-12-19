@@ -7,6 +7,9 @@ card and its key features. It is the community-facing companion to
 
 ## How to add a result
 
+Follow the full Tier T2 guide in [`docs/T2-VERIFICATION.md`](T2-VERIFICATION.md)
+for per-card commands, expected terminal/JSON output, and bundling steps:
+
 1. Run the harness on the machine with the card connected:
 
    ```bash
@@ -15,16 +18,33 @@ card and its key features. It is the community-facing companion to
 
    Add `--suspend`, `--unplug`, `--bdf 0000:xx:yy.z`, or `--inputs 1,2`
    (GC570D) when those paths were exercised. Use `--card gc553g2` for the USB
-   card.
+   card. With the default `--output-dir qa-output`, outputs are written to
+   `qa-output/qa-report.json` and `qa-output/logs/` (`doctor.json`,
+   `detect.txt`, `engine-<card>.log`, `journalctl-everlive.log`).
 
-2. Attach `qa-report.json` and the collected `qa-output/logs/` bundle to the
-   PR, issue, or GitHub Release as described in
-   [`.github/PULL_REQUEST_TEMPLATE.md`](../.github/PULL_REQUEST_TEMPLATE.md)
-   and [`docs/RELEASE.md`](RELEASE.md).
+2. Confirm the terminal summary ends with `overall_status: pass`,
+   `qa-output/logs/doctor.json` reports `"errors": 0`, and `ffprobe` verified
+   non-zero duration video (and audio when `--audio` was passed). Bundle the
+   evidence with:
 
-3. Update the matching row(s) below with the result, date (`YYYY-MM-DD`), and
-   your handle. Keep features that were not exercised as `Untested`; do not
-   copy a "Pass" from another machine or another feature.
+   ```bash
+   tar -czf qa-bundle-<card>-YYYY-MM-DD.tar.gz -C qa-output qa-report.json logs
+   ```
+
+3. Submit and record the result:
+   - **No PR required:** open a
+     [T2 Hardware Verification issue](../.github/ISSUE_TEMPLATE/t2-verification.yml)
+     and attach `qa-output/qa-report.json` + the `qa-output/logs/` bundle. A
+     maintainer will record the row(s) below and credit your `@handle` in
+     [`CHANGELOG.md`](../CHANGELOG.md).
+   - **Pull Request / Release:** attach `qa-output/qa-report.json` and the
+     `qa-output/logs/` bundle to the PR or GitHub Release as described in
+     [`.github/PULL_REQUEST_TEMPLATE.md`](../.github/PULL_REQUEST_TEMPLATE.md)
+     and [`docs/RELEASE.md`](RELEASE.md), then update the matching row(s) below
+     with the result, date (`YYYY-MM-DD`), and your handle, and add your credit
+     under `### Hardware Verification` in [`CHANGELOG.md`](../CHANGELOG.md).
+   - Keep features that were not exercised as `Untested`; do not copy a
+     `Pass` from another machine or another feature.
 
 ## Legend
 
@@ -66,3 +86,12 @@ not record a date; it is not a claim of recency.
 | GC553G2 | Hub UI end-to-end | Experimental | Untested | — | — | Explicitly pending in `docs/CARDS.md`. |
 | Multi-card | Isolated sockets and per-card audio sinks (`play.sh --all`) | Stable | Untested | — | — | `./play.sh --all --record --headless --duration 60`; attach the report bundle. |
 | Multi-card | Synchronized multi-file recording | Stable | Untested | — | — | Verify one take per card/input with matching timestamps. |
+
+## Accessibility Checklist (P6-2)
+
+- [x] `IconButton`, `ToggleSwitch`, `SegmentedControl`, sliders, custom gauges (`VeyraPerfOrb`), and the video surface (`Capture Video Stage`) expose `accessibleName` / `accessibleDescription`.
+- [x] Icon-only buttons sync `Qt.AccessibleDescription` from their tooltip text.
+- [x] Palette tokens (`TEXT`, `LABEL`, `TEXT_MUTED`, `TEXT_DIM`) meet ≥ 4.5:1 WCAG AA contrast on Hub surfaces (`BG`, `SURFACE`, `SURFACE_RAISED`, `SURFACE_HOVER`, `INPUT_BG`).
+- [x] Visible `:focus` / focus-ring styling on buttons, inputs, switches, sliders, and segmented controls.
+- [x] `Reduced Motion` option in System → App Behavior disables switch/overlay animations and persists in `settings.json`.
+- [ ] Manual Orca screen-reader pass and 200 % HiDPI (`1280×720`) visual sign-off on T1.

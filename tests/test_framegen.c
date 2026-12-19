@@ -377,7 +377,7 @@ int main(void)
 			const char *v = getenv("LSFGVK_PRESERVE_SWAPCHAIN_IMAGE_COUNT");
 
 			check(v && strcmp(v, "1") == 0,
-			      "low_latency exports PRESERVE_SWAPCHAIN_IMAGE_COUNT=1",
+			      "low_latency exports LSFGVK_PRESERVE_SWAPCHAIN_IMAGE_COUNT=1",
 			      NULL);
 		}
 

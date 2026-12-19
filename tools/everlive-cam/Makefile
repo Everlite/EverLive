@@ -7,10 +7,11 @@
 
 CC ?= gcc
 PKG_CONFIG ?= pkg-config
-PREFIX ?= /usr/local
-DESTDIR ?=
-LIBDIR ?= $(PREFIX)/lib
-BINDIR ?= $(PREFIX)/bin
+PREFIX     ?= /usr/local
+DESTDIR    ?=
+LIBDIR     ?= $(PREFIX)/lib
+BINDIR     ?= $(PREFIX)/bin
+INCLUDEDIR ?= $(PREFIX)/include
 
 CORE_DIR      := ../libeverlive-core
 CORE_LIB      := $(CORE_DIR)/libeverlive_core.a
@@ -61,14 +62,19 @@ libeverlive-cam-v4l2.so: src/everlive-cam-v4l2.c \
 $(CORE_LIB):
 	$(MAKE) -C $(CORE_DIR)
 
-install: all
+install-bin: all
 	install -Dm0755 everlive_camd $(DESTDIR)$(BINDIR)/everlive_camd
 	install -Dm0644 libeverlive-cam-v4l2.so $(DESTDIR)$(LIBDIR)/libeverlive-cam-v4l2.so
 
-uninstall:
+uninstall-bin:
 	rm -f $(DESTDIR)$(BINDIR)/everlive_camd $(DESTDIR)$(LIBDIR)/libeverlive-cam-v4l2.so
+
+print-install-files:
+	@printf '%s\n' \
+		$(BINDIR)/everlive_camd \
+		$(LIBDIR)/libeverlive-cam-v4l2.so
 
 clean:
 	rm -f $(TARGETS)
 
-.PHONY: all install uninstall clean
+.PHONY: all install-bin uninstall-bin print-install-files clean

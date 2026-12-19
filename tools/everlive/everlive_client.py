@@ -34,6 +34,11 @@ import stat
 import time
 from typing import Dict, Optional
 
+try:
+    from card_profile_data import DEFAULT_LOOPBACK_NODES
+except ImportError:
+    from .card_profile_data import DEFAULT_LOOPBACK_NODES
+
 SOCKET_NAME = "everlive.sock"
 PROTO_VERSION = 1
 MAX_FRAME = 65536
@@ -435,7 +440,7 @@ if QSocketNotifier is not None:
                 params["parent_winid"] = int(parent_winid)
             return self.request("mode.set", params, callback)
 
-        def set_v4l2(self, enabled: bool, device: str = "/dev/video10") -> bool:
+        def set_v4l2(self, enabled: bool, device: str = DEFAULT_LOOPBACK_NODES[0]) -> bool:
             """Attach or detach the v4l2loopback sink on a running engine.
 
             The DMA ring, the gaming window and the audio path keep running;

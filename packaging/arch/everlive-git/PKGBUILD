@@ -37,6 +37,6 @@ check() {
 
 package() {
   cd "$_pkgname"
-  make DESTDIR="$pkgdir" PREFIX=/usr install
+  make DESTDIR="$pkgdir" PREFIX=/usr PACKAGE_MARKER=pacman install
   install -Dm0644 LICENSE.md "$pkgdir/usr/share/licenses/$pkgname/LICENSE.md"
 }

@@ -25,7 +25,7 @@ AVerMedia card is installed. GC573/GC570D defaults are unchanged.
 | `libhwsuhd-v4l2.so` | `LD_PRELOAD` camera `/dev/video64` for OBS, Discord, browsers |
 | `hws_user_probe` | bring-up and diagnostics (frame/WAV dumps, `--regs`) |
 | `hws-vfio-bind.sh` | shim for the shared `everlive-vfio-bind` helper (this card only) |
-| `99-hwsuhd-vfio.rules` | optional: bind at boot (`make install-system`) |
+| `99-hwsuhd-vfio.rules` | optional: bind at boot (`make install-hws`) |
 
 ## Hardware model
 
@@ -81,7 +81,7 @@ address. `everlive-service.sh` follows the same rules.
 To bind at every boot, install the engine and the udev rule:
 
 ```sh
-sudo make -C tools/openhws-userd install   # /usr/local/{bin,lib,libexec} + rule
+sudo make install-hws   # /usr/local/{bin,lib,libexec} + udev rule (or sudo ./install.sh --with-hws)
 ```
 
 The rule matches subsystem `0x0007` only, sets `driver_override=vfio-pci`

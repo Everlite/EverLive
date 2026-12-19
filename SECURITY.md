@@ -4,10 +4,10 @@
 
 | Version / Branch | Supported |
 |:---|:---|
-| `2.0.x` | :white_check_mark: |
+| `2.0.x` / `2.1.x` | :white_check_mark: |
 | `main` | :white_check_mark: |
 | `1.4.x` and older | :x: |
-| Legacy (`open_gc573.ko` kernel module) | :x: *(Deprecated & Superseded by Userspace VFIO)* |
+| Legacy (`open_gc573.ko` in `legacy/open_gc573-kernel/`) | :x: *(Frozen & unsupported — superseded by Userspace VFIO)* |
 
 ---
 
@@ -20,7 +20,7 @@ EverLive operates **100% in unprivileged userspace (Ring 3)** via the upstream L
 * **Privileged Helper & Supply-Chain Hardening:** `pkexec` only invokes root-owned binaries under `/usr/` after strict BDF validation (`everlive-vfio-bind`). Installer fallback downloads and release `PKGBUILD` sources are pinned to exact versions and verified against SHA-256 checksums (fail-closed).
 * **Kernel Integrity:** EverLive does not load out-of-tree kernel modules, does not taint the kernel (`sys_init_module`), and is fully compatible with strict UEFI Secure Boot policies.
 * **Local IPC Isolation:** Control sockets and the shared-memory frame store live in private `0700` runtime directories owned by the engine UID. Foreign or permissive fallback directories abort startup; lock files are opened `O_NOFOLLOW`; Unix-socket peers are checked with `SO_PEERCRED`; and frame-store objects must be `0600` and owned by the engine UID. Raw diagnostic commands (`reinit`, `action`) require `EVERLIVE_DEBUG_CONTROL=1` in the daemon environment.
-* **Threat Model & Audit Register:** See [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) and the [hardening issue register](https://github.com/Everlite/EverLive/issues?q=label%3Aplan%2Fhardening) for trust boundaries, scope, and tracked P0 hardening items.
+* **Threat Model & Audit Register:** See [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md), the [`2026-11 Audit Register`](docs/audit/2026-11.md), and the [hardening issue register](https://github.com/Everlite/EverLive/issues?q=label%3Aplan%2Fhardening) for trust boundaries, scope, and tracked hardening items.
 
 ---
 

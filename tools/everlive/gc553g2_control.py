@@ -863,7 +863,8 @@ def main(argv: Optional[List[str]] = None) -> int:
         if isinstance(exc, PermissionError) or "LIBUSB_ERROR_ACCESS" in msg:
             print(
                 "[!] USB/HID permission denied for GC553G2 (07ca:2553). "
-                "Run 'sudo ./install.sh' to install /etc/udev/rules.d/70-everlive.rules.",
+                "Run 'sudo ./install.sh' or 'sudo make install-gc553' to install "
+                "70-everlive-gc553.rules.",
                 file=sys.stderr,
             )
         else:

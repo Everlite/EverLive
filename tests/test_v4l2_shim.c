@@ -731,6 +731,64 @@ static void test_absent_store(void)
 	CHECK(everlive_v4l2_close_virtual(fd) == 0);
 }
 
+static void test_shm_env_override_and_cam_isolation(void)
+{
+	char alt_shm[64];
+	struct everlive_framestore *alt_fs = NULL;
+	struct everlive_v4l2_handle *h;
+	struct v4l2_capability cap;
+	struct everlive_v4l2_card cam_card;
+	int fd;
+
+	cleanup();
+	snprintf(alt_shm, sizeof(alt_shm), "/ev_shim_alt_%ld", (long)getpid());
+	shm_unlink(alt_shm);
+
+	struct everlive_framestore_config cfg = {
+		.name = alt_shm,
+		.pci_bdf = "0000:85:00.0",
+		.port_count = 2,
+		.slot_count = 3,
+		.frame_stride = 1920 * 1080 * 2,
+	};
+	alt_fs = everlive_framestore_create(&cfg);
+	CHECK(alt_fs != NULL);
+
+	/* EVERLIVE_SHM redirects test_card to alt_shm. */
+	CHECK(setenv("EVERLIVE_SHM", alt_shm, 1) == 0);
+	unsetenv("EVERLIVE_SHM_TEST");
+	CHECK(everlive_v4l2_state_init(&test_card) == 0);
+	fd = everlive_v4l2_open_virtual(0, 0);
+	CHECK(fd >= 0);
+	h = everlive_v4l2_find_handle(fd);
+	CHECK(h != NULL);
+	memset(&cap, 0, sizeof(cap));
+	CHECK(everlive_v4l2_ioctl(h, VIDIOC_QUERYCAP, &cap) == 0);
+	CHECK(strcmp((char *)cap.bus_info, "PCI:0000:85:00.0-hdmi1") == 0);
+	CHECK(everlive_v4l2_close_virtual(fd) == 0);
+	everlive_v4l2_state_shutdown();
+
+	/* everlive-cam ignores generic EVERLIVE_SHM (stacked PiP safety). */
+	cam_card = test_card;
+	cam_card.slug = "everlive-cam";
+	cam_card.shm_name = "/everlive_cam_nonexistent_test_shm";
+	cam_card.fallback_bdf = "everlive:cam";
+	CHECK(everlive_v4l2_state_init(&cam_card) == 0);
+	fd = everlive_v4l2_open_virtual(0, 0);
+	CHECK(fd >= 0);
+	h = everlive_v4l2_find_handle(fd);
+	CHECK(h != NULL);
+	memset(&cap, 0, sizeof(cap));
+	CHECK(everlive_v4l2_ioctl(h, VIDIOC_QUERYCAP, &cap) == 0);
+	CHECK(strcmp((char *)cap.bus_info, "PCI:everlive:cam-hdmi1") == 0);
+	CHECK(everlive_v4l2_close_virtual(fd) == 0);
+	everlive_v4l2_state_shutdown();
+
+	unsetenv("EVERLIVE_SHM");
+	everlive_framestore_destroy(alt_fs);
+	shm_unlink(alt_shm);
+}
+
 int main(void)
 {
 	printf("=== Running V4L2 Shim State Tests ===\n");
@@ -739,6 +797,7 @@ int main(void)
 	test_multi_fd_cleanup();
 	test_nonblock_dqbuf();
 	test_absent_store();
+	test_shm_env_override_and_cam_isolation();
 	cleanup();
 	printf("=== All V4L2 Shim State Tests Passed! ===\n");
 	return 0;

@@ -28,6 +28,13 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Dict, List, Optional, Tuple
 
+try:
+    import card_profile
+    from card_profile_data import CAM_NODE
+except ImportError:
+    from . import card_profile
+    from .card_profile_data import CAM_NODE
+
 
 REC_FPS_OPTIONS = [
     ("Auto (Match Source)", "auto"),
@@ -118,7 +125,7 @@ class PipOverlay:
     the recorded width.
     """
 
-    node: str = "/dev/video65"
+    node: str = CAM_NODE
     preload_library: Optional[str] = None
     corner: str = "br"
     size_pct: int = 25
@@ -283,6 +290,32 @@ def probe_encoder_available(encoder: str, vaapi_device: Optional[str] = None) ->
     return ok
 
 
+def is_encoder_probe_cached(requested: str, vaapi_device: Optional[str] = None) -> bool:
+    """Return True if resolving ``requested`` will not need a blocking ffmpeg probe."""
+    req = str(requested or "auto").strip()
+    dev = vaapi_device if vaapi_device is not None else find_vaapi_device()
+
+    if req != "auto" and req in REC_ENCODER_KEYS:
+        is_vaapi = req.endswith("_vaapi")
+        if is_vaapi and not dev:
+            return True
+        if (req, dev or "") not in _ENCODER_PROBE_CACHE:
+            return False
+        if _ENCODER_PROBE_CACHE[(req, dev or "")]:
+            return True
+
+    for cand in ("h264_nvenc", "h264_vaapi", "libx264"):
+        is_vaapi = cand.endswith("_vaapi")
+        cdev = (dev or "") if is_vaapi else ""
+        if is_vaapi and not cdev:
+            continue
+        if (cand, cdev) not in _ENCODER_PROBE_CACHE:
+            return False
+        if _ENCODER_PROBE_CACHE[(cand, cdev)]:
+            return True
+    return True
+
+
 def resolve_encoder(requested: str, vaapi_device: Optional[str] = None) -> str:
     """Resolve a working video encoder with automatic HW -> SW fallback."""
     req = str(requested or "auto").strip()
@@ -296,6 +329,23 @@ def resolve_encoder(requested: str, vaapi_device: Optional[str] = None) -> str:
         if probe_encoder_available(cand, dev):
             return cand
     return "libx264"
+
+
+def warm_probe_cache(
+    encoder_setting: str = "auto",
+    *,
+    ffmpeg_bin: str = "ffmpeg",
+    vaapi_device: Optional[str] = None,
+) -> Dict[str, object]:
+    """Warm encoder and ffmpeg capability probe caches before recording starts."""
+    dev = vaapi_device if vaapi_device is not None else find_vaapi_device()
+    enc = resolve_encoder(encoder_setting, vaapi_device=dev)
+    queue_ok = _supports_input_thread_queue(ffmpeg_bin)
+    return {
+        "encoder": enc,
+        "vaapi_device": dev,
+        "input_thread_queue": queue_ok,
+    }
 
 
 def ensure_isolated_audio_links(
@@ -369,6 +419,8 @@ def resolve_pulse_monitor(
     audio_mode: str = "everlive",
     model: str = "gc573",
     duo_input: int = 0,
+    pci: Optional[str] = None,
+    ensure_links: bool = True,
 ) -> Optional[str]:
     """Return the PulseAudio/PipeWire audio source name for recording."""
     mode = str(audio_mode or "everlive").strip().lower()
@@ -376,11 +428,15 @@ def resolve_pulse_monitor(
         return None
 
     if mode == "everlive":
-        if str(model).lower() == "gc570d":
-            return "gc570d_hdmi2_audio" if int(duo_input or 0) == 1 else "gc570d_hdmi1_audio"
-        if not audio_tap_active:
-            ensure_isolated_audio_links(audio_tap_node)
-        return f"{audio_tap_node}.monitor" if audio_tap_node else None
+        prof = card_profile.static_profile(model)
+        if prof.audio_nodes:
+            return card_profile.card_audio_source(model, pci=pci, input_index=int(duo_input or 0))
+        target_tap = audio_tap_node
+        if pci and (not target_tap or target_tap == prof.audio_tap):
+            target_tap = card_profile.card_audio_tap_name(model, pci)
+        if not audio_tap_active and ensure_links:
+            ensure_isolated_audio_links(target_tap)
+        return f"{target_tap}.monitor" if target_tap else None
 
     pactl = shutil.which("pactl")
     if not pactl:
@@ -437,11 +493,7 @@ def re_sub_slug(model: str) -> str:
 def _shm_v4l2_node(model: str, duo_input: int, v4l2_device: Optional[str]) -> str:
     if v4l2_device:
         return v4l2_device
-    if str(model).lower() == "gc570d":
-        return "/dev/video61" if int(duo_input) == 1 else "/dev/video60"
-    if str(model).lower() == "hwsuhd":
-        return "/dev/video64"
-    return "/dev/video63"
+    return card_profile.default_preload_node(model, int(duo_input))
 
 
 _INPUT_QUEUE_SUPPORT: Dict[str, bool] = {}
@@ -489,6 +541,7 @@ def build_recording_plan(
     vfio_mode: bool = True,
     v4l2_device: Optional[str] = None,
     preload_library: Optional[str] = None,
+    shm_name: Optional[str] = None,
     width: int = 1920,
     height: int = 1080,
     source_fps: float = 60.0,
@@ -608,6 +661,8 @@ def build_recording_plan(
             node = _shm_v4l2_node(model, duo_input, v4l2_device)
             if preload_library:
                 env["LD_PRELOAD"] = preload_library
+            if shm_name:
+                env.update(card_profile.card_shm_env(model, shm_name))
             cmd.extend(
                 [
                     "-f",
@@ -624,7 +679,7 @@ def build_recording_plan(
                 ]
             )
         else:
-            node = v4l2_device or "/dev/video0"
+            node = v4l2_device or card_profile.default_v4l2_node(model)
             cmd.extend(
                 [
                     "-f",
@@ -845,7 +900,7 @@ class EverLiveRecorder:
         except OSError:
             return ""
 
-    def start(self, plan: RecordingPlan) -> Tuple[bool, str]:
+    def start(self, plan: RecordingPlan, *, startup_check_s: float = 0.04) -> Tuple[bool, str]:
         if self.is_recording:
             return True, "Recording is already running."
 
@@ -894,7 +949,8 @@ class EverLiveRecorder:
         self._started_at = time.monotonic()
 
         # Catch immediate startup errors (missing device, encoder failure, etc.).
-        time.sleep(0.25)
+        if startup_check_s > 0.0:
+            time.sleep(startup_check_s)
         rc = proc.poll()
         if rc is not None:
             self._close_log()

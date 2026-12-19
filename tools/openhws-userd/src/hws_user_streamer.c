@@ -27,7 +27,7 @@
 #include <unistd.h>
 
 #ifndef EVERLIVE_VERSION
-#define EVERLIVE_VERSION "2.1.0"
+#define EVERLIVE_VERSION "2.2.0"
 #endif
 #ifndef HWS_ENGINE_VERSION
 #define HWS_ENGINE_VERSION "1.0.0"
@@ -48,6 +48,7 @@
 #include "hws_capture.h"
 #include "hws_ipc.h"
 #include "everlive_ipc.h"
+#include "everlive_card.h"
 #include "everlive_log.h"
 #include "everlive_version.h"
 #include "everlive_nosignal.h"
@@ -1911,6 +1912,7 @@ static void usage(const char *argv0)
 	       "  --no-camera            do not publish /dev/shm%s\n"
 	       "  --ipc-socket PATH      control socket (default $XDG_RUNTIME_DIR/everlive.sock)\n"
 	       "  --no-ipc               no control socket\n"
+	       "  --shm-name NAME        override virtual-camera POSIX SHM name\n"
 	       "  --parent-winid ID      embed into an X11 window (Console Hub)\n"
 	       "  --slots N              DMA frame slots (default %d)\n"
 	       "  --fg-backend MODE      frame generation backend (ignored on HWS UHD)\n"
@@ -1945,7 +1947,7 @@ enum {
 	OPT_VSYNC = 256, OPT_NO_VSYNC, OPT_ASPECT, OPT_SCALE, OPT_INTEGER, OPT_MUTE,
 	OPT_OSD, OPT_NO_OSD, OPT_OSD_POS, OPT_STREAMER, OPT_V4L2, OPT_LOOPBACK,
 	OPT_HEADLESS, OPT_AUDIO_TAP, OPT_NO_AUDIO, OPT_NO_CAMERA, OPT_IPC_SOCKET,
-	OPT_NO_IPC, OPT_PARENT, OPT_SLOTS, OPT_AUDIO_CHANNELS, OPT_SDL,
+	OPT_NO_IPC, OPT_SHM_NAME, OPT_PARENT, OPT_SLOTS, OPT_AUDIO_CHANNELS, OPT_SDL,
 	OPT_IGNORE_ARG, OPT_IGNORE,
 };
 
@@ -1972,6 +1974,7 @@ int main(int argc, char **argv)
 		{ "no-camera", no_argument, NULL, OPT_NO_CAMERA },
 		{ "ipc-socket", required_argument, NULL, OPT_IPC_SOCKET },
 		{ "no-ipc", no_argument, NULL, OPT_NO_IPC },
+		{ "shm-name", required_argument, NULL, OPT_SHM_NAME },
 		{ "parent-winid", required_argument, NULL, OPT_PARENT },
 		{ "slots", required_argument, NULL, OPT_SLOTS },
 		{ "audio-channels", required_argument, NULL, OPT_AUDIO_CHANNELS },
@@ -1999,7 +2002,8 @@ int main(int argc, char **argv)
 		{ NULL, 0, NULL, 0 },
 	};
 	struct hws_capture_cfg ccfg = { .audio = true, .audio_cb = audio_packet };
-	const char *ipc_socket = NULL, *audio_tap = NULL;
+	const char *ipc_socket = NULL, *audio_tap = NULL, *shm_override = NULL;
+	bool audio_tap_use_default = false;
 	bool use_ipc = true;
 	pthread_t out_thread;
 	int c, ret;
@@ -2038,12 +2042,19 @@ int main(int argc, char **argv)
 			if (!optarg && optind < argc && argv[optind][0] != '-' &&
 			    strncmp(argv[optind], "0000:", 5))
 				optarg = argv[optind++];
-			audio_tap = optarg ? optarg : EVERLIVE_AUDIO_TAP_DEFAULT;
+			if (optarg) {
+				audio_tap = optarg;
+				audio_tap_use_default = false;
+			} else {
+				audio_tap = EVERLIVE_AUDIO_TAP_DEFAULT;
+				audio_tap_use_default = true;
+			}
 			break;
 		case OPT_NO_AUDIO: g_play_audio = false; break;
 		case OPT_NO_CAMERA: g_camera = false; break;
 		case OPT_IPC_SOCKET: ipc_socket = optarg; break;
 		case OPT_NO_IPC: use_ipc = false; break;
+		case OPT_SHM_NAME: shm_override = optarg; break;
 		case OPT_PARENT: g_parent_winid = strtoul(optarg, NULL, 0); break;
 		case OPT_SLOTS: ccfg.nslots = (unsigned int)strtoul(optarg, NULL, 0); break;
 		case OPT_AUDIO_CHANNELS:
@@ -2080,33 +2091,58 @@ int main(int argc, char **argv)
 	}
 	{
 		struct hws_capture_status cs;
+		const char *iso = getenv("EVERLIVE_CARD_ISOLATE");
+		bool isolated = iso && strcmp(iso, "1") == 0;
 
 		hws_capture_get_status(g_cap, &cs);
 		printf("[HWS-USER] card %s, FPGA %u, PCIe %s, %u frame slots\n", cs.bdf,
 		       cs.fpga_version, cs.link, cs.nslots);
-		if (g_camera)
-			hws_camera_start(cs.bdf);
-	}
-	if (audio_tap) {
-		if (everlive_audio_tap_start(audio_tap) == 0)
-			everlive_audio_tap_set_format(HWS_AUDIO_RATE, HWS_AUDIO_CHANNELS);
-		else
-			fprintf(stderr, "[HWS-USER][WARN] audio tap %s unavailable\n", audio_tap);
-	}
-	if (use_ipc) {
-		int ipc_ret = hws_ipc_start(HWS_ENGINE_VERSION, ipc_socket);
+		if (g_camera) {
+			if (hws_camera_start(cs.bdf, shm_override) == 0)
+				printf("[HWS-USER] virtual camera frame store: /dev/shm%s\n",
+				       hws_camera_shm_name());
+		}
+		if (audio_tap) {
+			char isolated_tap[96];
+			const char *tap_target = audio_tap;
 
-		if (ipc_ret < 0) {
-			if (everlive_ipc_is_security_error(ipc_ret)) {
-				char msg[512];
+			if (audio_tap_use_default && isolated &&
+			    everlive_card_audio_tap_name("hwsuhd", cs.bdf,
+							 isolated_tap,
+							 sizeof(isolated_tap)) == 0)
+				tap_target = isolated_tap;
 
-				everlive_ipc_describe_error(ipc_ret, NULL, msg,
-							    sizeof(msg));
-				fprintf(stderr, "[HWS-USER][ERR] %s\n", msg);
-				return 1;
+			if (everlive_audio_tap_start(tap_target) == 0)
+				everlive_audio_tap_set_format(HWS_AUDIO_RATE, HWS_AUDIO_CHANNELS);
+			else
+				fprintf(stderr, "[HWS-USER][WARN] audio tap %s unavailable\n",
+					tap_target);
+		}
+		if (use_ipc) {
+			char isolated_sock[EVERLIVE_IPC_PATH_MAX];
+			const char *ipc_target = ipc_socket;
+
+			if (!ipc_target && !getenv("EVERLIVE_SOCKET") &&
+			    !getenv("EVERLIVE_CONTROL_SOCKET") && isolated &&
+			    everlive_ipc_resolve_card_socket_path("hwsuhd", cs.bdf,
+								  isolated_sock,
+								  sizeof(isolated_sock)) == 0)
+				ipc_target = isolated_sock;
+
+			int ipc_ret = hws_ipc_start(HWS_ENGINE_VERSION, ipc_target);
+
+			if (ipc_ret < 0) {
+				if (everlive_ipc_is_security_error(ipc_ret)) {
+					char msg[512];
+
+					everlive_ipc_describe_error(ipc_ret, NULL, msg,
+								    sizeof(msg));
+					fprintf(stderr, "[HWS-USER][ERR] %s\n", msg);
+					return 1;
+				}
+				fprintf(stderr,
+					"[HWS-USER][WARN] control socket unavailable (another EverLive engine running?)\n");
 			}
-			fprintf(stderr,
-				"[HWS-USER][WARN] control socket unavailable (another EverLive engine running?)\n");
 		}
 	}
 

@@ -34,7 +34,7 @@ LD_PRELOAD=/usr/local/lib/libgc573-v4l2.so obs
 LD_PRELOAD=/usr/local/lib/libgc573-v4l2.so:/usr/local/lib/libeverlive-cam-v4l2.so obs
 ```
 
-Use `sudo ./install.sh --with-preload` or **System → App Camera Shortcuts** in the Console Hub to create reversible `<App> (EverLive Camera)` menu launchers for native Discord, OBS, Chrome, Chromium, Brave, Firefox, and Zoom (Flatpak/Snap sandboxes cannot load `LD_PRELOAD`). Enable **Background Service** in the Hub to keep the frame store active when the Hub window is closed.
+Use `sudo ./install.sh --with-preload` or the **Integrations** tab in the Console Hub to create reversible `<App> (EverLive Camera)` menu launchers for native Discord, OBS, Chrome, Chromium, Brave, Firefox, and Zoom (Flatpak/Snap sandboxes cannot load `LD_PRELOAD`). Enable **Background Service** in the Hub to keep the frame store active when the Hub window is closed.
 
 ---
 

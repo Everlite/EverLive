@@ -61,7 +61,15 @@ class EngineCommandTests(unittest.TestCase):
         self.assertEqual(
             cmd, ["/bin/gc573", "0000:85:00.0", "--audio-tap=everlive-gc573-85-00-0-audio"]
         )
-        self.assertEqual(env, {"EVERLIVE_SOCKET": "/s.sock"})
+        self.assertEqual(
+            env,
+            {
+                "EVERLIVE_SOCKET": "/s.sock",
+                "EVERLIVE_CARD_ISOLATE": "1",
+                "EVERLIVE_SHM": "/gc573-85-00-0_v4l2_shm",
+                "EVERLIVE_SHM_GC573": "/gc573-85-00-0_v4l2_shm",
+            },
+        )
 
     def test_hws_headless(self) -> None:
         cmd, _ = em.build_engine_command(HWS, "/bin/hws", socket="/s", headless=True)
@@ -70,10 +78,39 @@ class EngineCommandTests(unittest.TestCase):
         self.assertEqual(cmd[-1], "--headless")
 
     def test_gc570d(self) -> None:
-        cmd, _ = em.build_engine_command(GC570D, "/bin/duo", socket="/s")
+        cmd, env = em.build_engine_command(GC570D, "/bin/duo", socket="/s")
         self.assertEqual(cmd, ["/bin/duo", "--pci", "0000:03:00.0", "--sdl"])
+        self.assertEqual(env["EVERLIVE_AUDIO_NODE_1"], "gc570d-03-00-0-hdmi1-audio")
+        self.assertEqual(env["EVERLIVE_AUDIO_NODE_2"], "gc570d-03-00-0-hdmi2-audio")
         cmd, _ = em.build_engine_command(GC570D, "/bin/duo", socket="/s", headless=True)
         self.assertEqual(cmd[-1], "--headless")
+
+    def test_same_model_two_cards_isolated(self) -> None:
+        gc573_b = _card("0000:06:00.0", "gc573")
+        sock_a = em.session_socket_path("gc573", GC573["pci"], runtime_dir="/run/user/1000")
+        sock_b = em.session_socket_path("gc573", gc573_b["pci"], runtime_dir="/run/user/1000")
+        self.assertNotEqual(sock_a, sock_b)
+        cmd_a, env_a = em.build_engine_command(GC573, "/bin/gc573", socket=sock_a)
+        cmd_b, env_b = em.build_engine_command(gc573_b, "/bin/gc573", socket=sock_b)
+        self.assertNotEqual(env_a["EVERLIVE_SHM"], env_b["EVERLIVE_SHM"])
+        self.assertNotEqual(cmd_a[2], cmd_b[2])
+
+        duo_b = _card("0000:04:00.0", "gc570d")
+        dsock_a = em.session_socket_path("gc570d", GC570D["pci"], runtime_dir="/run/user/1000")
+        dsock_b = em.session_socket_path("gc570d", duo_b["pci"], runtime_dir="/run/user/1000")
+        self.assertNotEqual(dsock_a, dsock_b)
+        _, denv_a = em.build_engine_command(GC570D, "/bin/duo", socket=dsock_a)
+        _, denv_b = em.build_engine_command(duo_b, "/bin/duo", socket=dsock_b)
+        self.assertNotEqual(denv_a["EVERLIVE_SHM"], denv_b["EVERLIVE_SHM"])
+        self.assertNotEqual(denv_a["EVERLIVE_AUDIO_NODE_1"], denv_b["EVERLIVE_AUDIO_NODE_1"])
+        self.assertNotEqual(denv_a["EVERLIVE_AUDIO_NODE_2"], denv_b["EVERLIVE_AUDIO_NODE_2"])
+        dsrcs_a = em.recording_sources(GC570D)
+        dsrcs_b = em.recording_sources(duo_b)
+        self.assertNotEqual(dsrcs_a[0].shm_name, dsrcs_b[0].shm_name)
+        self.assertNotEqual(
+            {s.audio_source for s in dsrcs_a},
+            {s.audio_source for s in dsrcs_b},
+        )
 
 
 class EmbedAndAudioTests(unittest.TestCase):
@@ -166,8 +203,10 @@ class RecordingSourceTests(unittest.TestCase):
         srcs = em.recording_sources(GC570D)
         self.assertEqual([s.camera_node for s in srcs], ["/dev/video60", "/dev/video61"])
         self.assertEqual(
-            [s.audio_source for s in srcs], ["gc570d_hdmi1_audio", "gc570d_hdmi2_audio"]
+            [s.audio_source for s in srcs],
+            ["gc570d-03-00-0-hdmi1-audio", "gc570d-03-00-0-hdmi2-audio"],
         )
+        self.assertEqual(srcs[0].shm_name, "/gc570d-03-00-0_v4l2_shm")
 
 
 class TakeNameTests(unittest.TestCase):
@@ -231,6 +270,8 @@ class PlanTests(unittest.TestCase):
         self.assertEqual((p2.width, p2.height, p2.fps), (3840, 2160, 60))
         self.assertIn("everlive-gc573-85-00-0-audio.monitor", p1.cmd)
         self.assertIn("everlive-hwsuhd-84-00-0-audio.monitor", p2.cmd)
+        self.assertEqual(p1.env["EVERLIVE_SHM"], "/gc573-85-00-0_v4l2_shm")
+        self.assertEqual(p2.env["EVERLIVE_SHM"], "/hwsuhd-84-00-0_v4l2_shm")
         self.assertNotEqual(p1.output_path, p2.output_path)
         self.assertTrue(os.path.basename(p1.output_path).startswith("EverLive_20261119_120000_"))
 

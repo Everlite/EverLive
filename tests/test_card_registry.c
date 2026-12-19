@@ -427,6 +427,88 @@ static void test_resume_detection(void)
 	TEST_PASS("Resume detection threshold strictly enforced at > 2.0 seconds delta");
 }
 
+static void test_card_resource_naming(void)
+{
+	char buf[128];
+	char buf2[128];
+	char tiny[4];
+	int rc;
+
+	printf("Testing manifest-driven per-card + BDF resource naming...\n");
+
+	/* PCI slug formatting */
+	rc = everlive_format_pci_slug("0000:84:00.0", buf, sizeof(buf));
+	assert(rc == 0 && strcmp(buf, "84-00-0") == 0);
+	rc = everlive_format_pci_slug("0001:0A:00.1", buf, sizeof(buf));
+	assert(rc == 0 && strcmp(buf, "0001-0a-00-1") == 0);
+	rc = everlive_format_pci_slug("", buf, sizeof(buf));
+	assert(rc == -EINVAL);
+	rc = everlive_format_pci_slug("0000:84:00.0", tiny, sizeof(tiny));
+	assert(rc == -ENAMETOOLONG);
+
+	/* Resource table lookup */
+	const struct everlive_card_resources *gc573_res =
+		everlive_card_resources_for("gc573");
+	const struct everlive_card_resources *gc570d_res =
+		everlive_card_resources_for("gc570d");
+	const struct everlive_card_resources *gc553_res =
+		everlive_card_resources_for("gc553g2");
+	assert(gc573_res != NULL && gc573_res->audio_node_count == 0);
+	assert(gc570d_res != NULL && gc570d_res->audio_node_count == 2);
+	assert(gc553_res != NULL);
+	assert(everlive_card_resources_for("nonexistent") == NULL);
+
+	/* Defaults (no BDF) */
+	rc = everlive_card_socket_name("gc573", NULL, buf, sizeof(buf));
+	assert(rc == 0 && strcmp(buf, "everlive.sock") == 0);
+	rc = everlive_card_shm_name("gc573", NULL, buf, sizeof(buf));
+	assert(rc == 0 && strcmp(buf, "/gc573_v4l2_shm") == 0);
+	rc = everlive_card_audio_tap_name("gc573", NULL, buf, sizeof(buf));
+	assert(rc == 0 && strcmp(buf, "everlive-capture-audio") == 0);
+	rc = everlive_card_audio_node_name("gc570d", 0, NULL, buf, sizeof(buf));
+	assert(rc == 0 && strcmp(buf, "gc570d_hdmi1_audio") == 0);
+	rc = everlive_card_audio_node_name("gc570d", 1, NULL, buf, sizeof(buf));
+	assert(rc == 0 && strcmp(buf, "gc570d_hdmi2_audio") == 0);
+
+	/* Per-BDF expansion & uniqueness for two cards of the same model */
+	rc = everlive_card_socket_name("gc573", "0000:85:00.0", buf, sizeof(buf));
+	assert(rc == 0 && strcmp(buf, "everlive-gc573-85-00-0.sock") == 0);
+	rc = everlive_card_socket_name("gc573", "0000:06:00.0", buf2, sizeof(buf2));
+	assert(rc == 0 && strcmp(buf2, "everlive-gc573-06-00-0.sock") == 0);
+	assert(strcmp(buf, buf2) != 0);
+
+	rc = everlive_card_shm_name("gc573", "0000:85:00.0", buf, sizeof(buf));
+	assert(rc == 0 && strcmp(buf, "/gc573-85-00-0_v4l2_shm") == 0);
+	rc = everlive_card_shm_name("gc573", "0000:06:00.0", buf2, sizeof(buf2));
+	assert(rc == 0 && strcmp(buf2, "/gc573-06-00-0_v4l2_shm") == 0);
+	assert(strcmp(buf, buf2) != 0);
+
+	rc = everlive_card_audio_tap_name("hwsuhd", "0000:84:00.0", buf, sizeof(buf));
+	assert(rc == 0 && strcmp(buf, "everlive-hwsuhd-84-00-0-audio") == 0);
+
+	rc = everlive_card_audio_node_name("gc570d", 0, "0000:03:00.0", buf, sizeof(buf));
+	assert(rc == 0 && strcmp(buf, "gc570d-03-00-0-hdmi1-audio") == 0);
+	rc = everlive_card_audio_node_name("gc570d", 1, "0000:03:00.0", buf2, sizeof(buf2));
+	assert(rc == 0 && strcmp(buf2, "gc570d-03-00-0-hdmi2-audio") == 0);
+	assert(strcmp(buf, buf2) != 0);
+
+	/* Unsupported / invalid queries */
+	rc = everlive_card_shm_name("gc553g2", NULL, buf, sizeof(buf));
+	assert(rc == -ENOTSUP);
+	rc = everlive_card_audio_tap_name("gc553g2", NULL, buf, sizeof(buf));
+	assert(rc == -ENOTSUP);
+	rc = everlive_card_audio_node_name("gc573", 0, NULL, buf, sizeof(buf));
+	assert(rc == -ENOTSUP);
+	rc = everlive_card_audio_node_name("gc570d", 2, NULL, buf, sizeof(buf));
+	assert(rc == -EINVAL);
+	rc = everlive_card_socket_name("unknown", NULL, buf, sizeof(buf));
+	assert(rc == -ENOENT);
+	rc = everlive_card_socket_name("gc573", "0000:85:00.0", tiny, sizeof(tiny));
+	assert(rc == -ENAMETOOLONG);
+
+	TEST_PASS("Manifest-driven per-card + BDF resource naming verified");
+}
+
 int main(void)
 {
 	printf("==================================================\n");
@@ -438,6 +520,7 @@ int main(void)
 	test_mock_sysfs_scan();
 	test_card_ops_binding();
 	test_resume_detection();
+	test_card_resource_naming();
 
 	printf("==================================================\n");
 	printf(" ALL CARD REGISTRY TESTS PASSED!\n");

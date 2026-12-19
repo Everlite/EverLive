@@ -32,11 +32,106 @@ CAP_TO_C_FLAG = {
 
 CARD_ORDER = ("gc570d", "gc573", "hwsuhd", "gc553g2")
 
+CAM_NODE = "/dev/video65"
+DEFAULT_LOOPBACK_NODES = ("/dev/video10", "/dev/video11")
+
+HUB_SHORTCUTS = (
+    ("F / F11 / Double-click", "Toggle Cinema Fullscreen"),
+    ("Esc", "Exit Fullscreen"),
+    ("G", "Cycle Frame Generation"),
+    ("I", "Toggle On-Screen Stats"),
+    ("H", "Toggle HDR Tonemapping"),
+    ("M", "Mute Or Unmute Audio"),
+    ("A", "Cycle Aspect Ratio"),
+    ("+ / -", "Volume Up / Down (5%)"),
+    ("Ctrl+Shift+A", "Toggle Simple / Advanced View"),
+    ("Ctrl+R", "Start / Stop Video Recording"),
+    ("T", "Dock Remote Video"),
+    ("F1 / ?", "Open Keyboard Shortcuts"),
+)
+
+ENGINE_SHORTCUTS = (
+    ("I", "Toggle Performance HUD"),
+    ("L", "Cycle Scaling Mode"),
+    ("Alt + Z", "Toggle Quick Navigation Bar"),
+    ("P", "Toggle OSD Position (Top / Bottom)"),
+)
+
+DOCS_SHORTCUTS = (
+    (
+        "<kbd>F</kbd> / <kbd>F11</kbd> / Double-click",
+        "All",
+        "Toggle borderless / Cinema fullscreen",
+    ),
+    (
+        "<kbd>Esc</kbd> / <kbd>Q</kbd> *(pop-out)*",
+        "All / Engine",
+        "Exit Cinema fullscreen (embedded: <kbd>Esc</kbd>) or close pop-out window (<kbd>Esc</kbd>/<kbd>Q</kbd>)",
+    ),
+    ("<kbd>M</kbd>", "All", "Mute / unmute audio"),
+    (
+        "<kbd>↑</kbd> / <kbd>↓</kbd> *(pop-out)* or <kbd>+</kbd> / <kbd>-</kbd>",
+        "All",
+        "Volume up / down (5% steps)",
+    ),
+    ("<kbd>A</kbd>", "All", "Cycle aspect ratio (`auto` → `16:9` → `4:3` → `stretch`)"),
+    (
+        "<kbd>L</kbd> / <kbd>1</kbd> *(GC573/HWS)* · <kbd>L</kbd> *(GC570D)*",
+        "All",
+        "Toggle scaling (`fit` bilinear ↔ `integer` nearest-neighbor)",
+    ),
+    (
+        "<kbd>I</kbd> *(Hub/All)* · <kbd>Tab</kbd> *(pop-out)*",
+        "All",
+        "Toggle the Performance Stats HUD",
+    ),
+    (
+        "<kbd>Alt</kbd> + <kbd>Z</kbd>",
+        "All",
+        "Toggle the Quick Navigation bar on/off (mouse wake is disabled while toggled off)",
+    ),
+    (
+        "<kbd>P</kbd> *(GC573/HWS)* · <kbd>C</kbd> *(GC570D)*",
+        "All",
+        "Toggle OSD position (Top / Bottom)",
+    ),
+    (
+        "<kbd>F1</kbd> / <kbd>?</kbd> *(Hub/GC573)*",
+        "Hub / GC573",
+        "Open keyboard shortcuts dialog (Hub) or on-screen help overlay (pop-out)",
+    ),
+    ("<kbd>H</kbd>", "GC573 / Hub", "Toggle HDR10 / HLG → SDR tonemapping"),
+    ("<kbd>G</kbd>", "GC573 / Hub", "Cycle Frame Generation (`Off` → `2×` → `3×` → `4×` → `Off`)"),
+    ("<kbd>1</kbd> / <kbd>2</kbd>", "GC570D", "Select HDMI IN 1 / HDMI IN 2"),
+    ("<kbd>P</kbd>", "GC570D", "Toggle Picture-in-Picture of secondary HDMI input"),
+    ("<kbd>Ctrl</kbd> + <kbd>R</kbd>", "Hub", "Start / stop recording"),
+    (
+        "<kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>A</kbd>",
+        "Hub",
+        "Toggle Simple / Advanced UI view",
+    ),
+    ("<kbd>T</kbd>", "Hub", "Dock remote video"),
+    (
+        "<kbd>S</kbd> / <kbd>F10</kbd>",
+        "GC573 (pop-out)",
+        "Streamer Mode (hide OSD + mouse cursor; `--streamer-mode` at launch)",
+    ),
+)
+
 
 def load_manifests(cards_dir: Path = CARDS_DIR) -> list[dict]:
     raw_paths = sorted(cards_dir.glob("*.json"))
     by_slug: dict[str, dict] = {}
     seen_sockets: set[str] = set()
+    seen_socket_templates: set[str] = set()
+    seen_shms: set[str] = set()
+    seen_shm_templates: set[str] = set()
+    seen_audio_tap_templates: set[str] = set()
+    seen_audio_nodes: set[str] = set()
+    seen_audio_node_templates: set[str] = set()
+    worst_bdf = "0001-ff-1f-7"
+    worst_runtime_prefix = "/run/user/4294967295/"
+
     for path in raw_paths:
         data = json.loads(path.read_text(encoding="utf-8"))
         slug = str(data["slug"])
@@ -46,10 +141,91 @@ def load_manifests(cards_dir: Path = CARDS_DIR) -> list[dict]:
         if sock in seen_sockets:
             raise ValueError(f"Duplicate card socket: {sock}")
         seen_sockets.add(sock)
+
+        sock_tmpl = data.get("socket_template", "")
+        if not isinstance(sock_tmpl, str) or not sock_tmpl or "{bdf}" not in sock_tmpl:
+            raise ValueError(f"Invalid socket_template in {path}")
+        if sock_tmpl in seen_socket_templates:
+            raise ValueError(f"Duplicate socket_template: {sock_tmpl}")
+        seen_socket_templates.add(sock_tmpl)
+        expanded_sock = sock_tmpl.replace("{bdf}", worst_bdf)
+        if len(worst_runtime_prefix) + len(expanded_sock) >= 108:
+            raise ValueError(f"socket_template too long for sun_path in {path}: {expanded_sock}")
+
+        shm_name = data.get("shm_name", "")
+        shm_tmpl = data.get("shm_template", "")
+        if not isinstance(shm_name, str) or not isinstance(shm_tmpl, str):
+            raise ValueError(f"shm_name/shm_template must be strings in {path}")
+        if bool(shm_name) != bool(shm_tmpl):
+            raise ValueError(f"shm_name and shm_template must both be empty or non-empty in {path}")
+        if shm_name:
+            for field_name, val in (("shm_name", shm_name), ("shm_template", shm_tmpl)):
+                if not val.startswith("/") or val.count("/") != 1 or not val.endswith("_v4l2_shm"):
+                    raise ValueError(f"Invalid {field_name} in {path}: {val}")
+            if "{bdf}" not in shm_tmpl:
+                raise ValueError(f"shm_template must contain '{{bdf}}' in {path}")
+            if shm_name in seen_shms:
+                raise ValueError(f"Duplicate shm_name: {shm_name}")
+            if shm_tmpl in seen_shm_templates:
+                raise ValueError(f"Duplicate shm_template: {shm_tmpl}")
+            if len(shm_tmpl.replace("{bdf}", worst_bdf)) >= 64:
+                raise ValueError(f"shm_template too long in {path}")
+            seen_shms.add(shm_name)
+            seen_shm_templates.add(shm_tmpl)
+
+        audio_tap = data.get("audio_tap", "")
+        audio_tap_tmpl = data.get("audio_tap_template", "")
+        if not isinstance(audio_tap, str) or not isinstance(audio_tap_tmpl, str):
+            raise ValueError(f"audio_tap/audio_tap_template must be strings in {path}")
+        if bool(audio_tap) != bool(audio_tap_tmpl):
+            raise ValueError(
+                f"audio_tap and audio_tap_template must both be empty or non-empty in {path}"
+            )
+        if audio_tap:
+            if "{bdf}" not in audio_tap_tmpl:
+                raise ValueError(f"audio_tap_template must contain '{{bdf}}' in {path}")
+            if audio_tap_tmpl in seen_audio_tap_templates:
+                raise ValueError(f"Duplicate audio_tap_template: {audio_tap_tmpl}")
+            if len(audio_tap_tmpl.replace("{bdf}", worst_bdf)) >= 64:
+                raise ValueError(f"audio_tap_template too long in {path}")
+            seen_audio_tap_templates.add(audio_tap_tmpl)
+
+        audio_nodes = data.get("audio_nodes", [])
+        audio_node_tmpls = data.get("audio_node_templates", [])
+        if not isinstance(audio_nodes, list) or not isinstance(audio_node_tmpls, list):
+            raise ValueError(f"audio_nodes/audio_node_templates must be lists in {path}")
+        if len(audio_nodes) != len(audio_node_tmpls):
+            raise ValueError(f"audio_nodes and audio_node_templates length mismatch in {path}")
+        if len(audio_nodes) not in (0, int(data["input_count"])) or len(audio_nodes) > 2:
+            raise ValueError(f"Invalid audio_nodes length in {path}")
+        for node, tmpl in zip(audio_nodes, audio_node_tmpls, strict=True):
+            if not isinstance(node, str) or not node:
+                raise ValueError(f"Empty audio_nodes entry in {path}")
+            if not isinstance(tmpl, str) or "{bdf}" not in tmpl:
+                raise ValueError(f"Invalid audio_node_templates entry in {path}")
+            if node in seen_audio_nodes:
+                raise ValueError(f"Duplicate audio_nodes entry: {node}")
+            if tmpl in seen_audio_node_templates:
+                raise ValueError(f"Duplicate audio_node_templates entry: {tmpl}")
+            if len(tmpl.replace("{bdf}", worst_bdf)) >= 64:
+                raise ValueError(f"audio_node_templates entry too long in {path}")
+            seen_audio_nodes.add(node)
+            seen_audio_node_templates.add(tmpl)
+
         for cap in data["capabilities"]:
             if cap not in CAP_TO_C_FLAG:
                 raise ValueError(f"Unknown capability '{cap}' in {path}")
         by_slug[slug] = data
+
+    seen_preload: dict[str, str] = {}
+    reserved = set(DEFAULT_LOOPBACK_NODES) | {CAM_NODE}
+    for slug, data in by_slug.items():
+        for node in data.get("preload_nodes", []):
+            if node in reserved:
+                raise ValueError(f"Preload node {node} in {slug} collides with reserved node")
+            if node in seen_preload:
+                raise ValueError(f"Duplicate preload node {node}: {seen_preload[node]} and {slug}")
+            seen_preload[node] = slug
 
     ordered: list[dict] = []
     for slug in CARD_ORDER:
@@ -109,6 +285,32 @@ def render_c_header(manifests: list[dict]) -> str:
 
     body = "\n".join(entries).replace("\n", " \\\n")
     lines.append(body)
+    lines.extend(["", "#define EVERLIVE_CARD_RESOURCE_ENTRIES \\"])
+
+    res_entries: list[str] = []
+    for card in manifests:
+        nodes = list(card.get("audio_nodes", []))
+        node_tmpls = list(card.get("audio_node_templates", []))
+        c_nodes = ", ".join(json.dumps(nodes[i]) if i < len(nodes) else "NULL" for i in range(2))
+        c_node_tmpls = ", ".join(
+            json.dumps(node_tmpls[i]) if i < len(node_tmpls) else "NULL" for i in range(2)
+        )
+        res_entries.append(
+            "\t{\n"
+            f"\t\t.model_slug = {json.dumps(card['slug'])},\n"
+            f"\t\t.socket_name = {json.dumps(card['socket'])},\n"
+            f"\t\t.socket_template = {json.dumps(card['socket_template'])},\n"
+            f"\t\t.shm_name = {json.dumps(card['shm_name'])},\n"
+            f"\t\t.shm_template = {json.dumps(card['shm_template'])},\n"
+            f"\t\t.audio_tap = {json.dumps(card['audio_tap'])},\n"
+            f"\t\t.audio_tap_template = {json.dumps(card['audio_tap_template'])},\n"
+            f"\t\t.audio_node_count = {len(nodes)},\n"
+            f"\t\t.audio_nodes = {{ {c_nodes} }},\n"
+            f"\t\t.audio_node_templates = {{ {c_node_tmpls} }},\n"
+            "\t},"
+        )
+    res_body = "\n".join(res_entries).replace("\n", " \\\n")
+    lines.append(res_body)
     lines.extend(["", "#endif /* EVERLIVE_CARD_REGISTRY_H */", ""])
     return "\n".join(lines)
 
@@ -149,13 +351,44 @@ def _format_py_value(val: object, indent: int = 0) -> str:
     return _py_scalar(val)
 
 
+def build_node_allocations(manifests: list[dict]) -> dict[str, list[str]]:
+    allocs: dict[str, list[str]] = {
+        "loopback": list(DEFAULT_LOOPBACK_NODES),
+        "cam": [CAM_NODE],
+    }
+    for card in manifests:
+        nodes = list(card.get("preload_nodes", []))
+        if nodes:
+            allocs[card["slug"]] = nodes
+    return allocs
+
+
 def render_python_data(manifests: list[dict]) -> str:
     specs_repr = _format_py_value(manifests, 0)
+    allocs_repr = _format_py_value(build_node_allocations(manifests), 0)
+    loop_repr = (
+        _format_py_value(list(DEFAULT_LOOPBACK_NODES), 0).replace("[", "(").replace("]", ")")
+    )
+
+    def _format_tuple_rows(rows: tuple[tuple[str, str], ...]) -> str:
+        inner = "\n".join(
+            f"    ({json.dumps(k, ensure_ascii=False)}, {json.dumps(v, ensure_ascii=False)}),"
+            for k, v in rows
+        )
+        return f"(\n{inner}\n)"
+
+    hub_sc_repr = _format_tuple_rows(HUB_SHORTCUTS)
+    eng_sc_repr = _format_tuple_rows(ENGINE_SHORTCUTS)
     return (
         "#!/usr/bin/env python3\n"
         "# SPDX-License-Identifier: GPL-2.0-only\n"
         '"""Generated from data/cards/*.json by tools/cards/gen.py — do not edit."""\n\n'
         "from __future__ import annotations\n\n"
+        f"CAM_NODE = {json.dumps(CAM_NODE)}\n"
+        f"DEFAULT_LOOPBACK_NODES = {loop_repr}\n"
+        f"NODE_ALLOCATIONS = {allocs_repr}\n\n"
+        f"HUB_SHORTCUTS = {hub_sc_repr}\n"
+        f"ENGINE_SHORTCUTS = {eng_sc_repr}\n\n"
         f"CARD_MANIFESTS = {specs_repr}\n"
     )
 
@@ -184,10 +417,114 @@ def render_shell_helper(manifests: list[dict]) -> str:
     all_pci = "\n".join(exact + wildcard)
     all_usb = "\n".join(usb_cases)
 
+    sock_cases: list[str] = []
+    shm_cases: list[str] = []
+    tap_cases: list[str] = []
+    node_cases: list[str] = []
+    for card in manifests:
+        slug = card["slug"]
+        sock_d = card["socket"]
+        sock_t = card["socket_template"].replace("{bdf}", "${slug}")
+        sock_cases.append(
+            f'        "{slug}") if [ -n "${{slug}}" ]; then echo "{sock_t}"; else echo "{sock_d}"; fi ;;'
+        )
+        if card["shm_name"]:
+            shm_d = card["shm_name"]
+            shm_t = card["shm_template"].replace("{bdf}", "${slug}")
+            shm_cases.append(
+                f'        "{slug}") if [ -n "${{slug}}" ]; then echo "{shm_t}"; else echo "{shm_d}"; fi ;;'
+            )
+        if card["audio_tap"]:
+            tap_d = card["audio_tap"]
+            tap_t = card["audio_tap_template"].replace("{bdf}", "${slug}")
+            tap_cases.append(
+                f'        "{slug}") if [ -n "${{slug}}" ]; then echo "{tap_t}"; else echo "{tap_d}"; fi ;;'
+            )
+        for idx, (n_d, n_t) in enumerate(
+            zip(card.get("audio_nodes", []), card.get("audio_node_templates", []), strict=True)
+        ):
+            n_t_sub = n_t.replace("{bdf}", "${slug}")
+            node_cases.append(
+                f'        "{slug}:{idx}") if [ -n "${{slug}}" ]; then echo "{n_t_sub}"; else echo "{n_d}"; fi ;;'
+            )
+
+    all_sock_cases = "\n".join(sock_cases)
+    all_shm_cases = "\n".join(shm_cases)
+    all_tap_cases = "\n".join(tap_cases)
+    all_node_cases = "\n".join(node_cases)
+
     return f"""#!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-only
 # Generated from data/cards/*.json by tools/cards/gen.py — do not edit.
 # shellcheck disable=SC2034
+
+everlive_pci_slug() {{
+    local raw="${{1:-}}"
+    local lowered slug
+
+    lowered="$(printf '%s' "${{raw}}" | tr '[:upper:]' '[:lower:]')"
+    lowered="${{lowered#0000:}}"
+    slug="$(printf '%s' "${{lowered}}" | sed -E 's/[^0-9a-z]+/-/g; s/^-+//; s/-+$//')"
+    [ -n "${{slug}}" ] || return 1
+    echo "${{slug}}"
+}}
+
+everlive_card_socket_name() {{
+    local model="${{1:-}}"
+    local bdf="${{2:-}}"
+    local slug=""
+
+    if [ -n "${{bdf}}" ]; then
+        slug="$(everlive_pci_slug "${{bdf}}")" || return 1
+    fi
+    case "${{model}}" in
+{all_sock_cases}
+        *) return 1 ;;
+    esac
+}}
+
+everlive_card_shm_name() {{
+    local model="${{1:-}}"
+    local bdf="${{2:-}}"
+    local slug=""
+
+    if [ -n "${{bdf}}" ]; then
+        slug="$(everlive_pci_slug "${{bdf}}")" || return 1
+    fi
+    case "${{model}}" in
+{all_shm_cases}
+        *) return 1 ;;
+    esac
+}}
+
+everlive_card_audio_tap_name() {{
+    local model="${{1:-}}"
+    local bdf="${{2:-}}"
+    local slug=""
+
+    if [ -n "${{bdf}}" ]; then
+        slug="$(everlive_pci_slug "${{bdf}}")" || return 1
+    fi
+    case "${{model}}" in
+{all_tap_cases}
+        *) return 1 ;;
+    esac
+}}
+
+everlive_card_audio_node_name() {{
+    local model="${{1:-}}"
+    local idx="${{2:-0}}"
+    local bdf="${{3:-}}"
+    local slug=""
+
+    if [ -n "${{bdf}}" ]; then
+        slug="$(everlive_pci_slug "${{bdf}}")" || return 1
+    fi
+    case "${{model}}:${{idx}}" in
+{all_node_cases}
+        *) return 1 ;;
+    esac
+}}
 
 everlive_card_model_for_bdf() {{
     local bdf="${{1:-}}"
@@ -308,8 +645,8 @@ def render_docs_md(manifests: list[dict]) -> str:
         "",
         "<!-- Generated from data/cards/*.json by tools/cards/gen.py — do not edit. -->",
         "",
-        "| Slug | Name | Bus | Hardware IDs | Inputs | V4L2 Nodes | Preload Nodes | Socket | Capabilities |",
-        "|---|---|---|---|---:|---|---|---|---|",
+        "| Slug | Name | Bus | Hardware IDs | Inputs | V4L2 Nodes | Preload Nodes | Socket | SHM | Audio | Capabilities |",
+        "|---|---|---|---|---:|---|---|---|---|---|---|",
     ]
     for card in manifests:
         ids: list[str] = []
@@ -323,13 +660,58 @@ def render_docs_md(manifests: list[dict]) -> str:
             ids.append(f"`{u['vendor']}:{u['product']}` (USB)")
         v4l2 = ", ".join(f"`{n}`" for n in card["v4l2_nodes"]) or "—"
         preload = ", ".join(f"`{n}`" for n in card["preload_nodes"]) or "—"
+        sock = f"`{card['socket']}`<br>`{card['socket_template']}`"
+        shm = f"`{card['shm_name']}`<br>`{card['shm_template']}`" if card["shm_name"] else "—"
+        if card.get("audio_nodes"):
+            audio = "<br>".join(
+                f"`{d}` / `{t}`"
+                for d, t in zip(card["audio_nodes"], card["audio_node_templates"], strict=True)
+            )
+        elif card["audio_tap"]:
+            audio = f"`{card['audio_tap']}`<br>`{card['audio_tap_template']}`"
+        else:
+            audio = "—"
         caps = ", ".join(f"`{c}`" for c in card["capabilities"])
         lines.append(
             f"| `{card['slug']}` | {card['name']} | `{card['bus']}` | "
             f"{'<br>'.join(ids)} | {card['input_count']} | {v4l2} | {preload} | "
-            f"`{card['socket']}` | {caps} |"
+            f"{sock} | {shm} | {audio} | {caps} |"
         )
     lines.append("")
+    return "\n".join(lines)
+
+
+def render_controls_md() -> str:
+    lines = [
+        "# Controls, Hotkeys & OSD",
+        "",
+        "<!-- Shortcut tables generated by tools/cards/gen.py — do not edit tables by hand. -->",
+        "",
+        "## Keyboard Shortcuts",
+        "",
+        "| Key / Action | Scope | Function |",
+        "|:---|:---|:---|",
+    ]
+    for keys, scope, desc in DOCS_SHORTCUTS:
+        lines.append(f"| {keys} | {scope} | {desc} |")
+    lines.extend(
+        [
+            "",
+            "*VSync is a launch option (`--vsync` / `--no-vsync` / Hub checkbox) for OpenGL pass-through and cannot be toggled while streaming; the Vulkan / LSFG-VK frame-generation path always uses FIFO VSync presentation.*",
+            "",
+            "---",
+            "",
+            "## Quick Navigation Bar & Performance Stats HUD",
+            "",
+            "The engine OSD consists of two **independent** overlays:",
+            "",
+            "1. **Quick Navigation Bar:** A clickable strip (live dot + signal tooltip on hover, HDMI 1/2 switcher on DUO, Aspect dropdown, Scale toggle, Record, PiP, volume/mute, fullscreen, stats toggle, and hide button). When enabled in the Hub, it wakes on mouse movement and auto-hides after 3 seconds; toggling it off with <kbd>Alt</kbd> + <kbd>Z</kbd> or the Hide button keeps it hidden until <kbd>Alt</kbd> + <kbd>Z</kbd> is pressed again.",
+            "2. **Performance Stats HUD:** A two-row corner readout showing live signal/audio status and engine diagnostics (with a `×` close button). Showing or hiding either overlay does not affect the other.",
+            "",
+            "Use `everlive-ctl runtime osd-mode <auto|compact|card>` to switch OSD policy (`compact` suppresses automatic Quick Navigation while keeping the stats HUD), or set `EVERLIVE_OSD_DEBUG=1` to trace bar geometry and pointer hitboxes.",
+            "",
+        ]
+    )
     return "\n".join(lines)
 
 
@@ -343,6 +725,7 @@ def targets(root: Path) -> list[tuple[Path, str]]:
         (root / "tools" / "everlive" / "card_profile_data.py", render_python_data(manifests)),
         (root / "packaging" / "libexec" / "everlive-card-env", render_shell_helper(manifests)),
         (root / "docs" / "CARDS.md", render_docs_md(manifests)),
+        (root / "docs" / "CONTROLS.md", render_controls_md()),
     ]
 
 
