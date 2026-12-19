@@ -159,7 +159,24 @@ EVERLIVE_CARD_REGISTRY_ENTRIES
 	},
 };
 
+static const struct everlive_card_resources kEverliveCardResources[] = {
+EVERLIVE_CARD_RESOURCE_ENTRIES
+	{
+		.model_slug = "gc575",
+		.socket_name = "everlive-gc575.sock",
+		.socket_template = "everlive-gc575-{bdf}.sock",
+		.shm_name = "/gc575_v4l2_shm",
+		.shm_template = "/gc575-{bdf}_v4l2_shm",
+		.audio_tap = "everlive-capture-audio",
+		.audio_tap_template = "everlive-gc575-{bdf}-audio",
+		.audio_node_count = 0,
+		.audio_nodes = { NULL, NULL },
+		.audio_node_templates = { NULL, NULL },
+	},
+};
+
 #define REGISTRY_COUNT (sizeof(kEverliveCardRegistry) / sizeof(kEverliveCardRegistry[0]))
+#define RESOURCES_COUNT (sizeof(kEverliveCardResources) / sizeof(kEverliveCardResources[0]))
 
 const struct everlive_device_desc *everlive_get_card_registry(size_t *out_count)
 {
@@ -432,4 +449,181 @@ int everlive_detect_installed_cards(struct everlive_device *out_devices,
 
 	closedir(dir);
 	return (int)found_count;
+}
+
+const struct everlive_card_resources *
+everlive_card_resources_for(const char *model_slug)
+{
+	if (!model_slug || !*model_slug)
+		return NULL;
+
+	for (size_t i = 0; i < RESOURCES_COUNT; i++) {
+		if (strcmp(kEverliveCardResources[i].model_slug, model_slug) == 0)
+			return &kEverliveCardResources[i];
+	}
+	return NULL;
+}
+
+int everlive_format_pci_slug(const char *pci_bdf, char *buf, size_t size)
+{
+	const char *p = pci_bdf;
+	size_t out = 0;
+	bool need_dash = false;
+	bool have_alnum = false;
+
+	if (!pci_bdf || !*pci_bdf || !buf || size == 0)
+		return -EINVAL;
+
+	if (strncasecmp(p, "0000:", 5) == 0)
+		p += 5;
+
+	for (; *p; p++) {
+		unsigned char ch = (unsigned char)*p;
+
+		if (ch >= 'A' && ch <= 'Z')
+			ch = (unsigned char)(ch - 'A' + 'a');
+
+		if ((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'z')) {
+			if (need_dash && have_alnum) {
+				if (out + 1 >= size)
+					return -ENAMETOOLONG;
+				buf[out++] = '-';
+			}
+			need_dash = false;
+			have_alnum = true;
+			if (out + 1 >= size)
+				return -ENAMETOOLONG;
+			buf[out++] = (char)ch;
+		} else {
+			if (have_alnum)
+				need_dash = true;
+		}
+	}
+
+	if (!have_alnum)
+		return -EINVAL;
+
+	buf[out] = '\0';
+	return 0;
+}
+
+static int expand_bdf_template(const char *tmpl, const char *slug,
+			       char *buf, size_t size)
+{
+	const char *p = tmpl;
+	size_t out = 0;
+	size_t slug_len = strlen(slug);
+
+	if (!tmpl || !*tmpl || !buf || size == 0)
+		return -EINVAL;
+
+	while (*p) {
+		if (strncmp(p, "{bdf}", 5) == 0) {
+			if (out + slug_len >= size)
+				return -ENAMETOOLONG;
+			memcpy(buf + out, slug, slug_len);
+			out += slug_len;
+			p += 5;
+		} else {
+			if (out + 1 >= size)
+				return -ENAMETOOLONG;
+			buf[out++] = *p++;
+		}
+	}
+
+	buf[out] = '\0';
+	return 0;
+}
+
+static int resolve_card_template(const char *default_val, const char *tmpl_val,
+				 const char *pci_bdf, char *buf, size_t size)
+{
+	char slug[64];
+	int ret;
+
+	if (!buf || size == 0)
+		return -EINVAL;
+	if (!default_val || !*default_val)
+		return -ENOTSUP;
+
+	if (pci_bdf && *pci_bdf) {
+		if (!tmpl_val || !*tmpl_val)
+			return -ENOTSUP;
+		ret = everlive_format_pci_slug(pci_bdf, slug, sizeof(slug));
+		if (ret < 0)
+			return ret;
+		return expand_bdf_template(tmpl_val, slug, buf, size);
+	}
+
+	if (strlen(default_val) >= size)
+		return -ENAMETOOLONG;
+	memcpy(buf, default_val, strlen(default_val) + 1);
+	return 0;
+}
+
+int everlive_card_socket_name(const char *model_slug, const char *pci_bdf,
+			      char *buf, size_t size)
+{
+	const struct everlive_card_resources *res;
+
+	if (!model_slug || !*model_slug || !buf || size == 0)
+		return -EINVAL;
+	res = everlive_card_resources_for(model_slug);
+	if (!res)
+		return -ENOENT;
+	return resolve_card_template(res->socket_name, res->socket_template,
+				     pci_bdf, buf, size);
+}
+
+int everlive_card_shm_name(const char *model_slug, const char *pci_bdf,
+			   char *buf, size_t size)
+{
+	const struct everlive_card_resources *res;
+	int ret;
+
+	if (!model_slug || !*model_slug || !buf || size == 0)
+		return -EINVAL;
+	res = everlive_card_resources_for(model_slug);
+	if (!res)
+		return -ENOENT;
+	ret = resolve_card_template(res->shm_name, res->shm_template,
+				    pci_bdf, buf, size);
+	if (ret == 0 && strlen(buf) >= 64)
+		return -ENAMETOOLONG;
+	return ret;
+}
+
+int everlive_card_audio_tap_name(const char *model_slug, const char *pci_bdf,
+				 char *buf, size_t size)
+{
+	const struct everlive_card_resources *res;
+
+	if (!model_slug || !*model_slug || !buf || size == 0)
+		return -EINVAL;
+	res = everlive_card_resources_for(model_slug);
+	if (!res)
+		return -ENOENT;
+	return resolve_card_template(res->audio_tap, res->audio_tap_template,
+				     pci_bdf, buf, size);
+}
+
+int everlive_card_audio_node_name(const char *model_slug,
+				  unsigned int input_index,
+				  const char *pci_bdf,
+				  char *buf, size_t size)
+{
+	const struct everlive_card_resources *res;
+
+	if (!model_slug || !*model_slug || !buf || size == 0)
+		return -EINVAL;
+	res = everlive_card_resources_for(model_slug);
+	if (!res)
+		return -ENOENT;
+	if (res->audio_node_count == 0)
+		return -ENOTSUP;
+	if (input_index >= res->audio_node_count)
+		return -EINVAL;
+	return resolve_card_template(res->audio_nodes[input_index],
+				     res->audio_node_templates[input_index],
+				     pci_bdf, buf, size);
 }

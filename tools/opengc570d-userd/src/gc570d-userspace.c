@@ -1607,6 +1607,14 @@ static const struct spa_pod *build_video_format_pod_webrtc(struct spa_pod_builde
 
 static int gc570d_pipewire_init(void)
 {
+	const char *iso = getenv("EVERLIVE_CARD_ISOLATE");
+	bool isolated = iso && strcmp(iso, "1") == 0;
+	char bdf_slug[64] = "";
+
+	if (g_pdev.bdf[0])
+		(void)everlive_format_pci_slug(g_pdev.bdf, bdf_slug,
+					       sizeof(bdf_slug));
+
 	pw_init(NULL, NULL);
 	g_pw_loop = pw_thread_loop_new("gc570d-pw", NULL);
 	if (!g_pw_loop)
@@ -1640,7 +1648,29 @@ static int gc570d_pipewire_init(void)
 			char node_name[64];
 			char node_desc[64];
 			char node_nick[64];
-			if (ep_idx == 0) {
+			if (isolated && bdf_slug[0]) {
+				if (ep_idx == 0) {
+					snprintf(node_name, sizeof(node_name),
+						 "gc570d-%s-hdmi%d-video",
+						 bdf_slug, i + 1);
+					snprintf(node_desc, sizeof(node_desc),
+						 i == 0 ? "GC570D HDMI 1 (%.16s)" : "GC570D HDMI 2 (%.16s)",
+						 bdf_slug);
+					snprintf(node_nick, sizeof(node_nick),
+						 "GC570D HDMI %d (%.16s)",
+						 i + 1, bdf_slug);
+				} else {
+					snprintf(node_name, sizeof(node_name),
+						 "gc570d-%s-hdmi%d-video-discord",
+						 bdf_slug, i + 1);
+					snprintf(node_desc, sizeof(node_desc),
+						 i == 0 ? "GC570D HDMI 1 App 2 (%.16s)" : "GC570D HDMI 2 App 2 (%.16s)",
+						 bdf_slug);
+					snprintf(node_nick, sizeof(node_nick),
+						 "GC570D HDMI %d Stream 2 (%.16s)",
+						 i + 1, bdf_slug);
+				}
+			} else if (ep_idx == 0) {
 				snprintf(node_name, sizeof(node_name), "gc570d_hdmi%d_video", i + 1);
 				snprintf(node_desc, sizeof(node_desc),
 					 i == 0 ? "GC570D HDMI 1 (Passthrough)" : "GC570D HDMI 2 (Capture)");
@@ -1713,9 +1743,32 @@ static int gc570d_pipewire_init(void)
 	/* Create 2 Audio/Source Capture streams (HDMI 1 Audio and HDMI 2 Audio) */
 	for (int i = 0; i < 2; i++) {
 		struct gc570d_user_audio_stream *as = &g_astreams[i];
-		const char *node_name = (i == 0) ? "gc570d_hdmi1_audio" : "gc570d_hdmi2_audio";
-		const char *node_desc = (i == 0) ? "GC570D HDMI 1 Audio" : "GC570D HDMI 2 Audio";
-		const char *node_nick = (i == 0) ? "GC570D HDMI 1 Audio" : "GC570D HDMI 2 Audio";
+		const char *env_node = getenv(i == 0 ? "EVERLIVE_AUDIO_NODE_1" :
+						     "EVERLIVE_AUDIO_NODE_2");
+		char node_name[96];
+		char node_desc[96];
+		char node_nick[96];
+
+		if (env_node && *env_node) {
+			snprintf(node_name, sizeof(node_name), "%s", env_node);
+		} else if (everlive_card_audio_node_name("gc570d", (unsigned int)i,
+							 isolated ? g_pdev.bdf : NULL,
+							 node_name,
+							 sizeof(node_name)) != 0) {
+			snprintf(node_name, sizeof(node_name),
+				 (i == 0) ? "gc570d_hdmi1_audio" : "gc570d_hdmi2_audio");
+		}
+		if ((isolated || (env_node && *env_node)) && bdf_slug[0]) {
+			snprintf(node_desc, sizeof(node_desc),
+				 "GC570D HDMI %d Audio (%.16s)", i + 1, bdf_slug);
+			snprintf(node_nick, sizeof(node_nick),
+				 "GC570D HDMI %d Audio (%.16s)", i + 1, bdf_slug);
+		} else {
+			snprintf(node_desc, sizeof(node_desc),
+				 (i == 0) ? "GC570D HDMI 1 Audio" : "GC570D HDMI 2 Audio");
+			snprintf(node_nick, sizeof(node_nick),
+				 (i == 0) ? "GC570D HDMI 1 Audio" : "GC570D HDMI 2 Audio");
+		}
 
 		struct pw_properties *props = pw_properties_new(
 			PW_KEY_MEDIA_TYPE, "Audio",
@@ -2272,6 +2325,12 @@ static int gc570d_prepare_runtime_dirs(void)
 	int ret;
 	int n;
 
+	const char *iso = getenv("EVERLIVE_CARD_ISOLATE");
+	bool isolated = (iso && strcmp(iso, "1") == 0) ||
+			getenv("EVERLIVE_SOCKET") != NULL ||
+			getenv("EVERLIVE_CONTROL_SOCKET") != NULL;
+	char bdf_slug[64] = "";
+
 	ret = everlive_ipc_prepare_runtime_dir(base, sizeof(base));
 	if (ret < 0) {
 		everlive_ipc_describe_error(ret, base, msg, sizeof(msg));
@@ -2288,8 +2347,13 @@ static int gc570d_prepare_runtime_dirs(void)
 		return ret;
 	}
 
-	n = snprintf(g_ctl_sock_path, sizeof(g_ctl_sock_path), "%s/control.sock",
-		     g_ctl_dir_path);
+	if (isolated && g_pdev.bdf[0] &&
+	    everlive_format_pci_slug(g_pdev.bdf, bdf_slug, sizeof(bdf_slug)) == 0)
+		n = snprintf(g_ctl_sock_path, sizeof(g_ctl_sock_path),
+			     "%s/control-%s.sock", g_ctl_dir_path, bdf_slug);
+	else
+		n = snprintf(g_ctl_sock_path, sizeof(g_ctl_sock_path),
+			     "%s/control.sock", g_ctl_dir_path);
 	if (n < 0 || (size_t)n >= sizeof(g_ctl_sock_path)) {
 		fprintf(stderr,
 			"[gc570d ERR ] Control socket path is too long\n");
@@ -2859,6 +2923,7 @@ static void print_usage(const char *prog)
 	printf("  --ipc-socket PATH  Control socket for the Control Hub\n");
 	printf("                     (default: $XDG_RUNTIME_DIR/everlive.sock)\n");
 	printf("  --no-ipc           Do not open the control sockets\n");
+	printf("  --shm-name NAME    Override virtual-camera POSIX SHM name\n");
 	printf("  -V, --version      Print version information and exit\n");
 	printf("  -h, --help         Show this help message and exit\n");
 	printf("\n");
@@ -2902,8 +2967,10 @@ int main(int argc, char **argv)
 #endif
 	bool studio = false;
 	const char *ipc_socket_override = NULL;
+	const char *shm_override = NULL;
 	bool ipc_disabled = false;
 	const char *audio_tap_node = NULL;
+	bool audio_tap_use_default = false;
 	int ret;
 
 	for (int i = 1; i < argc; i++) {
@@ -3018,14 +3085,27 @@ int main(int argc, char **argv)
 			ipc_socket_override = arg + 13;
 		} else if (strcmp(arg, "--no-ipc") == 0) {
 			ipc_disabled = true;
+		} else if (strcmp(arg, "--shm-name") == 0) {
+			if (i + 1 >= argc) {
+				fprintf(stderr,
+					"[gc570d ERR ] --shm-name requires a name\n");
+				return 1;
+			}
+			shm_override = argv[++i];
+		} else if (strncmp(arg, "--shm-name=", 11) == 0) {
+			shm_override = arg + 11;
 		} else if (strcmp(arg, "--audio-tap") == 0) {
 			if (i + 1 < argc && argv[i + 1][0] != '-' &&
-			    strncmp(argv[i + 1], "0000:", 5) != 0)
+			    strncmp(argv[i + 1], "0000:", 5) != 0) {
 				audio_tap_node = argv[++i];
-			else
+				audio_tap_use_default = false;
+			} else {
 				audio_tap_node = EVERLIVE_AUDIO_TAP_DEFAULT;
+				audio_tap_use_default = true;
+			}
 		} else if (strncmp(arg, "--audio-tap=", 12) == 0) {
 			audio_tap_node = arg + 12;
+			audio_tap_use_default = false;
 		} else if (strcmp(arg, "--fg-backend") == 0 && i + 1 < argc) {
 			++i; /* accepted for parity; GC570D has no framegen */
 		} else if (strncmp(arg, "--fg-backend=", 13) == 0) {
@@ -3098,8 +3178,15 @@ int main(int argc, char **argv)
 
 	/* Initialize POSIX shared-memory frame store for libgc570d-v4l2.so */
 	{
+		char shm_name[64];
+
+		if (everlive_framestore_resolve_name("gc570d", g_pdev.bdf,
+						     shm_override, shm_name,
+						     sizeof(shm_name)) < 0) {
+			snprintf(shm_name, sizeof(shm_name), "/gc570d_v4l2_shm");
+		}
 		struct everlive_framestore_config fs_cfg = {
-			.name = "/gc570d_v4l2_shm",
+			.name = shm_name,
 			.pci_bdf = g_pdev.bdf,
 			.port_count = 2,
 			.slot_count = 3,
@@ -3111,6 +3198,9 @@ int main(int argc, char **argv)
 			fprintf(stderr,
 				"[gc570d WARN] Virtual-camera frame store unavailable; continuing without it\n");
 		} else {
+			fprintf(stderr,
+				"[gc570d INFO] Virtual-camera frame store: /dev/shm%s\n",
+				shm_name);
 			everlive_framestore_set_geometry(g_framestore, 0,
 							 gc570d_cfg.width,
 							 gc570d_cfg.height);
@@ -3161,12 +3251,22 @@ int main(int argc, char **argv)
 
 	if (audio_tap_node) {
 #ifdef HAVE_LIBPIPEWIRE
-		if (everlive_audio_tap_start(audio_tap_node) == 0)
+		char isolated_tap[96];
+		const char *tap_target = audio_tap_node;
+		const char *iso = getenv("EVERLIVE_CARD_ISOLATE");
+
+		if (audio_tap_use_default && iso && strcmp(iso, "1") == 0 &&
+		    everlive_card_audio_tap_name("gc570d", g_pdev.bdf,
+						 isolated_tap,
+						 sizeof(isolated_tap)) == 0)
+			tap_target = isolated_tap;
+
+		if (everlive_audio_tap_start(tap_target) == 0)
 			everlive_audio_tap_set_format(48000, 2);
 		else
 			fprintf(stderr,
 				"[gc570d WARN] Audio tap '%s' unavailable\n",
-				audio_tap_node);
+				tap_target);
 #else
 		fprintf(stderr,
 			"[gc570d WARN] --audio-tap ignored: built without PipeWire support\n");
@@ -3174,9 +3274,21 @@ int main(int argc, char **argv)
 	}
 
 	if (!ipc_disabled) {
+		char isolated_sock[EVERLIVE_IPC_PATH_MAX];
+		const char *ipc_target = ipc_socket_override;
+		const char *iso = getenv("EVERLIVE_CARD_ISOLATE");
+
+		if (!ipc_target && !getenv("EVERLIVE_SOCKET") &&
+		    !getenv("EVERLIVE_CONTROL_SOCKET") &&
+		    iso && strcmp(iso, "1") == 0 &&
+		    everlive_ipc_resolve_card_socket_path("gc570d", g_pdev.bdf,
+							  isolated_sock,
+							  sizeof(isolated_sock)) == 0)
+			ipc_target = isolated_sock;
+
 		gc570d_jsonrpc_set_stats_fn(gc570d_user_pipeline_stats);
 		gc570d_jsonrpc_set_dev(g_gc);
-		ret = gc570d_jsonrpc_init(EVERLIVE_VERSION, ipc_socket_override);
+		ret = gc570d_jsonrpc_init(EVERLIVE_VERSION, ipc_target);
 		if (ret < 0) {
 			if (everlive_ipc_is_security_error(ret)) {
 				char msg[512];

@@ -419,6 +419,7 @@ def resolve_pulse_monitor(
     audio_mode: str = "everlive",
     model: str = "gc573",
     duo_input: int = 0,
+    pci: Optional[str] = None,
     ensure_links: bool = True,
 ) -> Optional[str]:
     """Return the PulseAudio/PipeWire audio source name for recording."""
@@ -427,11 +428,15 @@ def resolve_pulse_monitor(
         return None
 
     if mode == "everlive":
-        if str(model).lower() == "gc570d":
-            return "gc570d_hdmi2_audio" if int(duo_input or 0) == 1 else "gc570d_hdmi1_audio"
+        prof = card_profile.static_profile(model)
+        if prof.audio_nodes:
+            return card_profile.card_audio_source(model, pci=pci, input_index=int(duo_input or 0))
+        target_tap = audio_tap_node
+        if pci and (not target_tap or target_tap == prof.audio_tap):
+            target_tap = card_profile.card_audio_tap_name(model, pci)
         if not audio_tap_active and ensure_links:
-            ensure_isolated_audio_links(audio_tap_node)
-        return f"{audio_tap_node}.monitor" if audio_tap_node else None
+            ensure_isolated_audio_links(target_tap)
+        return f"{target_tap}.monitor" if target_tap else None
 
     pactl = shutil.which("pactl")
     if not pactl:
@@ -536,6 +541,7 @@ def build_recording_plan(
     vfio_mode: bool = True,
     v4l2_device: Optional[str] = None,
     preload_library: Optional[str] = None,
+    shm_name: Optional[str] = None,
     width: int = 1920,
     height: int = 1080,
     source_fps: float = 60.0,
@@ -655,6 +661,8 @@ def build_recording_plan(
             node = _shm_v4l2_node(model, duo_input, v4l2_device)
             if preload_library:
                 env["LD_PRELOAD"] = preload_library
+            if shm_name:
+                env.update(card_profile.card_shm_env(model, shm_name))
             cmd.extend(
                 [
                     "-f",

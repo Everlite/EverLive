@@ -16,6 +16,7 @@
  */
 
 #include "everlive_framestore.h"
+#include "everlive_card.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -821,4 +822,69 @@ void everlive_framestore_mark_no_signal(struct everlive_framestore *fs,
 
 	__atomic_store_n(&hdr->ports[port].no_signal, 1U, __ATOMIC_RELEASE);
 	__atomic_store_n(&hdr->ports[port].streaming, 0U, __ATOMIC_RELEASE);
+}
+
+static int validate_shm_candidate(const char *cand, char *buf, size_t size)
+{
+	size_t len;
+
+	if (!cand || !*cand || !buf || size == 0)
+		return -EINVAL;
+
+	len = strlen(cand);
+	if (cand[0] != '/' || len < 2 || strchr(cand + 1, '/') != NULL)
+		return -EINVAL;
+	if (len >= FRAMESTORE_NAME_MAX || len >= size)
+		return -ENAMETOOLONG;
+
+	memcpy(buf, cand, len + 1);
+	return 0;
+}
+
+int everlive_framestore_resolve_name(const char *model_slug,
+				     const char *pci_bdf,
+				     const char *override_name,
+				     char *buf, size_t size)
+{
+	char env_key[64];
+	const char *env_val;
+	const char *iso;
+
+	if (!model_slug || !*model_slug || !buf || size == 0)
+		return -EINVAL;
+
+	if (override_name && *override_name)
+		return validate_shm_candidate(override_name, buf, size);
+
+	if (strlen(model_slug) + 14U < sizeof(env_key)) {
+		size_t out = 13;
+
+		memcpy(env_key, "EVERLIVE_SHM_", 13);
+		for (const char *p = model_slug; *p; p++) {
+			unsigned char ch = (unsigned char)*p;
+
+			if (ch == '-')
+				env_key[out++] = '_';
+			else if (ch >= 'a' && ch <= 'z')
+				env_key[out++] = (char)(ch - 'a' + 'A');
+			else
+				env_key[out++] = (char)ch;
+		}
+		env_key[out] = '\0';
+		env_val = getenv(env_key);
+		if (env_val && *env_val)
+			return validate_shm_candidate(env_val, buf, size);
+	}
+
+	if (everlive_card_resources_for(model_slug) != NULL) {
+		env_val = getenv("EVERLIVE_SHM");
+		if (env_val && *env_val)
+			return validate_shm_candidate(env_val, buf, size);
+	}
+
+	iso = getenv("EVERLIVE_CARD_ISOLATE");
+	if (iso && strcmp(iso, "1") == 0 && pci_bdf && *pci_bdf)
+		return everlive_card_shm_name(model_slug, pci_bdf, buf, size);
+
+	return everlive_card_shm_name(model_slug, NULL, buf, size);
 }
