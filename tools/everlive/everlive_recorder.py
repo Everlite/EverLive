@@ -430,9 +430,7 @@ def resolve_pulse_monitor(
     if mode == "everlive":
         prof = card_profile.static_profile(model)
         if prof.audio_nodes:
-            return card_profile.card_audio_source(
-                model, pci=pci, input_index=int(duo_input or 0)
-            )
+            return card_profile.card_audio_source(model, pci=pci, input_index=int(duo_input or 0))
         target_tap = audio_tap_node
         if pci and (not target_tap or target_tap == prof.audio_tap):
             target_tap = card_profile.card_audio_tap_name(model, pci)

@@ -612,10 +612,14 @@ def card_audio_nodes(model: str, pci: Optional[str] = None) -> Tuple[str, ...]:
     prof = static_profile(model)
     if not prof.audio_nodes:
         return ()
-    if pci and prof.audio_node_templates and len(prof.audio_node_templates) == len(prof.audio_nodes):
+    if (
+        pci
+        and prof.audio_node_templates
+        and len(prof.audio_node_templates) == len(prof.audio_nodes)
+    ):
         return tuple(
             _expand_bdf_template(d, t, pci)
-            for d, t in zip(prof.audio_nodes, prof.audio_node_templates)
+            for d, t in zip(prof.audio_nodes, prof.audio_node_templates, strict=True)
         )
     return prof.audio_nodes
 

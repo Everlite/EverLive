@@ -198,7 +198,7 @@ def load_manifests(cards_dir: Path = CARDS_DIR) -> list[dict]:
             raise ValueError(f"audio_nodes and audio_node_templates length mismatch in {path}")
         if len(audio_nodes) not in (0, int(data["input_count"])) or len(audio_nodes) > 2:
             raise ValueError(f"Invalid audio_nodes length in {path}")
-        for node, tmpl in zip(audio_nodes, audio_node_tmpls):
+        for node, tmpl in zip(audio_nodes, audio_node_tmpls, strict=True):
             if not isinstance(node, str) or not node:
                 raise ValueError(f"Empty audio_nodes entry in {path}")
             if not isinstance(tmpl, str) or "{bdf}" not in tmpl:
@@ -291,9 +291,7 @@ def render_c_header(manifests: list[dict]) -> str:
     for card in manifests:
         nodes = list(card.get("audio_nodes", []))
         node_tmpls = list(card.get("audio_node_templates", []))
-        c_nodes = ", ".join(
-            json.dumps(nodes[i]) if i < len(nodes) else "NULL" for i in range(2)
-        )
+        c_nodes = ", ".join(json.dumps(nodes[i]) if i < len(nodes) else "NULL" for i in range(2))
         c_node_tmpls = ", ".join(
             json.dumps(node_tmpls[i]) if i < len(node_tmpls) else "NULL" for i in range(2)
         )
@@ -443,7 +441,7 @@ def render_shell_helper(manifests: list[dict]) -> str:
                 f'        "{slug}") if [ -n "${{slug}}" ]; then echo "{tap_t}"; else echo "{tap_d}"; fi ;;'
             )
         for idx, (n_d, n_t) in enumerate(
-            zip(card.get("audio_nodes", []), card.get("audio_node_templates", []))
+            zip(card.get("audio_nodes", []), card.get("audio_node_templates", []), strict=True)
         ):
             n_t_sub = n_t.replace("{bdf}", "${slug}")
             node_cases.append(
@@ -663,15 +661,11 @@ def render_docs_md(manifests: list[dict]) -> str:
         v4l2 = ", ".join(f"`{n}`" for n in card["v4l2_nodes"]) or "—"
         preload = ", ".join(f"`{n}`" for n in card["preload_nodes"]) or "—"
         sock = f"`{card['socket']}`<br>`{card['socket_template']}`"
-        shm = (
-            f"`{card['shm_name']}`<br>`{card['shm_template']}`"
-            if card["shm_name"]
-            else "—"
-        )
+        shm = f"`{card['shm_name']}`<br>`{card['shm_template']}`" if card["shm_name"] else "—"
         if card.get("audio_nodes"):
             audio = "<br>".join(
                 f"`{d}` / `{t}`"
-                for d, t in zip(card["audio_nodes"], card["audio_node_templates"])
+                for d, t in zip(card["audio_nodes"], card["audio_node_templates"], strict=True)
             )
         elif card["audio_tap"]:
             audio = f"`{card['audio_tap']}`<br>`{card['audio_tap_template']}`"
