@@ -44,13 +44,16 @@ import everlive_client  # noqa: E402
 import everlive_recorder  # noqa: E402
 from card_profile import (  # noqa: E402
     MODEL_GC570D,
-    MODEL_GC573,
-    MODEL_HWSUHD,
     card_audio_nodes,
     card_audio_source,
     card_audio_tap_name,
+    card_input_labels,
+    card_manifest_profile,
+    card_recording_nodes,
     card_shm_env,
     card_shm_name,
+    card_short_name,
+    card_socket_name,
     card_socket_path,
     detect_pci_cards,
     pci_slug,
@@ -68,7 +71,7 @@ ENGINE_BINARIES = {
     if m.get("engine_dir") and m.get("engine_bin")
 }
 
-SHORT_NAMES = {MODEL_GC573: "GC573", MODEL_GC570D: "GC570D", MODEL_HWSUHD: "HWS UHD"}
+SHORT_NAMES = {m["slug"]: card_short_name(m["slug"]) for m in CARD_MANIFESTS}
 
 # GC570D inputs publish fixed PipeWire sinks by default (manifest-driven).
 GC570D_AUDIO_SOURCES = static_profile(MODEL_GC570D).audio_nodes
@@ -100,10 +103,57 @@ def audio_node_names(model: str, pci: str) -> Tuple[str, ...]:
 
 
 def card_label(card: Dict[str, Optional[str]]) -> str:
+    short = card_short_name(card.get("model"))
+    if card.get("usb_port"):
+        return f"{short} · USB {card['usb_port']}"
     pci = str(card.get("pci") or "")
     if pci.startswith("0000:"):
         pci = pci[5:]
-    return f"{SHORT_NAMES.get(card.get('model') or '', 'Card')} · {pci}"
+    return f"{short} · {pci}"
+
+
+@dataclass(frozen=True)
+class TileManifestInfo:
+    """Manifest-derived identity, inputs, and recording node(s) for a card tile."""
+
+    model: str
+    display_name: str
+    short_name: str
+    input_count: int
+    inputs: Tuple[str, ...]
+    recording_nodes: Tuple[str, ...]
+    recording_node: str
+    preload_library: str
+    shm_name: str
+    socket_name: str
+
+
+def tile_manifest_info(card: Dict[str, Optional[str]]) -> TileManifestInfo:
+    """Read display name, inputs, and recording node(s) from the card manifest."""
+    model = str(card.get("model") or "").strip().lower()
+    pci = card.get("pci")
+    prof = card_manifest_profile(model)
+    short_name = card_label(card)
+    display_name = prof.display_name if prof is not None else short_name
+    input_count = prof.input_count if prof is not None else 1
+    inputs = card_input_labels(model, usb_port=card.get("usb_port"))
+    rec_nodes = card_recording_nodes(model)
+    rec_node = rec_nodes[0] if rec_nodes else ""
+    preload_lib = prof.preload_library if prof is not None else ""
+    shm = session_shm_name(model, pci) if pci else (prof.shm_name if prof is not None else "")
+    sock = card_socket_name(model, pci)
+    return TileManifestInfo(
+        model=model,
+        display_name=display_name,
+        short_name=short_name,
+        input_count=input_count,
+        inputs=inputs,
+        recording_nodes=rec_nodes,
+        recording_node=rec_node,
+        preload_library=preload_lib,
+        shm_name=shm,
+        socket_name=sock,
+    )
 
 
 # ---- engines -----------------------------------------------------------------
@@ -280,13 +330,14 @@ def recording_sources(
 ) -> List[RecordingSource]:
     model = card["model"]
     pci = card["pci"]
-    profile = static_profile(model)
+    nodes = card_recording_nodes(model)
+    inputs = card_input_labels(model, usb_port=card.get("usb_port"))
     shm = session_shm_name(model, pci)
     sources = []
-    for idx, node in enumerate(profile.preload_nodes):
+    for idx, node in enumerate(nodes):
         audio = card_audio_source(model, pci, input_index=idx)
-        if profile.input_count > 1:
-            label = f"{card_label(card)} HDMI {idx + 1}"
+        if len(nodes) > 1 and idx < len(inputs):
+            label = f"{card_label(card)} {inputs[idx]}"
         else:
             label = card_label(card)
         sources.append(
@@ -386,20 +437,21 @@ def input_label_for(
     duo_input: Optional[int] = None,
 ) -> str:
     """Human-readable physical input label for a card or multiview tile."""
-    model = str(card.get("model") or "").lower()
-    if model == MODEL_GC570D:
-        if duo_input in (0, 1):
-            return f"HDMI {int(duo_input) + 1}"
+    inputs = card_input_labels(card.get("model"), usb_port=card.get("usb_port"))
+    if len(inputs) > 1:
+        if duo_input is not None and 0 <= int(duo_input) < len(inputs):
+            return inputs[int(duo_input)]
         if isinstance(status, dict):
             port = status.get("input")
             if port is None:
                 port = status.get("port")
-            if port in (0, 1):
-                return f"HDMI {int(port) + 1}"
-        return "HDMI 1 & 2"
-    if card.get("usb_port") or model == "gc553g2":
-        return "USB · HDMI"
-    return "HDMI"
+            if isinstance(port, int) and 0 <= port < len(inputs):
+                return inputs[port]
+        if all(lbl.startswith("HDMI ") for lbl in inputs):
+            nums = " & ".join(lbl.split(" ", 1)[1] for lbl in inputs)
+            return f"HDMI {nums}"
+        return " & ".join(inputs)
+    return inputs[0]
 
 
 def take_filename_for(
@@ -408,7 +460,8 @@ def take_filename_for(
     """File name inside one take: ``EverLive_<stamp>_<MODEL>_<pci>[_HDMIn]_<fps>fps``."""
     ext = "mp4" if container == "mp4" else "mkv"
     slug = everlive_recorder.re_sub_slug(model)
-    suffix = f"_HDMI{input_index + 1}" if model == MODEL_GC570D else ""
+    prof = card_manifest_profile(model) or static_profile(model)
+    suffix = f"_HDMI{input_index + 1}" if prof.input_count > 1 else ""
     return f"EverLive_{stamp}_{slug}_{pci_slug(pci)}{suffix}_{fps}fps.{ext}"
 
 
@@ -675,9 +728,9 @@ class MultiCardRunner:
                 continue
             status = sess.status()
             w, h, fps, locked = signal_geometry(status)
-            if sess.card["model"] == MODEL_GC570D:
-                # The status reports the active input only; DUO inputs are
-                # 1080p60 at most.
+            if static_profile(sess.card["model"]).input_count > 1:
+                # The status reports the active input only; multi-input cards
+                # record each input at the fallback geometry.
                 w, h, fps = FALLBACK_GEOMETRY
             elif not locked:
                 log(f"{sess.label}: no input signal; recording at {w}x{h}@{fps:.0f}.")
