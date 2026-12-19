@@ -77,6 +77,7 @@ except ImportError:  # imported as a module from another working directory
     import app_integrations
     import everlive_cam
     import everlive_multi
+    import everlive_onboarding
     import everlive_recorder
     import service_manager
     import ui_theme
@@ -5296,41 +5297,59 @@ if HAS_QT:
             # video card is now a clean, uninterrupted stage.
             self.onboarding_banner = QFrame()
             self.onboarding_banner.setObjectName("onboardingBanner")
-            self.onboarding_banner.setStyleSheet(
-                "QFrame#onboardingBanner { background-color: #1A2033; border: 1px solid #33415C; "
-                "border-radius: 10px; }"
-            )
             ob_lay = QHBoxLayout(self.onboarding_banner)
-            ob_lay.setContentsMargins(12, 8, 12, 8)
-            ob_lay.setSpacing(10)
+            ob_lay.setContentsMargins(16, 12, 16, 12)
+            ob_lay.setSpacing(16)
             ob_text = QVBoxLayout()
             ob_text.setContentsMargins(0, 0, 0, 0)
-            ob_text.setSpacing(2)
+            ob_text.setSpacing(4)
+
+            ob_head = QHBoxLayout()
+            ob_head.setContentsMargins(0, 0, 0, 0)
+            ob_head.setSpacing(8)
+            self.lbl_onboarding_badge = StatusChip("First-Run", "accent", height=22)
+            ob_head.addWidget(self.lbl_onboarding_badge, 0, Qt.AlignVCenter)
             self.lbl_onboarding_title = QLabel("First-Run Setup")
-            self.lbl_onboarding_title.setStyleSheet("font-weight: 700; color: #E2E8F0;")
-            ob_text.addWidget(self.lbl_onboarding_title)
+            self.lbl_onboarding_title.setObjectName("onboardingTitle")
+            ob_head.addWidget(self.lbl_onboarding_title, 0, Qt.AlignVCenter)
+            ob_head.addStretch(1)
+            ob_text.addLayout(ob_head)
+
             self.lbl_onboarding_summary = QLabel("")
-            self.lbl_onboarding_summary.setObjectName("hintText")
+            self.lbl_onboarding_summary.setObjectName("onboardingSummary")
             self.lbl_onboarding_summary.setWordWrap(True)
             ob_text.addWidget(self.lbl_onboarding_summary)
+
             self.lbl_onboarding_steps = QLabel("")
-            self.lbl_onboarding_steps.setObjectName("hintText")
+            self.lbl_onboarding_steps.setObjectName("onboardingSteps")
+            self.lbl_onboarding_steps.setWordWrap(True)
             ob_text.addWidget(self.lbl_onboarding_steps)
             ob_lay.addLayout(ob_text, 1)
 
+            ob_actions = QHBoxLayout()
+            ob_actions.setContentsMargins(0, 0, 0, 0)
+            ob_actions.setSpacing(8)
             self.btn_onboarding_action = QPushButton("Setup Wizard")
-            self.btn_onboarding_action.setObjectName("btnLaunchStart")
+            self.btn_onboarding_action.setObjectName("btnPrimary")
             self.btn_onboarding_action.setFixedHeight(ui_theme.BUTTON_H)
             self.btn_onboarding_action.setCursor(Qt.PointingHandCursor)
+            self.btn_onboarding_action.setToolTip("Open the guided First-Run Setup Wizard.")
             self.btn_onboarding_action.clicked.connect(self._on_onboarding_banner_action)
-            ob_lay.addWidget(self.btn_onboarding_action)
+            ob_actions.addWidget(self.btn_onboarding_action)
 
             self.btn_onboarding_dismiss = QPushButton("Dismiss")
             self.btn_onboarding_dismiss.setObjectName("btnGhost")
             self.btn_onboarding_dismiss.setFixedHeight(ui_theme.BUTTON_H)
             self.btn_onboarding_dismiss.setCursor(Qt.PointingHandCursor)
+            self.btn_onboarding_dismiss.setToolTip(
+                "Hide this banner when no critical setup steps remain."
+            )
             self.btn_onboarding_dismiss.clicked.connect(self._dismiss_onboarding_banner)
-            ob_lay.addWidget(self.btn_onboarding_dismiss)
+            ob_actions.addWidget(self.btn_onboarding_dismiss)
+            ob_lay.addLayout(ob_actions, 0)
+            ob_lay.setAlignment(ob_actions, Qt.AlignVCenter)
+
+            self._sync_onboarding_banner_buttons()
             self.onboarding_banner.setVisible(False)
             stage_col.addWidget(self.onboarding_banner, 0)
 
@@ -8333,6 +8352,23 @@ if HAS_QT:
                 completed=bool(self.saved_cfg.get("onboarding_completed", False)),
             )
 
+        def _sync_onboarding_banner_buttons(self) -> None:
+            btn_action = getattr(self, "btn_onboarding_action", None)
+            btn_dismiss = getattr(self, "btn_onboarding_dismiss", None)
+            if btn_action is None or btn_dismiss is None:
+                return
+            for btn in (btn_action, btn_dismiss):
+                btn.style().unpolish(btn)
+                btn.style().polish(btn)
+                btn.setFixedHeight(ui_theme.BUTTON_H)
+            width = max(
+                btn_action.sizeHint().width(),
+                btn_dismiss.sizeHint().width(),
+                124,
+            )
+            btn_action.setFixedWidth(width)
+            btn_dismiss.setFixedWidth(width)
+
         def _refresh_onboarding_banner(self) -> None:
             banner = getattr(self, "onboarding_banner", None)
             if banner is None:
@@ -8341,11 +8377,23 @@ if HAS_QT:
             banner.setVisible(state.needs_banner)
             if not state.needs_banner:
                 return
+            has_action = any(st.status == "action" for st in state.steps)
+            tone = "warn" if has_action else "info"
+            if banner.property("tone") != tone:
+                banner.setProperty("tone", tone)
+                banner.style().unpolish(banner)
+                banner.style().polish(banner)
+            badge = getattr(self, "lbl_onboarding_badge", None)
+            if badge is not None:
+                if has_action:
+                    badge.set_state("Action Needed", "warn")
+                else:
+                    badge.set_state("First-Run", "accent")
             self.lbl_onboarding_title.setText(state.headline)
             self.lbl_onboarding_summary.setText(state.summary)
             pills = []
             for idx, st in enumerate(state.steps, 1):
-                mark = "✓" if st.status == "done" else ("!" if st.status == "action" else "·")
+                mark = "✓" if st.status == "done" else ("!" if st.status == "action" else "○")
                 short = st.title.split(". ", 1)[-1]
                 pills.append(f"{idx}. {short} {mark}")
             self.lbl_onboarding_steps.setText("  ·  ".join(pills))
@@ -8353,6 +8401,9 @@ if HAS_QT:
                 self.btn_onboarding_action.setText("Bind / Setup")
             else:
                 self.btn_onboarding_action.setText("Setup Wizard")
+            sync_fn = getattr(self, "_sync_onboarding_banner_buttons", None)
+            if callable(sync_fn):
+                sync_fn()
 
         def _dismiss_onboarding_banner(self) -> None:
             self.saved_cfg["onboarding_dismissed"] = True
@@ -8371,39 +8422,78 @@ if HAS_QT:
         def _open_onboarding_dialog(self) -> None:
             dlg = QDialog(self)
             dlg.setWindowTitle("EverLive First-Run Setup Wizard")
-            dlg.resize(640, 480)
+            dlg.setStyleSheet(ui_theme.build_stylesheet())
+            dlg.setMinimumSize(660, 520)
+            dlg.resize(680, 540)
             dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
             lay = QVBoxLayout(dlg)
-            lay.setSpacing(10)
+            lay.setContentsMargins(18, 16, 18, 16)
+            lay.setSpacing(12)
+
+            head_row = QHBoxLayout()
+            head_row.setContentsMargins(0, 0, 0, 0)
+            head_row.setSpacing(10)
+            title_lbl = QLabel("First-Run Setup Wizard", dlg)
+            title_lbl.setObjectName("dialogTitle")
+            head_row.addWidget(title_lbl, 0, Qt.AlignVCenter)
+            head_row.addStretch(1)
+            progress_chip = StatusChip("0 / 5 Ready", "idle", dlg, height=24)
+            head_row.addWidget(progress_chip, 0, Qt.AlignVCenter)
+            lay.addLayout(head_row)
 
             intro = QLabel(
                 "Complete these 5 checks to prepare your capture card, permissions, audio, and OBS."
             )
+            intro.setObjectName("hintText")
             intro.setWordWrap(True)
             lay.addWidget(intro)
 
-            step_rows: Dict[str, Tuple[QLabel, QLabel, QPushButton]] = {}
+            step_rows: Dict[str, Tuple[QFrame, StatusChip, QLabel, QLabel, QPushButton]] = {}
+            step_buttons: Dict[str, QPushButton] = {}
 
             def _render_wizard() -> None:
                 state = self._current_onboarding_state()
                 self._refresh_onboarding_banner()
+                done_count = sum(1 for st in state.steps if st.status == "done")
+                has_action = any(st.status == "action" for st in state.steps)
+                progress_tone = (
+                    "active"
+                    if done_count == len(state.steps)
+                    else ("warn" if has_action else "idle")
+                )
+                progress_chip.set_state(
+                    f"{done_count} / {len(state.steps)} Ready", progress_tone
+                )
                 for st in state.steps:
-                    badge, detail_lbl, btn = step_rows[st.key]
+                    box, badge, detail_lbl, cmd_lbl, btn = step_rows[st.key]
+                    if box.property("stepState") != st.status:
+                        box.setProperty("stepState", st.status)
+                        box.style().unpolish(box)
+                        box.style().polish(box)
                     if st.status == "done":
-                        badge.setText("PASS")
-                        badge.setStyleSheet("color: #4ADE80; font-weight: 700;")
+                        badge.set_state("Pass", "active")
                     elif st.status == "action":
-                        badge.setText("ACTION")
-                        badge.setStyleSheet("color: #FBBF24; font-weight: 700;")
+                        badge.set_state("Action", "warn")
                     else:
-                        badge.setText("TODO")
-                        badge.setStyleSheet("color: #94A3B8; font-weight: 700;")
-                    msg = st.detail
+                        badge.set_state("Todo", "idle")
+                    detail_lbl.setText(st.detail)
                     if st.command:
-                        msg += f"\nCommand: {st.command}"
-                    detail_lbl.setText(msg)
+                        cmd_lbl.setText(st.command)
+                        cmd_lbl.setVisible(True)
+                    else:
+                        cmd_lbl.setText("")
+                        cmd_lbl.setVisible(False)
                     if st.key == "bind":
                         btn.setEnabled(bool(state.unbound_cards))
+                    target_name = (
+                        "btnPrimary"
+                        if st.key == state.primary_step and btn.isEnabled()
+                        else "btnGhost"
+                    )
+                    if btn.objectName() != target_name:
+                        btn.setObjectName(target_name)
+                        btn.style().unpolish(btn)
+                        btn.style().polish(btn)
 
             def _run_detect() -> None:
                 runner = getattr(self, "_task_runner", None)
@@ -8411,16 +8501,16 @@ if HAS_QT:
                     self._capture_cards = detect_capture_cards(include_usb=True)
                     _render_wizard()
                     return
-                step_rows["detect"][2].setEnabled(False)
+                step_buttons["detect"].setEnabled(False)
                 runner.submit(
                     "onboarding_detect",
                     lambda: detect_capture_cards(include_usb=True),
                     on_success=lambda cards: (
                         setattr(self, "_capture_cards", cards),
-                        step_rows["detect"][2].setEnabled(True),
+                        step_buttons["detect"].setEnabled(True),
                         _render_wizard(),
                     ),
-                    on_error=lambda _exc: step_rows["detect"][2].setEnabled(True),
+                    on_error=lambda _exc: step_buttons["detect"].setEnabled(True),
                 )
 
             def _run_bind() -> None:
@@ -8440,7 +8530,7 @@ if HAS_QT:
                         seconds=6.0,
                     )
                     return
-                step_rows["bind"][2].setEnabled(False)
+                step_buttons["bind"].setEnabled(False)
 
                 def _do_bind():
                     res = subprocess.run(
@@ -8452,7 +8542,7 @@ if HAS_QT:
                 def _done_bind(out):
                     rc, msg, cards = out
                     self._capture_cards = cards
-                    step_rows["bind"][2].setEnabled(True)
+                    step_buttons["bind"].setEnabled(True)
                     if rc != 0 and msg:
                         self._set_vfio_notice("VFIO Bind", msg, seconds=6.0)
                     _render_wizard()
@@ -8462,7 +8552,7 @@ if HAS_QT:
                     _do_bind,
                     on_success=_done_bind,
                     on_error=lambda exc: (
-                        step_rows["bind"][2].setEnabled(True),
+                        step_buttons["bind"].setEnabled(True),
                         self._set_vfio_notice("VFIO Bind Failed", str(exc), seconds=6.0),
                     ),
                 )
@@ -8474,16 +8564,16 @@ if HAS_QT:
                     self._onboarding_doctor_checks = checks
                     _render_wizard()
                     return
-                step_rows["permissions"][2].setEnabled(False)
+                step_buttons["permissions"].setEnabled(False)
                 runner.submit(
                     "onboarding_doctor",
                     everlive_onboarding.run_doctor_json,
                     on_success=lambda res: (
                         setattr(self, "_onboarding_doctor_checks", res[1]),
-                        step_rows["permissions"][2].setEnabled(True),
+                        step_buttons["permissions"].setEnabled(True),
                         _render_wizard(),
                     ),
-                    on_error=lambda _exc: step_rows["permissions"][2].setEnabled(True),
+                    on_error=lambda _exc: step_buttons["permissions"].setEnabled(True),
                 )
 
             def _run_audio() -> None:
@@ -8493,16 +8583,16 @@ if HAS_QT:
                     self._onboarding_audio_ok = ok
                     _render_wizard()
                     return
-                step_rows["audio"][2].setEnabled(False)
+                step_buttons["audio"].setEnabled(False)
                 runner.submit(
                     "onboarding_audio",
                     everlive_onboarding.run_audio_test,
                     on_success=lambda res: (
                         setattr(self, "_onboarding_audio_ok", bool(res[0])),
-                        step_rows["audio"][2].setEnabled(True),
+                        step_buttons["audio"].setEnabled(True),
                         _render_wizard(),
                     ),
-                    on_error=lambda _exc: step_rows["audio"][2].setEnabled(True),
+                    on_error=lambda _exc: step_buttons["audio"].setEnabled(True),
                 )
 
             def _run_obs() -> None:
@@ -8520,42 +8610,59 @@ if HAS_QT:
             initial_state = self._current_onboarding_state()
             for st in initial_state.steps:
                 box = QFrame(dlg)
-                box.setStyleSheet(
-                    "QFrame { background-color: #161B2A; border: 1px solid #2A3147; border-radius: 8px; }"
-                )
+                box.setObjectName("onboardingStepCard")
                 row = QHBoxLayout(box)
-                row.setContentsMargins(10, 8, 10, 8)
-                row.setSpacing(10)
+                row.setContentsMargins(12, 10, 12, 10)
+                row.setSpacing(12)
 
-                badge = QLabel("TODO", box)
-                badge.setFixedWidth(60)
-                row.addWidget(badge, 0, Qt.AlignTop)
+                badge = StatusChip("Todo", "idle", box, height=24)
+                badge.setFixedWidth(72)
+                row.addWidget(badge, 0, Qt.AlignVCenter)
 
                 col = QVBoxLayout()
-                col.setSpacing(2)
+                col.setContentsMargins(0, 0, 0, 0)
+                col.setSpacing(3)
                 title = QLabel(st.title, box)
-                title.setStyleSheet("font-weight: 700; color: #E2E8F0;")
+                title.setObjectName("onboardingStepTitle")
                 detail_lbl = QLabel(st.detail, box)
                 detail_lbl.setWordWrap(True)
                 detail_lbl.setObjectName("hintText")
+                cmd_lbl = QLabel("", box)
+                cmd_lbl.setObjectName("onboardingCommand")
+                cmd_lbl.setWordWrap(True)
+                cmd_lbl.setTextInteractionFlags(Qt.TextSelectableByMouse)
+                cmd_lbl.setVisible(False)
                 col.addWidget(title)
                 col.addWidget(detail_lbl)
+                col.addWidget(cmd_lbl)
                 row.addLayout(col, 1)
 
                 btn_label, handler = actions[st.key]
                 btn = QPushButton(btn_label, box)
                 btn.setObjectName("btnGhost")
                 btn.setFixedHeight(ui_theme.BUTTON_H)
+                btn.setCursor(Qt.PointingHandCursor)
                 btn.clicked.connect(handler)
                 row.addWidget(btn, 0, Qt.AlignVCenter)
                 lay.addWidget(box)
-                step_rows[st.key] = (badge, detail_lbl, btn)
+                step_rows[st.key] = (box, badge, detail_lbl, cmd_lbl, btn)
+                step_buttons[st.key] = btn
+
+            row_btn_w = max(max(b.sizeHint().width() for b in step_buttons.values()), 144)
+            for b in step_buttons.values():
+                b.setFixedWidth(row_btn_w)
+
+            lay.addStretch(1)
 
             footer = QHBoxLayout()
+            footer.setContentsMargins(0, 4, 0, 0)
+            footer.setSpacing(8)
             footer.addStretch(1)
             btn_done = QPushButton("Mark Setup Complete", dlg)
-            btn_done.setObjectName("btnLaunchStart")
+            btn_done.setObjectName("btnPrimary")
             btn_done.setFixedHeight(ui_theme.BUTTON_H)
+            btn_done.setCursor(Qt.PointingHandCursor)
+            btn_done.setToolTip("Dismiss the first-run banner and mark setup complete.")
 
             def _complete_onboarding() -> None:
                 self.saved_cfg["onboarding_completed"] = True
@@ -8566,6 +8673,10 @@ if HAS_QT:
 
             btn_done.clicked.connect(_complete_onboarding)
             btn_close = QPushButton("Close", dlg)
+            btn_close.setObjectName("btnGhost")
+            btn_close.setFixedHeight(ui_theme.BUTTON_H)
+            btn_close.setMinimumWidth(104)
+            btn_close.setCursor(Qt.PointingHandCursor)
             btn_close.clicked.connect(dlg.accept)
             footer.addWidget(btn_done)
             footer.addWidget(btn_close)

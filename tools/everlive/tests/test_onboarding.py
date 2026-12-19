@@ -171,6 +171,121 @@ class OnboardingUiTests(unittest.TestCase):
         host.deleteLater()
         self.app.processEvents()
 
+    def test_onboarding_banner_buttons_and_wizard_cohesion(self) -> None:
+        from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QWidget
+        import ui_theme
+        import ui_widgets
+
+        class _Host(QWidget):
+            _capture_cards = [
+                {
+                    "model": "gc573",
+                    "name": "GC573",
+                    "bus": "pci",
+                    "pci": "0000:0a:00.0",
+                    "driver": "none",
+                }
+            ]
+            _onboarding_doctor_checks = None
+            _onboarding_audio_ok = None
+            _onboarding_obs_detected = False
+            _onboarding_dlg = None
+            saved_cfg = {}
+            _task_runner = None
+
+            _current_onboarding_state = ev.MainWindow._current_onboarding_state
+            _refresh_onboarding_banner = ev.MainWindow._refresh_onboarding_banner
+            _sync_onboarding_banner_buttons = ev.MainWindow._sync_onboarding_banner_buttons
+            _jump_to_obs_setup = mock.Mock()
+            _set_vfio_notice = mock.Mock()
+
+        host = _Host()
+        host.setStyleSheet(ui_theme.build_stylesheet())
+        host.onboarding_banner = QFrame(host)
+        host.onboarding_banner.setObjectName("onboardingBanner")
+        lay = QHBoxLayout(host.onboarding_banner)
+        host.lbl_onboarding_badge = ui_widgets.StatusChip("First-Run", "accent", height=22)
+        host.lbl_onboarding_title = QLabel()
+        host.lbl_onboarding_summary = QLabel()
+        host.lbl_onboarding_steps = QLabel()
+        host.lbl_onboarding_steps.setWordWrap(True)
+        host.btn_onboarding_action = QPushButton("Setup Wizard")
+        host.btn_onboarding_action.setObjectName("btnPrimary")
+        host.btn_onboarding_dismiss = QPushButton("Dismiss")
+        host.btn_onboarding_dismiss.setObjectName("btnGhost")
+        lay.addWidget(host.lbl_onboarding_badge)
+        lay.addWidget(host.lbl_onboarding_title)
+        lay.addWidget(host.lbl_onboarding_summary)
+        lay.addWidget(host.lbl_onboarding_steps)
+        lay.addWidget(host.btn_onboarding_action)
+        lay.addWidget(host.btn_onboarding_dismiss)
+
+        host._refresh_onboarding_banner()
+        self.assertEqual(host.btn_onboarding_action.text(), "Bind / Setup")
+        self.assertEqual(
+            host.btn_onboarding_action.width(), host.btn_onboarding_dismiss.width()
+        )
+        self.assertEqual(host.btn_onboarding_action.height(), ui_theme.BUTTON_H)
+        self.assertEqual(host.btn_onboarding_dismiss.height(), ui_theme.BUTTON_H)
+        self.assertTrue(host.lbl_onboarding_steps.wordWrap())
+        self.assertNotIn("·  ·", host.lbl_onboarding_steps.text())
+
+        host._capture_cards = [
+            {
+                "model": "gc573",
+                "name": "GC573",
+                "bus": "pci",
+                "pci": "0000:0a:00.0",
+                "driver": "vfio-pci",
+            }
+        ]
+        host._refresh_onboarding_banner()
+        self.assertEqual(host.btn_onboarding_action.text(), "Setup Wizard")
+        self.assertEqual(
+            host.btn_onboarding_action.width(), host.btn_onboarding_dismiss.width()
+        )
+        self.assertEqual(host.btn_onboarding_action.height(), ui_theme.BUTTON_H)
+        self.assertEqual(host.btn_onboarding_dismiss.height(), ui_theme.BUTTON_H)
+
+        host._capture_cards = [
+            {
+                "model": "gc573",
+                "name": "GC573",
+                "bus": "pci",
+                "pci": "0000:0a:00.0",
+                "driver": "none",
+            }
+        ]
+        ev.MainWindow._open_onboarding_dialog(host)
+        dlg = host._onboarding_dlg
+        self.assertIsNotNone(dlg)
+        step_cards = dlg.findChildren(QFrame, "onboardingStepCard")
+        self.assertEqual(len(step_cards), 5)
+        step_badges = [c.findChild(ui_widgets.StatusChip) for c in step_cards]
+        self.assertTrue(all(b is not None for b in step_badges))
+        self.assertEqual(len({b.width() for b in step_badges}), 1)
+        step_btns = [c.findChild(QPushButton) for c in step_cards]
+        self.assertTrue(all(b is not None for b in step_btns))
+        self.assertEqual(len({b.width() for b in step_btns}), 1)
+        self.assertTrue(all(b.height() == ui_theme.BUTTON_H for b in step_btns))
+
+        cmd_labels = [
+            lbl
+            for lbl in dlg.findChildren(QLabel, "onboardingCommand")
+            if not lbl.isHidden()
+        ]
+        self.assertEqual(len(cmd_labels), 1)
+        self.assertIn("--bind", cmd_labels[0].text())
+
+        all_btns = dlg.findChildren(QPushButton)
+        footer_btns = [b for b in all_btns if b.text() in ("Mark Setup Complete", "Close")]
+        self.assertEqual(len(footer_btns), 2)
+        self.assertTrue(all(b.height() == ui_theme.BUTTON_H for b in footer_btns))
+
+        dlg.close()
+        host.deleteLater()
+        self.app.processEvents()
+
 
 if __name__ == "__main__":
     unittest.main()
