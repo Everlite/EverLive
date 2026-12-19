@@ -75,6 +75,7 @@ make hwsuhd
 make -C tests clean test
 python3 -m unittest discover -s tools/everlive/tests
 make release-check
+make abi-check
 
 echo "[3/6] Building source tarball and SHA256SUMS in ${OUT_DIR}..."
 mkdir -p "${OUT_DIR}"
@@ -88,7 +89,15 @@ git archive --format=tar.gz --prefix="everlive-${VERSION}/" HEAD -o "${TARBALL}"
 cat "${SUMS_FILE}"
 
 echo "[4/6] Audit & QA register status summary:"
-for doc in docs/THREAT_MODEL.md docs/audit/2026-11.md docs/QA-MATRIX.md docs/RELEASE.md; do
+for doc in \
+    docs/THREAT_MODEL.md \
+    docs/audit/2026-11.md \
+    docs/QA-MATRIX.md \
+    docs/RELEASE.md \
+    docs/SECURITY_CHECKLIST.md \
+    docs/DEPRECATION.md \
+    docs/adr/README.md \
+    .github/CODEOWNERS; do
     if [ -f "${doc}" ]; then
         printf '  [OK] %s\n' "${doc}"
     else
@@ -100,8 +109,11 @@ if [ -f docs/audit/2026-11.md ]; then
     printf '  Audit 2026-11 Open/In Progress entries: %s\n' "${audit_open_count}"
 fi
 if [ -f docs/QA-MATRIX.md ]; then
-    pass_count="$(grep -c 'PASS' docs/QA-MATRIX.md || true)"
-    printf '  QA-MATRIX PASS entries: %s\n' "${pass_count}"
+    pass_count="$(grep -c '| Pass |' docs/QA-MATRIX.md || true)"
+    fail_count="$(grep -c '| Fail |' docs/QA-MATRIX.md || true)"
+    untested_count="$(grep -c '| Untested |' docs/QA-MATRIX.md || true)"
+    printf '  QA-MATRIX entries: %s Pass, %s Fail, %s Untested\n' \
+        "${pass_count}" "${fail_count}" "${untested_count}"
 fi
 
 TAG="v${VERSION}"

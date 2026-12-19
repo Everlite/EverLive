@@ -67,7 +67,7 @@ All code must compile with **0 warnings** on both GCC and Clang (`-Wall -Wextra 
 
 ## Security-Sensitive Review Requirements
 
-Changes touching any security boundary require explicit review against [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) and completion of the Security Review checklist in [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md). Security-sensitive paths include:
+Changes touching any security boundary require explicit review against [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md), [`docs/SECURITY_CHECKLIST.md`](docs/SECURITY_CHECKLIST.md), and [`docs/adr/`](docs/adr/README.md) (and breaking interface changes must follow [`docs/DEPRECATION.md`](docs/DEPRECATION.md)), with completion of the Security Review checklist in [`.github/PULL_REQUEST_TEMPLATE.md`](.github/PULL_REQUEST_TEMPLATE.md). Security-sensitive paths include:
 - `packaging/libexec/*`, `packaging/*.rules`, `packaging/*.conf`, `packaging/install.mk`, `packaging/arch/*`, `install.sh`, `uninstall.sh`
 - `tools/libeverlive-core/everlive_vfio*`, `everlive_ipc*`, `everlive_framestore*`, `everlive_handoff*`, `everlive_json*`, `v4l2/*`, `osd/everlive_utf8.h`
 - `tools/everlive/service_manager.py`, `_trusted_helper` and `pkexec`/subprocess paths in `everlive_viewer.py`

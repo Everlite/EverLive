@@ -17,15 +17,17 @@
 - [ ] No duplicated infrastructure (reuses `libeverlive-core`, `data/cards/`, `packaging/`) and all user-facing text is in English
 - [ ] Hardware / Hub check on capture card (if capture, audio, OSD, UI, or service changed)
 
-## Security Review
+## Security Review Checklist
 
-*(Check all applicable items against [`docs/THREAT_MODEL.md`](../docs/THREAT_MODEL.md) and [`CONTRIBUTING.md`](../CONTRIBUTING.md#security-invariants); mark `N/A` inline only if untouched.)*
+If this PR touches any of the areas below, verify the corresponding invariants in [`docs/SECURITY_CHECKLIST.md`](../docs/SECURITY_CHECKLIST.md), [`docs/THREAT_MODEL.md`](../docs/THREAT_MODEL.md), and [`CONTRIBUTING.md`](../CONTRIBUTING.md#security-invariants):
 
-- [ ] **Security review completed** (no new trust-boundary regressions)
-- [ ] No `sh -c`, `popen()`, or `system()` with user, device, node, or path data
-- [ ] Privileged helpers, udev rules, and install paths preserve root-owned `/usr/` trust boundaries, strict BDF validation, and `0660 root:video` per-group VFIO nodes (no `new_id`, `ids=`, `uaccess`, `0666`, or `LimitMEMLOCK=infinity`)
-- [ ] Untrusted input parsers (EDID, audio bitstream, JSON-RPC, V4L2, UTF-8) are bounds-checked and covered by unit/fuzz regression tests
-- [ ] External downloads and CI actions are version/SHA-pinned with fail-closed SHA-256 verification
+- [ ] N/A — No security-sensitive surfaces modified
+- [ ] **Privileged scripts** (`packaging/libexec/*`, `install*.sh`, `uninstall.sh`, udev/systemd/limits, `pkexec` — preserve root-owned `/usr/` trust boundaries, strict BDF validation, `0660 root:video` per-group VFIO nodes)
+- [ ] **Installer downloads / supply chain** (`install.sh`, `PKGBUILD`, `SHA256SUMS`, `.github/workflows/*` — version/SHA-pinned with fail-closed SHA-256 verification)
+- [ ] **IPC** (`everlive_ipc*.c`, `everlive_handoff.c`, JSON-RPC handlers, `everlive_client.py` — no `sh -c`, `popen()`, or `system()` with user/device/node data)
+- [ ] **SHM / frame store** (`everlive_framestore.{c,h}`, `/dev/shm/*_v4l2_shm`, `everlive_camd.c`)
+- [ ] **Preload shim** (`tools/libeverlive-core/v4l2/*`, `lib*-v4l2.so`, `libeverlive-vk-pacer.so`)
+- [ ] **BDF / node / input parsing** (PCI BDFs, `/dev/video*`, PipeWire nodes, EDID, OSD UTF-8, bitstream/JSON — bounds-checked with unit/fuzz regression tests)
 
 ## Community Hardware Verification
 
