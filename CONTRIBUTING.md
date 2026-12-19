@@ -57,6 +57,7 @@ All code must compile with **0 warnings** on both GCC and Clang (`-Wall -Wextra 
 | **Coverage floor** | `make coverage` | Core/engine C changes (`libeverlive-core` must stay `>= 70%`) |
 | **ABI & ELF hardening** | `make abi-check` | Any C / DSO / Makefile change |
 | **Manifest & tree hygiene** | `python3 tools/cards/gen.py --check && python3 tools/check_tree_hygiene.py` | Every PR |
+| **Documentation & drift check** | `make docs-check` | Every PR |
 | **Version sync** | `make release-check` | Version/packaging/doc changes |
 | **Hub performance budgets** | `make bench` | Hub UI or recording path changes |
 | **Staged install/uninstall** | `make distcheck` | `Makefile`, `packaging/`, or `install.sh` changes |

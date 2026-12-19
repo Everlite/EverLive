@@ -18,7 +18,7 @@ EverLive separates hardware abstraction, streaming daemons, and client applicati
 - **Engine Daemon (`tools/opengc*-userd`)**: Runs the hardware-specific driver logic, manages video/audio streaming, publishes post-processing frames to the shared store, and hosts the Unix domain socket server (`everlive.sock`).
 - **Clients & Packaging**: The PySide6 Console Hub (`tools/everlive/everlive_viewer.py`), the `everlive-ctl` CLI, system udev rules, modprobe configs, optional per-card V4L2 preload DSOs, and Arch/AUR packaging (`packaging/arch/`).
 
-```
+```text
 +--------------------------------------------------------------------------+
 |                        EverLive Architecture                             |
 +--------------------------------------------------------------------------+
@@ -257,9 +257,10 @@ Current examples:
 | GC573 | `/gc573_v4l2_shm` | 63 | 1 | 3840×2160 | 1920×1080 | `0x02000000` |
 
 **Node allocation:** reserve `/dev/video60–69` for EverLive preload nodes.
-GC570D uses 60/61 and GC573 uses 63; `/dev/video62` is currently unused and the
-next recommended allocation is 64. A new card must use a `node_base` range that
-does not overlap another preload descriptor or a real system node.
+GC570D uses 60/61, GC573 uses 63, HWS UHD uses 64, and the webcam bridge
+(`everlive_camd`) uses 65; the next available preload slots are 66–69. A new
+card must use a `node_base` range that does not overlap another preload
+descriptor or a real system node.
 
 **Store geometry:** use three slots per port. The card-specific `frame_stride`
 must hold the largest source YUY2 frame (`3840×2160×2 = 16,588,800` bytes for

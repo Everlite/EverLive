@@ -72,14 +72,14 @@ select_card_explicit() {
 
     if [ -n "${EVERLIVE_CARD_PCI:-}" ]; then
         use_card "${EVERLIVE_CARD_PCI}" && return 0
-        echo "[!] EVERLIVE_CARD_PCI=${EVERLIVE_CARD_PCI} ist keine unterstützte Karte; automatische Erkennung." >&2
+        echo "[!] EVERLIVE_CARD_PCI=${EVERLIVE_CARD_PCI} is not a supported card; falling back to auto-detection." >&2
     fi
     case "${EVERLIVE_CARD:-}" in
         gc573|gc570d|hwsuhd|gc553g2)
             pci="$(everlive_find_card_of_model "${EVERLIVE_CARD}" ||
                 find_usb_card_of_model "${EVERLIVE_CARD}" || true)"
             if [ -z "$pci" ]; then
-                echo "[!] EVERLIVE_CARD=${EVERLIVE_CARD}, aber keine solche Karte gefunden." >&2
+                echo "[!] EVERLIVE_CARD=${EVERLIVE_CARD}, but no matching card was found." >&2
                 exit 1
             fi
             use_card "$pci"
@@ -116,12 +116,12 @@ if [ "${1:-}" = "--all" ]; then
         bdf="$(basename "$dev")"
         everlive_card_model_for_bdf "$bdf" >/dev/null || continue
         ALL_FOUND=1
-        echo "[*] Bereite $(everlive_card_model_for_bdf "$bdf") (${bdf}) vor..."
+        echo "[*] Preparing $(everlive_card_model_for_bdf "$bdf") (${bdf})..."
         EVERLIVE_CARD_PCI="$bdf" EVERLIVE_CARD="" "${BASH_SOURCE[0]}" --prepare-only || \
-            echo "[!] Vorbereitung von ${bdf} fehlgeschlagen." >&2
+            echo "[!] Preparation of ${bdf} failed." >&2
     done
     if [ "$ALL_FOUND" -eq 0 ]; then
-        echo "[!] Keine unterstützte PCIe-Capture-Karte gefunden." >&2
+        echo "[!] No supported PCIe capture card found." >&2
         exit 1
     fi
     ulimit -S -l "$(ulimit -H -l)" 2>/dev/null || true
@@ -215,11 +215,11 @@ fi
 # 1. Ensure the core and userspace engine binaries are built and up to date
 # (git checkout only; a system-wide install ships prebuilt binaries and no Makefile).
 if [ -f "${CORE_DIR}/Makefile" ] && { [ ! -x "${CORE_CTL}" ] || ! make -q -C "${CORE_DIR}" everlive-ctl >/dev/null 2>&1; }; then
-    echo "[*] Aktualisiere/Kompiliere EverLive Core Library..."
+    echo "[*] Updating/compiling EverLive core library..."
     make -C "${CORE_DIR}" -j"$(nproc)"
 fi
 if [ -f "${USERD_DIR}/Makefile" ] && { [ ! -x "${STREAMER_BIN}" ] || ! make -q -C "${USERD_DIR}" "$(basename "${STREAMER_BIN}")" >/dev/null 2>&1; }; then
-    echo "[*] Aktualisiere/Kompiliere EverLive Userspace VFIO Engine..."
+    echo "[*] Updating/compiling EverLive userspace VFIO engine..."
     make -C "${USERD_DIR}" -j"$(nproc)"
 fi
 
@@ -229,7 +229,7 @@ fi
 ulimit -S -l "$(ulimit -H -l)" 2>/dev/null || true
 if [ -f "${STREAMER_BIN}" ] && command -v setcap >/dev/null 2>&1; then
     if ! getcap "${STREAMER_BIN}" 2>/dev/null | grep -q "cap_ipc_lock"; then
-        echo "[*] Setze cap_ipc_lock=+ep auf $(basename "${STREAMER_BIN}") (für VFIO IOMMU DMA Mapping)..."
+        echo "[*] Granting cap_ipc_lock=+ep on $(basename "${STREAMER_BIN}") (for VFIO IOMMU DMA mapping)..."
         if ! setcap cap_ipc_lock=+ep "${STREAMER_BIN}" 2>/dev/null; then
             if command -v pkexec >/dev/null 2>&1 && [ ! -t 0 ]; then
                 pkexec setcap cap_ipc_lock=+ep "${STREAMER_BIN}" || true
@@ -255,11 +255,11 @@ fi
 if [ -n "$CARD_PCI" ] && [ "$IS_VFIO" -eq 0 ]; then
     if [ -x "${BIND_SCRIPT}" ]; then
         if [ "$CARD_MODEL" = "gc570d" ]; then
-            echo "[!] GC570D ist noch nicht an vfio-pci gebunden. Binde an Userspace-Treiber..."
+            echo "[!] GC570D is not bound to vfio-pci yet. Binding to userspace driver..."
         elif [ "$CARD_MODEL" = "hwsuhd" ]; then
-            echo "[!] HWS-UHD-Karte ist noch nicht an vfio-pci gebunden. Binde an Userspace-Treiber..."
+            echo "[!] HWS UHD card is not bound to vfio-pci yet. Binding to userspace driver..."
         else
-            echo "[!] GC573 ist noch nicht an vfio-pci gebunden. Binde an Userspace-Treiber..."
+            echo "[!] GC573 is not bound to vfio-pci yet. Binding to userspace driver..."
         fi
         BIND_ARGS=(--bind)
         [ "$BIND_NEEDS_CARD" -eq 1 ] && BIND_ARGS=(--card "$CARD_MODEL" --bind)
@@ -397,7 +397,7 @@ if [ "$WANT_V4L2" -eq 1 ]; then
         fi
         if [ ! -e "$V4L2_DEV" ] || [ ! -e "$V4L2_DEV_2" ]; then
             if [ ! -e "/dev/video10" ] && [ ! -e "/dev/video11" ]; then
-                echo "[*] V4L2-Loopback-Knoten fehlen; lade v4l2loopback (video_nr=10,11)..."
+                echo "[*] V4L2 loopback nodes missing; loading v4l2loopback (video_nr=10,11)..."
                 # exclusive_caps=0 keeps VIDEO_CAPTURE advertised even without
                 # an active writer, so OBS never drops the devices.
                 load_v4l2loopback "video_nr=10,11" \
@@ -410,8 +410,8 @@ if [ "$WANT_V4L2" -eq 1 ]; then
                     sleep 0.1
                 done
             else
-                echo "[!] Nur einer der DUO-Loopback-Knoten existiert (${V4L2_DEV}, ${V4L2_DEV_2})." >&2
-                echo "    Neu laden: sudo modprobe -r v4l2loopback && sudo modprobe v4l2loopback video_nr=10,11 card_label=\"${LOOPBACK_LABEL},${LOOPBACK_LABEL_2}\" exclusive_caps=0" >&2
+                echo "[!] Only one of the DUO loopback nodes exists (${V4L2_DEV}, ${V4L2_DEV_2})." >&2
+                echo "    Reload: sudo modprobe -r v4l2loopback && sudo modprobe v4l2loopback video_nr=10,11 card_label=\"${LOOPBACK_LABEL},${LOOPBACK_LABEL_2}\" exclusive_caps=0" >&2
             fi
         fi
 
@@ -419,14 +419,14 @@ if [ "$WANT_V4L2" -eq 1 ]; then
             node="${pair%%:*}"
             label="${pair#*:}"
             if [ ! -e "$node" ]; then
-                echo "[!] ${node} existiert nicht; OBS kann diesen HDMI-Eingang nicht empfangen." >&2
+                echo "[!] ${node} does not exist; OBS cannot receive this HDMI input." >&2
                 continue
             fi
             sys_name="/sys/class/video4linux/$(basename "$node")/name"
             if [ -r "$sys_name" ]; then
                 card_name="$(cat "$sys_name")"
                 if [ "$card_name" != "$label" ]; then
-                    echo "[!] ${node} meldet sich als '${card_name}', nicht '${label}'." >&2
+                    echo "[!] ${node} reports as '${card_name}', expected '${label}'." >&2
                 fi
             fi
         done
@@ -436,7 +436,7 @@ if [ "$WANT_V4L2" -eq 1 ]; then
             if ! [[ "$VIDEO_NR" =~ ^[0-9]+$ ]]; then
                 VIDEO_NR=10
             fi
-            echo "[*] V4L2-Loopback ${V4L2_DEV} nicht gefunden; lade v4l2loopback (video_nr=${VIDEO_NR})..."
+            echo "[*] V4L2 loopback ${V4L2_DEV} not found; loading v4l2loopback (video_nr=${VIDEO_NR})..."
             load_v4l2loopback "video_nr=${VIDEO_NR}" \
                 "card_label=${LOOPBACK_LABEL}" "exclusive_caps=0"
             for ((try = 0; try < 10; try++)); do
@@ -446,8 +446,8 @@ if [ "$WANT_V4L2" -eq 1 ]; then
                 sleep 0.1
             done
             if [ ! -e "$V4L2_DEV" ]; then
-                echo "[!] ${V4L2_DEV} existiert weiterhin nicht." >&2
-                echo "    Prüfe: sudo modprobe -r v4l2loopback && sudo modprobe v4l2loopback video_nr=${VIDEO_NR} card_label=\"${LOOPBACK_LABEL}\" exclusive_caps=0" >&2
+                echo "[!] ${V4L2_DEV} still does not exist." >&2
+                echo "    Check: sudo modprobe -r v4l2loopback && sudo modprobe v4l2loopback video_nr=${VIDEO_NR} card_label=\"${LOOPBACK_LABEL}\" exclusive_caps=0" >&2
                 if [ $# -gt 0 ]; then
                     exit 1
                 fi
@@ -458,8 +458,8 @@ if [ "$WANT_V4L2" -eq 1 ]; then
         if [ -r "$V4L2_SYS_NAME" ]; then
             V4L2_CARD_NAME="$(cat "$V4L2_SYS_NAME")"
             if [ "$V4L2_CARD_NAME" != "$LOOPBACK_LABEL" ]; then
-                echo "[!] ${V4L2_DEV} meldet sich als '${V4L2_CARD_NAME}', nicht '${LOOPBACK_LABEL}'." >&2
-                echo "    Für den korrekten Namen: sudo modprobe -r v4l2loopback && sudo modprobe v4l2loopback video_nr=10 card_label=\"${LOOPBACK_LABEL}\" exclusive_caps=0" >&2
+                echo "[!] ${V4L2_DEV} reports as '${V4L2_CARD_NAME}', expected '${LOOPBACK_LABEL}'." >&2
+                echo "    For the expected name: sudo modprobe -r v4l2loopback && sudo modprobe v4l2loopback video_nr=10 card_label=\"${LOOPBACK_LABEL}\" exclusive_caps=0" >&2
             fi
         fi
     fi
@@ -468,8 +468,8 @@ if [ "$WANT_V4L2" -eq 1 ]; then
     # capture caps until a writer appears, which drops the node in OBS.
     V4L2_CAPS_PARAM="/sys/module/v4l2loopback/parameters/exclusive_caps"
     if [ -r "$V4L2_CAPS_PARAM" ] && [ "$(cat "$V4L2_CAPS_PARAM")" = "1" ]; then
-        echo "[!] v4l2loopback läuft mit exclusive_caps=1; der Knoten verschwindet in OBS ohne aktiven Writer." >&2
-        echo "    Neu laden: sudo modprobe -r v4l2loopback && sudo modprobe v4l2loopback video_nr=10,11 exclusive_caps=0" >&2
+        echo "[!] v4l2loopback is running with exclusive_caps=1; the node disappears in OBS without an active writer." >&2
+        echo "    Reload: sudo modprobe -r v4l2loopback && sudo modprobe v4l2loopback video_nr=10,11 exclusive_caps=0" >&2
     fi
 fi
 
