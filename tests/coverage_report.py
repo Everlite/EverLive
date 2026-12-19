@@ -141,16 +141,13 @@ def main() -> int:
 
     gcda = _gcda_files(Path(args.tests_dir)) + _gcda_files(Path(args.core_dir))
     if not gcda:
-        print("coverage: no .gcda files found; did the COVERAGE=1 build run?",
-              file=sys.stderr)
+        print("coverage: no .gcda files found; did the COVERAGE=1 build run?", file=sys.stderr)
         return 1
 
     coverage = collect(gcda)
     core_paths = {path for path in coverage if _is_core(path)}
     engine_paths = {
-        (REPO_ROOT / rel).resolve()
-        for rel in ENGINE_SOURCES
-        if (REPO_ROOT / rel).is_file()
+        (REPO_ROOT / rel).resolve() for rel in ENGINE_SOURCES if (REPO_ROOT / rel).is_file()
     }
 
     interesting = core_paths | engine_paths
@@ -170,17 +167,18 @@ def main() -> int:
     core = total(coverage, core_paths)
     engine = total(coverage, engine_paths)
     print()
-    print(f"libeverlive-core: {core.executed}/{core.total} lines "
-          f"({core.percent:.1f}%)")
-    print(f"host-testable engines: {engine.executed}/{engine.total} lines "
-          f"({engine.percent:.1f}%)")
+    print(f"libeverlive-core: {core.executed}/{core.total} lines ({core.percent:.1f}%)")
+    print(f"host-testable engines: {engine.executed}/{engine.total} lines ({engine.percent:.1f}%)")
 
     if core.total == 0:
         print("coverage: no libeverlive-core counters were recorded", file=sys.stderr)
         return 1
     if core.percent < args.min_core:
-        print(f"coverage: libeverlive-core {core.percent:.1f}% is below the "
-              f"{args.min_core:.0f}% floor", file=sys.stderr)
+        print(
+            f"coverage: libeverlive-core {core.percent:.1f}% is below the "
+            f"{args.min_core:.0f}% floor",
+            file=sys.stderr,
+        )
         return 1
     return 0
 

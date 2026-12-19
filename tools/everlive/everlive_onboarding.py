@@ -156,9 +156,7 @@ def run_doctor_json(
     return not has_fail, norm, ""
 
 
-def run_doctor_text(
-    ctl_bin: Optional[str] = None, timeout: float = 6.0
-) -> Tuple[bool, str]:
+def run_doctor_text(ctl_bin: Optional[str] = None, timeout: float = 6.0) -> Tuple[bool, str]:
     """Run ``everlive-ctl doctor --verbose`` and return ``(ok, output)``."""
     exe = ctl_bin or resolve_everlive_ctl()
     try:
@@ -353,10 +351,7 @@ def classify_permission_failure(
         return None
 
     has_dev_access = (
-        "/dev/vfio" in low
-        or "/dev/video" in low
-        or "vfio" in low
-        or "video group" in low
+        "/dev/vfio" in low or "/dev/video" in low or "vfio" in low or "video group" in low
     )
     has_perm_err = (
         "permission denied" in low
@@ -574,9 +569,7 @@ def build_diagnostics_bundle(
     if log_path:
         tail = read_log_tail(log_path, max_lines=max_log_lines)
         if tail:
-            sections.append(
-                f"=== streamer.log (last {len(tail)} lines) ===\n" + "\n".join(tail)
-            )
+            sections.append(f"=== streamer.log (last {len(tail)} lines) ===\n" + "\n".join(tail))
         else:
             sections.append(f"=== streamer.log ===\n(no log lines at {log_path})")
 
@@ -973,9 +966,7 @@ def evaluate_onboarding_state(
     elif unbound_cards:
         n = len(unbound_cards)
         headline = (
-            "Card detected, not bound → Bind"
-            if n == 1
-            else f"{n} cards detected, not bound → Bind"
+            "Card detected, not bound → Bind" if n == 1 else f"{n} cards detected, not bound → Bind"
         )
         summary = step_bind.detail
     elif perm_failure is not None:

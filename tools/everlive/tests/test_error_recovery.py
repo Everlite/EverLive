@@ -87,9 +87,7 @@ class ErrorRecoveryCoreTests(unittest.TestCase):
         self.assertEqual(hws_info.fix_command, "make hwsuhd && sudo make install-hws")
 
     def test_classify_permission_failures_from_log_and_doctor(self) -> None:
-        perm_video = ob.classify_permission_failure(
-            "open(/dev/vfio/25) failed: Permission denied"
-        )
+        perm_video = ob.classify_permission_failure("open(/dev/vfio/25) failed: Permission denied")
         self.assertIsNotNone(perm_video)
         self.assertIn("sudo usermod -aG video $USER", perm_video.fix_command)
         self.assertIn("Logout required", perm_video.fix_note)
@@ -173,6 +171,7 @@ class ErrorRecoveryCoreTests(unittest.TestCase):
         self.assertIn("Install ffmpeg", fix)
 
         with tempfile.TemporaryDirectory() as tmp:
+
             def _fake_run(cmd, **_kw):
                 Path(cmd[-1]).write_bytes(b"mkv-data")
                 return SimpleNamespace(returncode=0, stdout="", stderr="")

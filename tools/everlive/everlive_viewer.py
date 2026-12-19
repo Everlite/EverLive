@@ -4957,9 +4957,7 @@ if HAS_QT:
                 self.btn_bind_card.setFixedHeight(ui_theme.CONTROL_H)
                 self.btn_bind_card.setCursor(Qt.PointingHandCursor)
                 self.btn_bind_card.setAccessibleName("Bind Capture Card to VFIO")
-                self.btn_bind_card.setToolTip(
-                    "Bind the detected PCIe capture card to vfio-pci."
-                )
+                self.btn_bind_card.setToolTip("Bind the detected PCIe capture card to vfio-pci.")
                 self.btn_bind_card.clicked.connect(self._bind_selected_card)
                 self.btn_bind_card.setVisible(False)
                 source_layout.addWidget(self.btn_bind_card, 0, Qt.AlignVCenter)
@@ -8702,7 +8700,9 @@ if HAS_QT:
             intro.setWordWrap(True)
             lay.addWidget(intro)
 
-            step_rows: Dict[str, Tuple[QFrame, StatusChip, QLabel, QLabel, QLabel, QPushButton]] = {}
+            step_rows: Dict[
+                str, Tuple[QFrame, StatusChip, QLabel, QLabel, QLabel, QPushButton]
+            ] = {}
             step_buttons: Dict[str, QPushButton] = {}
 
             def _render_wizard() -> None:
@@ -8802,9 +8802,7 @@ if HAS_QT:
                     rc, msg, cards = out
                     self._capture_cards = cards
                     step_buttons["bind"].setEnabled(True)
-                    fresh = next(
-                        (c for c in cards if c.get("pci") == target_card.get("pci")), None
-                    )
+                    fresh = next((c for c in cards if c.get("pci") == target_card.get("pci")), None)
                     if fresh is not None and fresh.get("mode") == "vfio":
                         if hasattr(self, "_finish_card_switch"):
                             self._finish_card_switch(fresh, card_display_name(fresh))
@@ -9055,7 +9053,9 @@ if HAS_QT:
                 if streamer is not None and hasattr(self, "_build_diagnostic_report"):
                     s_bin = getattr(streamer, "streamer_bin", "") or ""
                     searched = (
-                        engine_search_paths(os.path.basename(s_bin), getattr(self, "model", "gc573"))
+                        engine_search_paths(
+                            os.path.basename(s_bin), getattr(self, "model", "gc573")
+                        )
                         if s_bin
                         else None
                     )
@@ -9156,14 +9156,12 @@ if HAS_QT:
             detail_sections: List[str] = []
             if info.searched_paths:
                 detail_sections.append(
-                    "Searched engine paths:\n"
-                    + "\n".join(f"  - {p}" for p in info.searched_paths)
+                    "Searched engine paths:\n" + "\n".join(f"  - {p}" for p in info.searched_paths)
                 )
             if info.log_lines:
                 header = f"Log: {info.log_path}" if info.log_path else "Engine log"
                 detail_sections.append(
-                    f"{header} (last {len(info.log_lines)} lines):\n"
-                    + "\n".join(info.log_lines)
+                    f"{header} (last {len(info.log_lines)} lines):\n" + "\n".join(info.log_lines)
                 )
             elif info.log_path:
                 detail_sections.append(f"No log lines written yet at {info.log_path}")
@@ -9234,8 +9232,10 @@ if HAS_QT:
             log_path: Optional[str] = None,
         ) -> everlive_onboarding.RecoveryInfo:
             streamer = getattr(self, "streamer", None)
-            eff_log = log_path or getattr(streamer, "_vfio_log_path", "") or os.path.join(
-                CONFIG_DIR, "streamer.log"
+            eff_log = (
+                log_path
+                or getattr(streamer, "_vfio_log_path", "")
+                or os.path.join(CONFIG_DIR, "streamer.log")
             )
             s_bin = getattr(streamer, "streamer_bin", "") or ""
             hw_info = getattr(streamer, "hw_info", None)
@@ -9255,9 +9255,7 @@ if HAS_QT:
             streamer = getattr(self, "streamer", None)
             s_bin = getattr(streamer, "streamer_bin", "") or ""
             model = getattr(self, "model", MODEL_GC573)
-            searched = (
-                engine_search_paths(os.path.basename(s_bin), model) if s_bin else None
-            )
+            searched = engine_search_paths(os.path.basename(s_bin), model) if s_bin else None
             log_path = getattr(streamer, "_vfio_log_path", "") or os.path.join(
                 CONFIG_DIR, "streamer.log"
             )
@@ -9330,9 +9328,7 @@ if HAS_QT:
                     model=self.streamer.model,
                 )
                 self._show_error_recovery(info, expand_details=True)
-                self._set_vfio_notice(
-                    info.title, f"Install with: {info.fix_command}"
-                )
+                self._set_vfio_notice(info.title, f"Install with: {info.fix_command}")
                 return False
             if self._takeover_pending:
                 return True
@@ -12131,9 +12127,7 @@ if HAS_QT:
                 )
                 btn_bind.setVisible(needs_bind)
                 if needs_bind and active_card is not None:
-                    btn_bind.setToolTip(
-                        f"Bind {card_display_name(active_card)} to vfio-pci."
-                    )
+                    btn_bind.setToolTip(f"Bind {card_display_name(active_card)} to vfio-pci.")
 
         def _select_card_combo(self, pci: Optional[str]):
             if not hasattr(self, "combo_card"):

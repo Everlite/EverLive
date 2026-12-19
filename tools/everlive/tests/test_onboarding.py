@@ -76,8 +76,7 @@ class OnboardingLogicTests(unittest.TestCase):
                     "status": "fail",
                     "detail": "RLIMIT_MEMLOCK is 8 MB",
                     "fix": (
-                        "sudo /usr/local/libexec/everlive-setcap "
-                        "/usr/local/bin/gc573_user_streamer"
+                        "sudo /usr/local/libexec/everlive-setcap /usr/local/bin/gc573_user_streamer"
                     ),
                 }
             ],
