@@ -1605,7 +1605,6 @@ static const struct spa_pod *build_video_format_pod_webrtc(struct spa_pod_builde
 	return spa_pod_builder_pop(b, &f[0]);
 }
 
-#ifdef HAVE_LIBPIPEWIRE
 static int gc570d_pipewire_init(void)
 {
 	const char *iso = getenv("EVERLIVE_CARD_ISOLATE");
@@ -1827,7 +1826,6 @@ static int gc570d_pipewire_init(void)
 		"[gc570d INFO] Published 4 native PipeWire nodes: HDMI 1/2 Video (YUY2/NV12/BGRx/RGBA) + HDMI 1/2 Audio (48kHz S16_LE)\n");
 	return 0;
 }
-#endif
 
 static void gc570d_pipewire_shutdown(void)
 {
