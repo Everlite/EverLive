@@ -32,7 +32,7 @@ Update these tracked files for a new release:
 - [ ] `packaging/arch/everlive/PKGBUILD` (`pkgver=X.Y.Z`)
 - [ ] `tools/opengc573-userd/README.md` (example `status.get` JSON response)
 - [ ] `docs/ADDING_A_NEW_CARD.md` (example `status.get` JSON response)
-- [ ] `CHANGELOG.md`: move `## [Unreleased]` entries into `## [X.Y.Z] - YYYY-MM-DD` (including `### Deprecated` / `### Removed` / `### Security` as applicable), add any missing PR summaries since the previous tag, publish updated `make bench` performance budget numbers when they change, and keep an empty `## [Unreleased]` section at the top.
+- [ ] `CHANGELOG.md`: move `## [Unreleased]` entries into `## [X.Y.Z] - YYYY-MM-DD` (including `### Deprecated` / `### Removed` / `### Security` as applicable), add any missing PR summaries since the previous tag, credit community hardware verification contributors under `### Hardware Verification`, publish updated `make bench` performance budget numbers when they change, and keep an empty `## [Unreleased]` section at the top.
 - [ ] `docs/audit/2026-11.md`: update finding statuses and release versions for any hardening tasks shipped in `vX.Y.Z`.
 
 Verify everything matches before committing:
@@ -90,11 +90,33 @@ Run locally (and confirm green on GitHub Actions CI for `dev`):
   make uninstall DESTDIR=/tmp/everlive-stage PREFIX=/usr
   rm -rf /tmp/everlive-stage
   ```
+- [ ] **Host diagnostics (`everlive-ctl doctor`):**
+  ```bash
+  ./tools/libeverlive-core/everlive-ctl doctor
+  ```
+  Confirm `0 error(s)` on a configured test machine.
+- [ ] **Hardware smoke check (available cards):**
+  - Launch `./play.sh` (or `sudo make install && everlive`), verify video lock, audio playback/tap, passthrough, and optional recording/framegen.
+  - If suspend/resume or service changes landed in this release, verify `systemctl --user status everlive.service` / resume recovery.
 - [ ] **Multi-distro container install (`distro-matrix` CI job):**
   Confirm the `distro-matrix` workflow in `.github/workflows/ci.yml` is green across all three containers (`archlinux:base-devel`, `ubuntu:24.04`, `fedora:latest`), verifying:
   - `DESTDIR` staged `./install.sh --non-interactive --no-deps --no-loopback --prefix=/usr` matches `make install`
   - `everlive-ctl doctor --json` reports zero unexpected failures
   - `./install.sh --dry-run` and live container `./install.sh` + `./uninstall.sh` leave zero leftover files.
+- [ ] **Community hardware verification bundle:**
+  ```bash
+  python3 tools/qa/run.py --card auto --record --audio --json qa-report.json
+  ```
+  Follow [`docs/T2-VERIFICATION.md`](T2-VERIFICATION.md). Expected: the terminal
+  summary ends with `overall_status: pass`, `qa-output/logs/doctor.json`
+  contains `"errors": 0`, and `ffprobe` reports a video stream (plus audio when
+  `--audio` was used) with a non-zero duration. Attach `qa-output/qa-report.json`
+  and the `qa-output/logs/` bundle to the GitHub Release assets (or the release
+  QA issue), then update the matching rows in [`docs/QA-MATRIX.md`](QA-MATRIX.md)
+  and credit contributors in [`CHANGELOG.md`](../CHANGELOG.md). Use
+  `--card gc553g2` for the USB card and `--inputs 1,2` for GC570D dual-input;
+  add `--suspend` / `--unplug` only when those destructive paths were explicitly
+  exercised.
 
 ---
 

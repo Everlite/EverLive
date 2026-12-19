@@ -1,0 +1,119 @@
+name: T2 Hardware Verification
+description: Submit a T2 hardware-in-the-loop QA report (qa-report.json + logs) to update docs/QA-MATRIX.md
+title: "[QA-T2] "
+labels:
+  - qa
+  - hardware
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use this template to submit a Tier **T2** hardware verification result
+        from [`tools/qa/run.py`](../../tools/qa/run.py).
+        See [`docs/T2-VERIFICATION.md`](../../docs/T2-VERIFICATION.md) for
+        per-card commands, expected output, and bundling instructions.
+
+        Default command:
+        ```bash
+        python3 tools/qa/run.py --card auto --record --audio --json qa-report.json
+        ```
+        Outputs are written to `qa-output/qa-report.json` and `qa-output/logs/`.
+        Accepted reports are recorded in [`docs/QA-MATRIX.md`](../../docs/QA-MATRIX.md)
+        and credited in [`CHANGELOG.md`](../../CHANGELOG.md).
+
+  - type: dropdown
+    id: card
+    attributes:
+      label: Capture Card
+      options:
+        - GC573 (AVerMedia Live Gamer 4K)
+        - GC570D (AVerMedia Live Gamer DUO)
+        - HWS UHD (ACASIS VS2583 / AVMatrix VC12-4K)
+        - GC553G2 (AVerMedia Live Gamer ULTRA 2.1)
+        - Multi-card / Other
+    validations:
+      required: true
+
+  - type: input
+    id: features
+    attributes:
+      label: Matrix Feature Row(s) Verified
+      description: List the matching Feature row(s) from docs/QA-MATRIX.md.
+      placeholder: "e.g. Video capture (1440p60, 1440p120, 4K60), S3 suspend/resume recovery"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: result
+    attributes:
+      label: Verification Result
+      options:
+        - Pass
+        - Fail
+    validations:
+      required: true
+
+  - type: input
+    id: date
+    attributes:
+      label: Test Date (YYYY-MM-DD)
+      placeholder: "2026-12-19"
+    validations:
+      required: true
+
+  - type: input
+    id: environment
+    attributes:
+      label: Host & Source Environment
+      description: Distro, kernel (`uname -r`), desktop session, and source device/mode/audio.
+      placeholder: "e.g. CachyOS, 7.3.9, KDE Plasma 6 Wayland, PS5 1440p120 HDR10 + LPCM 2.0"
+    validations:
+      required: true
+
+  - type: input
+    id: command
+    attributes:
+      label: Exact QA Command Run
+      placeholder: "python3 tools/qa/run.py --card auto --record --audio --json qa-report.json"
+    validations:
+      required: true
+
+  - type: textarea
+    id: summary
+    attributes:
+      label: Terminal Summary Output
+      description: Paste the terminal table and `overall_status` line printed by `tools/qa/run.py`.
+      render: text
+    validations:
+      required: true
+
+  - type: textarea
+    id: attachments
+    attributes:
+      label: Attached `qa-report.json` + `qa-output/logs/` Bundle
+      description: |
+        Drag and drop `qa-output/qa-report.json` and your `qa-output/logs/`
+        archive (`qa-bundle-<card>-YYYY-MM-DD.tar.gz`) here, or paste
+        `qa-report.json` and `qa-output/logs/doctor.json`.
+    validations:
+      required: true
+
+  - type: textarea
+    id: notes
+    attributes:
+      label: Hardware Observations / Notes
+      description: Optional notes on EDID, HDR, audio routing, suspend/resume, or failure details.
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Verification Checklist
+      options:
+        - label: I ran this verification on physical capture hardware with a live source.
+          required: true
+        - label: I attached `qa-output/qa-report.json` and the `qa-output/logs/` bundle (or pasted `qa-report.json` + `doctor.json`).
+          required: true
+        - label: Clean-room confirmation — no proprietary firmware dumps or vendor SDK headers are attached.
+          required: true
+        - label: Credit my GitHub `@handle` in `docs/QA-MATRIX.md` and `CHANGELOG.md`.
+          required: false

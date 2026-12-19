@@ -132,3 +132,13 @@ We especially welcome [`tools/qa/run.py`](tools/qa/run.py) reports for:
 - **Consoles:** PlayStation 5 (1440p120, HDR, Bitstream audio), Nintendo Switch, Xbox Series X/S, Steam Deck dock.
 - **Hardware variants:** GC573, GC570D, HWS UHD, GC553G2, and AVerMedia Live Gamer BOLT (GC555) over Thunderbolt.
 - **Compositors & Environments:** KDE Plasma 6 (Wayland), GNOME 47/48 (Wayland), Hyprland, Sway, X11.
+
+### Submit a T2 Hardware Verification Report
+
+You can verify any supported card on your machine without opening a code PR:
+follow [`docs/T2-VERIFICATION.md`](docs/T2-VERIFICATION.md) to run
+`tools/qa/run.py` and submit the resulting `qa-output/qa-report.json` and
+`qa-output/logs/` bundle via the
+[T2 Hardware Verification issue template](.github/ISSUE_TEMPLATE/t2-verification.yml).
+Verified results are recorded in [`docs/QA-MATRIX.md`](docs/QA-MATRIX.md) and
+credited under `### Hardware Verification` in [`CHANGELOG.md`](CHANGELOG.md).

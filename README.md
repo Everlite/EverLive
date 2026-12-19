@@ -11,7 +11,7 @@
 
 **EverLive** is an open-source Linux console gaming suite and userspace capture driver (Wayland & X11). PCIe capture cards run in Ring 3 via the in-tree Linux `vfio-pci` subsystem (no out-of-tree kernel modules or DKMS required), while supported USB cards use standard `uvcvideo` plus USB/HID controls.
 
-> **Quick Navigation:** [Quickstart](#quickstart) · [Supported Hardware](#supported-hardware) · [Install & IOMMU](docs/INSTALL.md) · [Controls & Hotkeys](docs/CONTROLS.md) · [OBS & Webcam](docs/OBS.md) · [Frame Gen (LSFG-VK)](docs/FRAMEGEN.md) · [Architecture](docs/ARCHITECTURE.md) · [Troubleshooting](docs/TROUBLESHOOTING.md)
+> **Quick Navigation:** [Quickstart](#quickstart) · [Supported Hardware](#supported-hardware) · [QA Matrix](docs/QA-MATRIX.md) · [Install & IOMMU](docs/INSTALL.md) · [Controls & Hotkeys](docs/CONTROLS.md) · [OBS & Webcam](docs/OBS.md) · [Frame Gen (LSFG-VK)](docs/FRAMEGEN.md) · [Architecture](docs/ARCHITECTURE.md) · [Troubleshooting](docs/TROUBLESHOOTING.md)
 
 ![EverLive v2 Console Hub — GC573 1440p with LSFG-VK 4x Frame Generation, Telemetry Deck, and Performance OSD](docs/everlive_v2_hub_preview.png)
 *EverLive v2 Console Hub running GC573 (`2560×1440p` with HDR→SDR tonemapping, `LSFG-VK 4×` 30p dedup → `120 FPS`, live Telemetry Deck, and on-screen OSD).*
@@ -69,7 +69,7 @@ sudo ./install.sh --no-loopback --with-preload
 | **Frame Generation (LSFG-VK)** | Yes (2×/3×/4×) | No | No | No |
 | **Multiview & Multi-Card (`--all`)** | Yes | Yes | Yes | No |
 
-Details and per-card notes: [`docs/CARDS.md`](docs/CARDS.md).
+Details and per-card notes: [`docs/CARDS.md`](docs/CARDS.md). Hardware verification results and T2 report template: [`docs/QA-MATRIX.md`](docs/QA-MATRIX.md) · [`docs/T2-VERIFICATION.md`](docs/T2-VERIFICATION.md).
 
 ---
 
@@ -80,6 +80,7 @@ Details and per-card notes: [`docs/CARDS.md`](docs/CARDS.md).
 | [`docs/INSTALL.md`](docs/INSTALL.md) | Installer options, module-free setup, build/test commands, Arch packaging, IOMMU & AM5 setup, uninstall |
 | [`docs/CARDS.md`](docs/CARDS.md) | Per-card capabilities, verification status, custom EDID rules, multi-card & `play.sh --all` |
 | [`docs/QA-MATRIX.md`](docs/QA-MATRIX.md) | Hardware-in-the-loop QA harness, community verification matrix, report & log bundle |
+| [`docs/T2-VERIFICATION.md`](docs/T2-VERIFICATION.md) | T2 community hardware verification template: exact commands, expected output, and report/log submission |
 | [`docs/CONTROLS.md`](docs/CONTROLS.md) | Hub & engine hotkeys, Quick Navigation bar, Performance Stats HUD |
 | [`docs/OBS.md`](docs/OBS.md) | 4 OBS capture workflows, `LD_PRELOAD` shims, PipeWire audio tap, Webcam Picture-in-Picture |
 | [`docs/FRAMEGEN.md`](docs/FRAMEGEN.md) | Optional LSFG-VK frame generation (2×/3×/4×), 30 FPS dedup, known throughput limits |
@@ -92,7 +93,7 @@ Details and per-card notes: [`docs/CARDS.md`](docs/CARDS.md).
 | [`docs/SECURITY_CHECKLIST.md`](docs/SECURITY_CHECKLIST.md) | PR security review checklist for privileged scripts, IPC, SHM, preload shims, and parsers |
 | [`docs/DEPRECATION.md`](docs/DEPRECATION.md) | Deprecation policy (one minor release with warnings) and active deprecations |
 | [`CHANGELOG.md`](CHANGELOG.md) | Release history and recent changes |
-| [`SECURITY.md`](SECURITY.md) · [`docs/audit/2026-11.md`](docs/audit/2026-11.md) | Security policy, threat model, and 2026-11 audit register |
+| [`SECURITY.md`](SECURITY.md) · [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) · [`docs/audit/2026-11.md`](docs/audit/2026-11.md) | Security policy, threat model, and 2026-11 audit register |
 
 ---
 
@@ -118,6 +119,8 @@ https://github.com/user-attachments/assets/19932c79-5364-4f16-81cf-0187f741129c
 ## Contributing & Hardware Fund
 
 Contributions, register dumps, and new card ports are welcome — see [`CONTRIBUTING.md`](CONTRIBUTING.md), [`docs/HARDWARE_IMPLEMENTATION_GUIDE.md`](docs/HARDWARE_IMPLEMENTATION_GUIDE.md), [`docs/ADDING_A_NEW_CARD.md`](docs/ADDING_A_NEW_CARD.md), and the [Discord community](https://discord.com/invite/D2XFhkPMmc).
+
+To verify a capture card on your hardware, follow the [T2 Hardware Verification template](docs/T2-VERIFICATION.md) or submit a [T2 Verification issue](.github/ISSUE_TEMPLATE/t2-verification.yml) with `qa-output/qa-report.json` and `qa-output/logs/`. Accepted reports are recorded in [`docs/QA-MATRIX.md`](docs/QA-MATRIX.md) and credited in [`CHANGELOG.md`](CHANGELOG.md); tracked security and reliability items live in the [Hardening & Audit Register (`plan/hardening`)](https://github.com/Everlite/EverLive/issues?q=label%3Aplan%2Fhardening).
 
 **EverLive** is an independent, non-commercial open-source project. All [GitHub Sponsors](https://github.com/sponsors/Everlite) funds are used exclusively to acquire second-hand capture cards for clean-room Linux driver development (current targets: **AVerMedia GC575** and **Elgato 4K60 Pro / Cam Link Pro**).
 
