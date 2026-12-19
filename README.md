@@ -84,8 +84,12 @@ Details and per-card notes: [`docs/CARDS.md`](docs/CARDS.md).
 | [`docs/OBS.md`](docs/OBS.md) | 4 OBS capture workflows, `LD_PRELOAD` shims, PipeWire audio tap, Webcam Picture-in-Picture |
 | [`docs/FRAMEGEN.md`](docs/FRAMEGEN.md) | Optional LSFG-VK frame generation (2×/3×/4×), 30 FPS dedup, known throughput limits |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Userspace VFIO design, architecture diagram, `libeverlive-core`, handoff, S3 suspend/resume |
+| [`docs/adr/`](docs/adr/README.md) | Architecture Decision Records (frame-store ABI, card manifests, IPC auth, memlock, loopback) |
 | [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) | Known limitations, AM5/IOMMU error `-22`, stale `/dev/shm` cleanup, HDMI 2.0 auto-EQ |
 | [`docs/ADDING_A_NEW_CARD.md`](docs/ADDING_A_NEW_CARD.md) | Contributor guide for adding new capture card engines |
+| [`docs/RELEASE.md`](docs/RELEASE.md) | Release checklist, T1/T2 QA gates, signed tags, and post-release updates |
+| [`docs/SECURITY_CHECKLIST.md`](docs/SECURITY_CHECKLIST.md) | PR security review checklist for privileged scripts, IPC, SHM, preload shims, and parsers |
+| [`docs/DEPRECATION.md`](docs/DEPRECATION.md) | Deprecation policy (one minor release with warnings) and active deprecations |
 | [`CHANGELOG.md`](CHANGELOG.md) | Release history and recent changes |
 
 ---

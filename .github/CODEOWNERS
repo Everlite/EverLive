@@ -1,0 +1,52 @@
+# EverLive CODEOWNERS
+#
+# Ownership rules for security-sensitive scripts, packaging, core ABI, and
+# governance documentation.  All rules currently route to @Everlite (the
+# repository owner).  To add a co-maintainer, grant them write access on
+# Everlite/EverLive and append their @handle to the relevant section(s).
+
+# ---------------------------------------------------------------------------
+# Privileged scripts, bind/sleep/setcap helpers & installer entrypoints
+# ---------------------------------------------------------------------------
+/packaging/libexec/                      @Everlite
+/install.sh                              @Everlite
+/install-experimental.sh                 @Everlite
+/uninstall.sh                            @Everlite
+/tools/opengc573-userd/vfio_pci_bind.sh  @Everlite
+/tools/opengc570d-userd/gc570d-vfio-bind.sh @Everlite
+/tools/opengc570d-userd/gc570d-sleep.sh  @Everlite
+/tools/openhws-userd/hws-vfio-bind.sh    @Everlite
+
+# ---------------------------------------------------------------------------
+# Packaging, system rules, build & release tooling
+# ---------------------------------------------------------------------------
+/packaging/                              @Everlite
+/Makefile                                @Everlite
+/VERSION                                 @Everlite
+/tools/release.sh                        @Everlite
+/tools/check_version_sync.py             @Everlite
+/tools/check_tree_hygiene.py             @Everlite
+/.github/                                @Everlite
+
+# ---------------------------------------------------------------------------
+# Core ABI, card manifests, IPC, SHM, preload shims & Vulkan pacer
+# ---------------------------------------------------------------------------
+/tools/libeverlive-core/                 @Everlite
+/tools/libeverlive-core/abi/             @Everlite
+/tools/check_abi.py                      @Everlite
+/data/cards/                             @Everlite
+/tools/cards/                            @Everlite
+/tools/opengc573-userd/src/gc573-v4l2.c  @Everlite
+/tools/opengc573-userd/src/everlive_vk_pacer.c @Everlite
+/tools/opengc570d-userd/src/gc570d-v4l2.c @Everlite
+/tools/openhws-userd/src/hwsuhd-v4l2.c   @Everlite
+/tools/everlive-cam/                     @Everlite
+
+# ---------------------------------------------------------------------------
+# Documentation & governance
+# ---------------------------------------------------------------------------
+/docs/                                   @Everlite
+/README.md                               @Everlite
+/CHANGELOG.md                            @Everlite
+/CONTRIBUTING.md                         @Everlite
+/SECURITY.md                             @Everlite
