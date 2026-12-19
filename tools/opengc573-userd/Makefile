@@ -62,9 +62,20 @@ STREAM_OBJS := \
 	src/gc573_camera.o \
 	src/gc573_user_framegen.o
 
+STREAMER_OBJS := \
+	src/gc573_streamer_capture.o \
+	src/gc573_streamer_output.o \
+	src/gc573_streamer_audio.o \
+	src/gc573_streamer_osd.o \
+	src/gc573_streamer_sdl.o \
+	src/gc573_streamer_ipc.o \
+	src/gc573_streamer_framegen.o \
+	src/gc573_streamer_led.o
+
 ENTRY_OBJS := \
 	src/gc573_user_probe.o \
 	src/gc573_user_streamer.o \
+	$(STREAMER_OBJS) \
 	src/everlive_userd.o \
 	src/gc573_user_diag.o
 
@@ -76,7 +87,7 @@ all: $(TARGETS)
 gc573_user_probe: src/gc573_user_probe.o $(HW_OBJS) $(CORE_LIB)
 	$(CC) $(BASE_CFLAGS) -o $@ $^ $(LDFLAGS)
 
-gc573_user_streamer: src/gc573_user_streamer.o $(HW_OBJS) $(STREAM_OBJS) $(OSD_OBJ) $(AUDIO_TAP_OBJ) $(CORE_LIB)
+gc573_user_streamer: src/gc573_user_streamer.o $(STREAMER_OBJS) $(HW_OBJS) $(STREAM_OBJS) $(OSD_OBJ) $(AUDIO_TAP_OBJ) $(CORE_LIB)
 	$(CC) $(BASE_CFLAGS) -o $@ $^ $(LDFLAGS) $(SDL_LIBS) $(SDL_TTF_LIBS) $(X11_LIBS) $(AV_LIBS) $(PW_LIBS) -lm -ldl
 
 everlive_userd: src/everlive_userd.o $(HW_OBJS) $(CORE_LIB)
@@ -117,8 +128,8 @@ $(HW_OBJS) src/gc573_user_probe.o src/gc573_user_diag.o src/everlive_userd.o: \
 $(STREAM_OBJS): src/%.o: src/%.c
 	$(CC) $(BASE_CFLAGS) $(AV_CFLAGS) $(PW_CFLAGS) $(DEPFLAGS) -c -o $@ $<
 
-# Only the SDL2 renderer needs SDL headers.
-src/gc573_user_streamer.o: src/gc573_user_streamer.c
+# Only the SDL2 renderer/streamer modules need SDL headers.
+src/gc573_user_streamer.o $(STREAMER_OBJS): src/%.o: src/%.c
 	$(CC) $(BASE_CFLAGS) $(SDL_CFLAGS) $(SDL_TTF_CFLAGS) $(X11_CFLAGS) $(AV_CFLAGS) $(PW_CFLAGS) $(DEPFLAGS) -c -o $@ $<
 
 $(OSD_OBJ): $(OSD_DIR)/everlive_osd.c $(OSD_DIR)/everlive_osd.h \

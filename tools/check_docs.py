@@ -123,7 +123,7 @@ REMOVED_PATH_SKIP_FILES = {
 }
 
 PYTHON_GERMAN_ALIAS_ALLOWLIST = {
-    "tools/everlive/everlive_viewer.py": {"grün", "türkis", "weiß"},
+    "tools/everlive/viewer_audio.py": {"grün", "türkis", "weiß"},
 }
 
 FENCE_OPEN_RE = re.compile(r"^\s*(`{3,}|~{3,})(.*)$")
