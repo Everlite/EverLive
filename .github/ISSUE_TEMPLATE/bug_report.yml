@@ -1,0 +1,98 @@
+name: Bug report
+description: Report a reproducible bug in EverLive (capture engine, Console Hub, audio, V4L2, or packaging)
+title: "[BUG] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please complete the fields below in English. If you are reporting a **security vulnerability**, do **not** open a public issue — use [GitHub Private Vulnerability Reporting](https://github.com/Everlite/EverLive/security/advisories/new) instead.
+
+  - type: textarea
+    id: description
+    attributes:
+      label: Describe the bug
+      description: A clear and concise description of what went wrong.
+    validations:
+      required: true
+
+  - type: dropdown
+    id: card
+    attributes:
+      label: Capture Card / Component
+      options:
+        - AVerMedia Live Gamer 4K (GC573 / GC555)
+        - AVerMedia Live Gamer DUO (GC570D)
+        - HWS UHD (ACASIS VS2583 / AVMatrix VC12-4K)
+        - AVerMedia Live Gamer ULTRA 2.1 (GC553G2)
+        - Multi-card setup
+        - Console Hub / Packaging / Other
+    validations:
+      required: true
+
+  - type: input
+    id: os_kernel
+    attributes:
+      label: OS / Distribution & Kernel
+      description: Output of `uname -r` and your Linux distribution.
+      placeholder: "e.g. Arch Linux / 6.12.6-arch1-1"
+    validations:
+      required: true
+
+  - type: input
+    id: desktop
+    attributes:
+      label: Desktop Environment & Session
+      placeholder: "e.g. KDE Plasma 6 (Wayland), GNOME 47 (X11), Headless"
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: EverLive Version / Commit
+      description: Output of `everlive --version` or `git rev-parse --short HEAD`.
+      placeholder: "e.g. 2.1.0 (or commit abc1234)"
+    validations:
+      required: true
+
+  - type: input
+    id: source_signal
+    attributes:
+      label: Source Device & HDMI Mode
+      placeholder: "e.g. PS5 at 1440p120 HDR, RetroTINK-4K at 1080p60"
+
+  - type: textarea
+    id: doctor_output
+    attributes:
+      label: "`everlive-ctl doctor --verbose` Output"
+      description: Run `everlive-ctl doctor --verbose` (or `./tools/libeverlive-core/everlive-ctl doctor --verbose` from a checkout) and paste the full output.
+      render: shell
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Engine / Hub / Service Logs
+      description: Output of `./play.sh --cli` or `journalctl --user -u everlive.service -n 100 --no-pager`.
+      render: shell
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. ...
+        2. ...
+        3. ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected vs. Actual Behavior
+      description: Describe what you expected to happen and what actually happened.
+    validations:
+      required: true

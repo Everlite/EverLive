@@ -1,6 +1,8 @@
 <!-- SPDX-License-Identifier: GPL-2.0-only -->
 # Adding a New Capture Card to EverLive
 
+> **Authoritative Reference:** For the current card manifest schema (`data/cards/*.json` + `tools/cards/gen.py`), `libeverlive-core` APIs (`everlive_vfio`, `everlive_ipc_server`, `everlive_audio_tap`, `everlive_framestore`), node allocations, HIL QA checklist, and security review gates, see [`docs/HARDWARE_IMPLEMENTATION_GUIDE.md`](HARDWARE_IMPLEMENTATION_GUIDE.md). Use this document as supplemental reverse-engineering context.
+
 This guide documents the contributor workflow for adding support for new capture hardware to EverLive. It covers the complete architecture from hardware reverse-engineering and core library registration down to userspace DMA streaming, JSON-RPC 2.0 control, packaging, and unit testing.
 
 > **Contribution Path for Hardware Explorers**:

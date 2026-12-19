@@ -85,10 +85,26 @@ Details and per-card notes: [`docs/CARDS.md`](docs/CARDS.md). Hardware verificat
 | [`docs/OBS.md`](docs/OBS.md) | 4 OBS capture workflows, `LD_PRELOAD` shims, PipeWire audio tap, Webcam Picture-in-Picture |
 | [`docs/FRAMEGEN.md`](docs/FRAMEGEN.md) | Optional LSFG-VK frame generation (2×/3×/4×), 30 FPS dedup, known throughput limits |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Userspace VFIO design, architecture diagram, `libeverlive-core`, handoff, S3 suspend/resume |
+| [`docs/adr/`](docs/adr/README.md) | Architecture Decision Records (frame-store ABI, card manifests, IPC auth, memlock, loopback) |
 | [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) | Known limitations, AM5/IOMMU error `-22`, stale `/dev/shm` cleanup, HDMI 2.0 auto-EQ |
-| [`docs/ADDING_A_NEW_CARD.md`](docs/ADDING_A_NEW_CARD.md) | Contributor guide for adding new capture card engines |
+| [`docs/HARDWARE_IMPLEMENTATION_GUIDE.md`](docs/HARDWARE_IMPLEMENTATION_GUIDE.md) | Authoritative contributor guide for adding capture cards (manifests, `libeverlive-core`, VFIO, IPC, HIL QA, security) |
+| [`docs/ADDING_A_NEW_CARD.md`](docs/ADDING_A_NEW_CARD.md) | Supplemental reverse-engineering notes for new capture card engines |
+| [`docs/RELEASE.md`](docs/RELEASE.md) | Release checklist, T1/T2 QA gates, signed tags, and post-release updates |
+| [`docs/SECURITY_CHECKLIST.md`](docs/SECURITY_CHECKLIST.md) | PR security review checklist for privileged scripts, IPC, SHM, preload shims, and parsers |
+| [`docs/DEPRECATION.md`](docs/DEPRECATION.md) | Deprecation policy (one minor release with warnings) and active deprecations |
 | [`CHANGELOG.md`](CHANGELOG.md) | Release history and recent changes |
-| [`SECURITY.md`](SECURITY.md) · [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) · [Hardening Register](https://github.com/Everlite/EverLive/issues?q=label%3Aplan%2Fhardening) | Security policy, threat model, and tracked hardening & audit register |
+| [`SECURITY.md`](SECURITY.md) · [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) · [`docs/audit/2026-11.md`](docs/audit/2026-11.md) | Security policy, threat model, and 2026-11 audit register |
+
+---
+
+## Security & 2026-11 Audit Response
+
+In November 2026, EverLive underwent a security and reliability review. Every itemised finding is tracked publicly in [`docs/audit/2026-11.md`](docs/audit/2026-11.md):
+
+- **Confirmed:** Critical and high-severity VFIO permission/memlock gaps, unpinned installer/`PKGBUILD` supply-chain downloads, display-audio shell execution, tracked binary-patching scripts, framestore seqlock and VFIO teardown bugs, Hub `QImage`/signal lifetime issues, and display-engine `poll`/V4L2 bugs—plus two maintainer-identified trust boundaries (checkout-relative `pkexec` helpers and over-broad VFIO `uaccess` udev rules) and CI/architecture/packaging/UX/docs debt.
+- **Fixed and when:** All `P0` security and `P1` critical/high reliability fixes plus core sanitizer instrumentation shipped in **`v2.0.2`** (2026-11-27); `everlive-ctl doctor`, suspend/resume parity, static analysis (`make lint`), fuzzing, and the QA HIL harness shipped in **`v2.0.3`** (2026-12-01); shared `libeverlive-core` extraction, unified `everlive-vfio-bind`, per-card handoff, ELF/ABI hardening, and card manifests shipped in **`v2.1.0`** (2026-12-09); packaging, capability UI, accessibility, shortcuts, async Hub, OBS Integrations, and performance budgets are merged on **`dev`** (targeting `2.2.0`/`2.3.0`).
+- **Stale or corrected:** The `iommu_group=0` VFIO claim was stale (`Closed`); the report's claim of bundled `CONTRIBUTING.md`/`HARDWARE_IMPLEMENTATION_GUIDE.md` was inaccurate (tracked under `#139`); display-audio shell injection ran as the invoking user (not root) and VFIO `0666` remained IOMMU-bounded (both still fixed as `Critical` in `v2.0.2`); and the "183 refs / 9 files" count was overstated. Unitemised counts from the headline "111 findings" are superseded by the register.
+- **Reporting new issues:** Report security vulnerabilities privately via [`SECURITY.md`](SECURITY.md) / [GitHub Private Vulnerability Reporting](https://github.com/Everlite/EverLive/security/advisories/new). Report bugs via [GitHub Issues](https://github.com/Everlite/EverLive/issues) with `everlive-ctl doctor` output.
 
 ---
 
@@ -102,7 +118,7 @@ https://github.com/user-attachments/assets/19932c79-5364-4f16-81cf-0187f741129c
 
 ## Contributing & Hardware Fund
 
-Contributions, register dumps, and new card ports are welcome — see [`CONTRIBUTING.md`](CONTRIBUTING.md), [`docs/ADDING_A_NEW_CARD.md`](docs/ADDING_A_NEW_CARD.md), and the [Discord community](https://discord.com/invite/D2XFhkPMmc).
+Contributions, register dumps, and new card ports are welcome — see [`CONTRIBUTING.md`](CONTRIBUTING.md), [`docs/HARDWARE_IMPLEMENTATION_GUIDE.md`](docs/HARDWARE_IMPLEMENTATION_GUIDE.md), [`docs/ADDING_A_NEW_CARD.md`](docs/ADDING_A_NEW_CARD.md), and the [Discord community](https://discord.com/invite/D2XFhkPMmc).
 
 To verify a capture card on your hardware, follow the [T2 Hardware Verification template](docs/T2-VERIFICATION.md) or submit a [T2 Verification issue](.github/ISSUE_TEMPLATE/t2-verification.yml) with `qa-output/qa-report.json` and `qa-output/logs/`. Accepted reports are recorded in [`docs/QA-MATRIX.md`](docs/QA-MATRIX.md) and credited in [`CHANGELOG.md`](CHANGELOG.md); tracked security and reliability items live in the [Hardening & Audit Register (`plan/hardening`)](https://github.com/Everlite/EverLive/issues?q=label%3Aplan%2Fhardening).
 

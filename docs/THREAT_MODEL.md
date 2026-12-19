@@ -58,5 +58,8 @@ This document defines the security assets, threat actors, trust boundaries, and 
 
 ## 4. Related Documents
 - [Security Policy](../SECURITY.md)
+- [PR Security Review Checklist](SECURITY_CHECKLIST.md)
+- [Architecture Decision Records (`docs/adr/`)](adr/README.md)
+- [2026-11 Audit Register](audit/2026-11.md)
 - [Contributing & Security Invariants](../CONTRIBUTING.md)
 - [2026-11 Security Hardening Tracker (`plan/hardening`)](https://github.com/Everlite/EverLive/issues?q=label%3Aplan%2Fhardening)
