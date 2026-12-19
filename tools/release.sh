@@ -88,13 +88,17 @@ git archive --format=tar.gz --prefix="everlive-${VERSION}/" HEAD -o "${TARBALL}"
 cat "${SUMS_FILE}"
 
 echo "[4/6] Audit & QA register status summary:"
-for doc in docs/THREAT_MODEL.md docs/QA-MATRIX.md docs/RELEASE.md; do
+for doc in docs/THREAT_MODEL.md docs/audit/2026-11.md docs/QA-MATRIX.md docs/RELEASE.md; do
     if [ -f "${doc}" ]; then
         printf '  [OK] %s\n' "${doc}"
     else
         printf '  [MISSING] %s\n' "${doc}"
     fi
 done
+if [ -f docs/audit/2026-11.md ]; then
+    audit_open_count="$(grep -cE '\| (Open|In Progress) \|$' docs/audit/2026-11.md || true)"
+    printf '  Audit 2026-11 Open/In Progress entries: %s\n' "${audit_open_count}"
+fi
 if [ -f docs/QA-MATRIX.md ]; then
     pass_count="$(grep -c 'PASS' docs/QA-MATRIX.md || true)"
     printf '  QA-MATRIX PASS entries: %s\n' "${pass_count}"

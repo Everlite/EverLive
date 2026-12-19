@@ -87,6 +87,18 @@ Details and per-card notes: [`docs/CARDS.md`](docs/CARDS.md).
 | [`docs/TROUBLESHOOTING.md`](docs/TROUBLESHOOTING.md) | Known limitations, AM5/IOMMU error `-22`, stale `/dev/shm` cleanup, HDMI 2.0 auto-EQ |
 | [`docs/ADDING_A_NEW_CARD.md`](docs/ADDING_A_NEW_CARD.md) | Contributor guide for adding new capture card engines |
 | [`CHANGELOG.md`](CHANGELOG.md) | Release history and recent changes |
+| [`SECURITY.md`](SECURITY.md) · [`docs/audit/2026-11.md`](docs/audit/2026-11.md) | Security policy, threat model, and 2026-11 audit register |
+
+---
+
+## Security & 2026-11 Audit Response
+
+In November 2026, EverLive underwent a security and reliability review. Every itemised finding is tracked publicly in [`docs/audit/2026-11.md`](docs/audit/2026-11.md):
+
+- **Confirmed:** Critical and high-severity VFIO permission/memlock gaps, unpinned installer/`PKGBUILD` supply-chain downloads, display-audio shell execution, tracked binary-patching scripts, framestore seqlock and VFIO teardown bugs, Hub `QImage`/signal lifetime issues, and display-engine `poll`/V4L2 bugs—plus two maintainer-identified trust boundaries (checkout-relative `pkexec` helpers and over-broad VFIO `uaccess` udev rules) and CI/architecture/packaging/UX/docs debt.
+- **Fixed and when:** All `P0` security and `P1` critical/high reliability fixes plus core sanitizer instrumentation shipped in **`v2.0.2`** (2026-11-27); `everlive-ctl doctor`, suspend/resume parity, static analysis (`make lint`), fuzzing, and the QA HIL harness shipped in **`v2.0.3`** (2026-12-01); shared `libeverlive-core` extraction, unified `everlive-vfio-bind`, per-card handoff, ELF/ABI hardening, and card manifests shipped in **`v2.1.0`** (2026-12-09); packaging, capability UI, accessibility, shortcuts, async Hub, OBS Integrations, and performance budgets are merged on **`dev`** (targeting `2.2.0`/`2.3.0`).
+- **Stale or corrected:** The `iommu_group=0` VFIO claim was stale (`Closed`); the report's claim of bundled `CONTRIBUTING.md`/`HARDWARE_IMPLEMENTATION_GUIDE.md` was inaccurate (tracked under `#139`); display-audio shell injection ran as the invoking user (not root) and VFIO `0666` remained IOMMU-bounded (both still fixed as `Critical` in `v2.0.2`); and the "183 refs / 9 files" count was overstated. Unitemised counts from the headline "111 findings" are superseded by the register.
+- **Reporting new issues:** Report security vulnerabilities privately via [`SECURITY.md`](SECURITY.md) / [GitHub Private Vulnerability Reporting](https://github.com/Everlite/EverLive/security/advisories/new). Report bugs via [GitHub Issues](https://github.com/Everlite/EverLive/issues) with `everlive-ctl doctor` output.
 
 ---
 

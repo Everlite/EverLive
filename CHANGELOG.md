@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Documentation & Governance
+- **2026-11 Audit Register & Public Response (`P7-1`, `#137`):**
+  - Published [`docs/audit/2026-11.md`](docs/audit/2026-11.md) using the Step 0 schema (67 rows covering all 61 tracked `plan/hardening` issues `#83`–`#143` plus stale, framing-corrected, and unitemised claims, with 0 confirmed Critical/High items lacking an owner and release) and linked it from [`SECURITY.md`](SECURITY.md), [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md), [`README.md`](README.md), [`docs/RELEASE.md`](docs/RELEASE.md), and `tools/release.sh`.
+  - **Public response summary:** Confirmed security, reliability, CI, architecture, packaging, UX, and docs findings were triaged and tracked; all `P0` security and `P1` critical/high reliability fixes shipped in **`v2.0.2`** (2026-11-27), `doctor`/suspend-resume/lint/fuzzing/QA harness shipped in **`v2.0.3`** (2026-12-01), core consolidation/unified bind/card manifests shipped in **`v2.1.0`** (2026-12-09), and packaging/capability UI/UX/performance items are merged on **`dev`** (targeting `2.2.0`/`2.3.0`). Stale (`iommu_group=0`, bundled guide claim) and framing-corrected items (user-level display audio injection, IOMMU-bounded VFIO `0666`, overstated ref count) are documented in the register. Report new vulnerabilities privately via [`SECURITY.md`](SECURITY.md) and bugs via GitHub Issues with `everlive-ctl doctor`.
+
 ### Performance
 - **Console Hub performance budgets & watchdog benchmark (`P6-7`, `#136`):**
   - Defined explicit T1 budgets in `everlive_viewer.py` (`PERF_BUDGETS`): warm app start `< 2000 ms`, main-thread status poll `< 20 ms`, recording start after probe cache `< 300 ms`, and `0` dropped frames (`< 16.67 ms` per step at 60 Hz) during slider drags.
