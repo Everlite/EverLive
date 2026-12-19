@@ -455,7 +455,7 @@ static int audio_capture(char *const argv[], char **out, size_t *out_len,
         close(fds[0]);
         free(buf);
         if (label)
-            fprintf(stderr, "[Audio] %s konnte nicht gestartet werden: %s\n",
+            fprintf(stderr, "[Audio] Failed to start %s: %s\n",
                     label, strerror(rc));
         return -1;
     }
@@ -524,19 +524,19 @@ static int audio_capture(char *const argv[], char **out, size_t *out_len,
 
     if (timed_out) {
         if (label)
-            fprintf(stderr, "[Audio] %s Zeitüberschreitung (%d ms)\n", label, timeout_ms);
+            fprintf(stderr, "[Audio] %s timed out (%d ms)\n", label, timeout_ms);
         free(buf);
         return -2;
     }
     if (overflow) {
         if (label)
-            fprintf(stderr, "[Audio] %s Ausgabe überschreitet %zu Bytes\n", label, max_out);
+            fprintf(stderr, "[Audio] %s output exceeded %zu bytes\n", label, max_out);
         free(buf);
         return -3;
     }
     if (!WIFEXITED(child_status)) {
         if (label)
-            fprintf(stderr, "[Audio] %s wurde abnormal beendet\n", label);
+            fprintf(stderr, "[Audio] %s terminated abnormally\n", label);
         free(buf);
         return -1;
     }
@@ -544,7 +544,7 @@ static int audio_capture(char *const argv[], char **out, size_t *out_len,
     rc = WEXITSTATUS(child_status);
     if (rc != 0) {
         if (label)
-            fprintf(stderr, "[Audio] %s fehlgeschlagen (Status %d)\n", label, rc);
+            fprintf(stderr, "[Audio] %s failed (status %d)\n", label, rc);
         free(buf);
         return rc;
     }
@@ -564,7 +564,7 @@ static int audio_run(char *const argv[], int timeout_ms, const char *label)
 
     if (rc != 0) {
         if (audio_debug_enabled())
-            fprintf(stderr, "[Audio] %s konnte nicht gestartet werden: %s\n",
+            fprintf(stderr, "[Audio] Failed to start %s: %s\n",
                     label, strerror(rc));
         return -1;
     }
@@ -573,7 +573,7 @@ static int audio_run(char *const argv[], int timeout_ms, const char *label)
         return -1;
     if (timed_out) {
         if (label && audio_debug_enabled())
-            fprintf(stderr, "[Audio] %s Zeitüberschreitung (%d ms)\n", label, timeout_ms);
+            fprintf(stderr, "[Audio] %s timed out (%d ms)\n", label, timeout_ms);
         return -2;
     }
     if (!WIFEXITED(status))
@@ -638,7 +638,7 @@ static bool audio_probe_fetch(struct audio_graph *graph,
             if (have_override)
                 *have_override = true;
         } else {
-            fprintf(stderr, "[Audio] --pw-node ID %u nicht gefunden, nutze automatische Erkennung\n",
+            fprintf(stderr, "[Audio] --pw-node ID %u not found, using auto-detection\n",
                     g_pw_override_id);
         }
     }
@@ -684,8 +684,8 @@ static bool start_audio_pipeline(const char *adev, const char *target_node)
         pid_t pid = 0;
         int rc;
 
-        printf("[Audio] Starte PipeWire Audio-Pipeline...\n");
-        printf("[Audio] Hinweis: Bitte Konsole auf 2-Kanal Linear PCM (Stereo) einstellen, um Aussetzer/Knacken zu vermeiden.\n");
+        printf("[Audio] Starting PipeWire audio pipeline...\n");
+        printf("[Audio] Note: set console audio to 2-channel Linear PCM (stereo) to avoid dropouts/crackling.\n");
 
         snprintf(input_props, sizeof(input_props),
                  "{ target.object = \"%s\" resample.disable = false application.name = \"EverLive\" application.icon-name = \"everlive\" application.id = \"everlive\" }",
@@ -711,7 +711,7 @@ static bool start_audio_pipeline(const char *adev, const char *target_node)
 
         rc = audio_spawn(argv, -1, -1, true, true, &pid);
         if (rc != 0) {
-            fprintf(stderr, "[Audio] %s konnte nicht gestartet werden: %s\n",
+            fprintf(stderr, "[Audio] Failed to start %s: %s\n",
                     loop_bin, strerror(rc));
             return false;
         }
@@ -752,10 +752,10 @@ static bool start_audio_pipeline(const char *adev, const char *target_node)
                 (char *)"-P", play_props, (char *)"-", NULL
             };
 
-            printf("[Audio] Starte ALSA-Fallback: arecord (%s) -> pw-play\n", dev);
+            printf("[Audio] Starting ALSA fallback: arecord (%s) -> pw-play\n", dev);
 
             if (pipe(fds) < 0) {
-                fprintf(stderr, "[Audio] pipe() fehlgeschlagen: %s\n", strerror(errno));
+                fprintf(stderr, "[Audio] pipe() failed: %s\n", strerror(errno));
                 return false;
             }
             fcntl(fds[0], F_SETFD, FD_CLOEXEC);
@@ -765,7 +765,7 @@ static bool start_audio_pipeline(const char *adev, const char *target_node)
             close(fds[1]);
             if (rc != 0) {
                 close(fds[0]);
-                fprintf(stderr, "[Audio] arecord konnte nicht gestartet werden: %s\n",
+                fprintf(stderr, "[Audio] Failed to start arecord: %s\n",
                         strerror(rc));
                 return false;
             }
@@ -773,7 +773,7 @@ static bool start_audio_pipeline(const char *adev, const char *target_node)
             rc = audio_spawn(play_argv, fds[0], -1, true, false, &play);
             close(fds[0]);
             if (rc != 0) {
-                fprintf(stderr, "[Audio] pw-play konnte nicht gestartet werden: %s\n",
+                fprintf(stderr, "[Audio] Failed to start pw-play: %s\n",
                         strerror(rc));
                 kill(-arec, SIGTERM);
                 kill(arec, SIGTERM);
@@ -875,7 +875,7 @@ static void *audio_supervisor_thread(void *arg)
     }
 
     if (!probed && !have_override)
-        fprintf(stderr, "[Audio] PipeWire-Abfrage fehlgeschlagen, nutze ALSA-Fallback\n");
+        fprintf(stderr, "[Audio] PipeWire query failed, using ALSA fallback\n");
 
     if (have_override)
         target_node = override_name;
@@ -888,9 +888,9 @@ static void *audio_supervisor_thread(void *arg)
         source_node_id = graph.source.id;
 
     if (target_node)
-        printf("[Audio] Native PipeWire Loopback aktiv (Quelle: %s)\n", target_node);
+        printf("[Audio] Native PipeWire loopback active (source: %s)\n", target_node);
     else
-        printf("[Audio] Keine PipeWire-Quelle gefunden, ALSA-Fallback (%s)\n",
+        printf("[Audio] No PipeWire source found, ALSA fallback (%s)\n",
                adev ? adev : "default");
 
     if (graph.have_stream)
@@ -931,7 +931,7 @@ static void *audio_supervisor_thread(void *arg)
             }
 
             if (exited > 0) {
-                printf("[Audio] Audio-Pipeline beendet (PID %d, Status %d), starte neu...\n",
+                printf("[Audio] Audio pipeline exited (PID %d, status %d), restarting...\n",
                        (int)exited, status);
                 /* The exited pid was already reaped; only stop the survivor. */
                 stop_audio_pipeline();
@@ -965,7 +965,7 @@ static void *audio_supervisor_thread(void *arg)
         static int watchdog_counter = 0;
         if (stream_node_id > 0 && (++watchdog_counter % 80 == 0)) {
             if (!audio_stream_alive(stream_node_id)) {
-                printf("[Audio] Stream-Node %u ungültig (Formatwechsel/Trennung), synchronisiere...\n",
+                printf("[Audio] Stream node %u invalid (format change/disconnect), resyncing...\n",
                        stream_node_id);
                 stream_node_id = 0;
                 next_stream_probe = 0;
@@ -983,7 +983,7 @@ static void *audio_supervisor_thread(void *arg)
                     source_node_id = refresh.source.id;
                 if (refresh.have_stream) {
                     stream_node_id = refresh.stream.id;
-                    printf("[Audio] PipeWire Audio-Stream aktiv (Node ID: %u)\n",
+                    printf("[Audio] PipeWire audio stream active (node ID: %u)\n",
                            stream_node_id);
                     RELEASE_STORE(g_audio_dirty, 1);
                     stream_backoff = AUDIO_BACKOFF_MIN_MS;
@@ -1593,8 +1593,8 @@ int main(int argc, char *argv[])
             } else if (audio_validate_node_name(node)) {
                 snprintf(g_pw_override_name, sizeof(g_pw_override_name), "%s", node);
             } else {
-                fprintf(stderr, "[Audio] Ungültiger --pw-node Wert '%s' ignoriert "
-                                "(erlaubt: [A-Za-z0-9._:+-] oder numerische ID)\n", node);
+                fprintf(stderr, "[Audio] Invalid --pw-node value '%s' ignored "
+                                "(allowed: [A-Za-z0-9._:+-] or numeric ID)\n", node);
             }
         }
         else if (!strcmp(argv[i], "--no-audio") || !strcmp(argv[i], "-n"))
@@ -1650,7 +1650,7 @@ int main(int argc, char *argv[])
     if (!vdev)
         vdev = detect_vdev();
     if (!vdev) {
-        fprintf(stderr, "[Error] Kein GC573 V4L2-Gerät gefunden. Bitte prüfen, ob der Treiber geladen ist ('lsmod | grep gc573').\n");
+        fprintf(stderr, "[Error] No GC573 V4L2 device found. Verify that the capture engine or loopback device is active.\n");
         return 1;
     }
     if (!adev)
@@ -1679,7 +1679,7 @@ int main(int argc, char *argv[])
 
     int fd = open(vdev, O_RDWR | O_NONBLOCK);
     if (fd < 0) {
-        fprintf(stderr, "[Error] Konnte V4L2 Gerät '%s' nicht öffnen: %s\n", vdev, strerror(errno));
+        fprintf(stderr, "[Error] Failed to open V4L2 device '%s': %s\n", vdev, strerror(errno));
         return 1;
     }
 
@@ -1705,7 +1705,7 @@ int main(int argc, char *argv[])
         setenv("SDL_VIDEODRIVER", "x11", 1);
     }
     if (SDL_Init(SDL_INIT_VIDEO) < 0) {
-        fprintf(stderr, "[Error] SDL_Init fehlgeschlagen: %s\n", SDL_GetError());
+        fprintf(stderr, "[Error] SDL_Init failed: %s\n", SDL_GetError());
         close(fd);
         return 1;
     }
@@ -1821,7 +1821,7 @@ int main(int argc, char *argv[])
         }
     }
     if (!window) {
-        fprintf(stderr, "[Error] Fenstererstellung fehlgeschlagen: %s\n", SDL_GetError());
+        fprintf(stderr, "[Error] Window creation failed: %s\n", SDL_GetError());
         SDL_Quit();
         close(fd);
         return 1;
@@ -1833,7 +1833,7 @@ int main(int argc, char *argv[])
     }
     SDL_Renderer *renderer = SDL_CreateRenderer(window, -1, rflags);
     if (!renderer) {
-        fprintf(stderr, "[Error] SDL_CreateRenderer fehlgeschlagen: %s\n", SDL_GetError());
+        fprintf(stderr, "[Error] SDL_CreateRenderer failed: %s\n", SDL_GetError());
         SDL_DestroyWindow(window);
         SDL_Quit();
         close(fd);
@@ -2034,11 +2034,11 @@ int main(int argc, char *argv[])
                     g_streamer_mode = !g_streamer_mode;
                     if (g_streamer_mode) {
                         SDL_ShowCursor(SDL_DISABLE);
-                        printf("[*] Streamer Mode (Clean Feed) AKTIVIERT: Overlays und Mauszeiger gesperrt\n");
+                        printf("[*] Streamer Mode (Clean Feed) ENABLED: overlays and cursor hidden\n");
                     } else {
                         g_last_mouse_time = SDL_GetTicks();
                         SDL_ShowCursor(SDL_ENABLE);
-                        printf("[*] Streamer Mode DEAKTIVIERT: Normaler OSD-Modus aktiv\n");
+                        printf("[*] Streamer Mode DISABLED: normal OSD mode active\n");
                     }
                 } else if (ev.key.keysym.sym == SDLK_m) {
                     RELAXED_STORE(g_muted, !RELAXED_LOAD(g_muted));

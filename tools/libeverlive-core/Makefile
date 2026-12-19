@@ -15,7 +15,7 @@ endif
 DEPFLAGS := -MMD -MP
 
 SOVERSION   := 0
-VERSION     := 0.3.0
+VERSION     := 0.4.0
 EVERLIVE_BUILD ?= $(shell git rev-parse --short=7 HEAD 2>/dev/null || echo release)
 CORE_DEFS   := -DEVERLIVE_CORE_VERSION='"$(VERSION)"' -DEVERLIVE_BUILD='"$(EVERLIVE_BUILD)"'
 SONAME      := libeverlive_core.so.$(SOVERSION)

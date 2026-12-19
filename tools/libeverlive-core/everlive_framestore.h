@@ -91,6 +91,21 @@ everlive_framestore_create(const struct everlive_framestore_config *cfg);
 struct everlive_framestore *everlive_framestore_attach(const char *name);
 
 /*
+ * Resolve the POSIX shared-memory name for a card engine.
+ * Precedence:
+ *   1. @override_name (e.g. --shm-name)
+ *   2. $EVERLIVE_SHM_<UPPER_SLUG>
+ *   3. $EVERLIVE_SHM (only for registered capture card models, never cam)
+ *   4. Manifest per-BDF template when $EVERLIVE_CARD_ISOLATE=1 and @pci_bdf set
+ *   5. Manifest default shm_name
+ * Returns 0, -EINVAL, -ENOENT, -ENOTSUP, or -ENAMETOOLONG.
+ */
+EVERLIVE_API int everlive_framestore_resolve_name(const char *model_slug,
+						  const char *pci_bdf,
+						  const char *override_name,
+						  char *buf, size_t size);
+
+/*
  * Unmap a store.  When @fs was created by this process, unlink the object
  * only if it is still the same inode that this handle created.
  */

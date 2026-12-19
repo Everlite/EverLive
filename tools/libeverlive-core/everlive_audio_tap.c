@@ -36,7 +36,7 @@
 
 struct everlive_audio_tap {
 	int running;
-	char node_name[64];
+	char node_name[96];
 	int rate;
 	/* Interleaved S16 channel count the stream is published with. */
 	unsigned int channels;
@@ -271,6 +271,21 @@ static void tap_teardown_locked(struct everlive_audio_tap *tap)
 	}
 }
 
+static void format_sink_description(const char *node_name, char *buf,
+				    size_t size)
+{
+	if (!node_name || !*node_name ||
+	    strcmp(node_name, EVERLIVE_AUDIO_TAP_DEFAULT) == 0) {
+		snprintf(buf, size, "EverLive Capture Audio");
+		return;
+	}
+	snprintf(buf, size, "EverLive Capture Audio (%.64s)", node_name);
+	for (char *p = buf; *p; p++) {
+		if (*p == '"' || *p == '{' || *p == '}' || *p == '\\')
+			*p = '_';
+	}
+}
+
 /*
  * Create the sink in-process when the config drop-in is not installed.
  *
@@ -282,6 +297,8 @@ static void tap_teardown_locked(struct everlive_audio_tap *tap)
 static void tap_ensure_sink(struct everlive_audio_tap *tap)
 {
 	char sink_arg[128];
+	char sink_desc[128];
+	char sink_props[192];
 	char args[512];
 	pid_t pid;
 
@@ -289,6 +306,9 @@ static void tap_ensure_sink(struct everlive_audio_tap *tap)
 		return;
 
 	snprintf(sink_arg, sizeof(sink_arg), "sink_name=%s", tap->node_name);
+	format_sink_description(tap->node_name, sink_desc, sizeof(sink_desc));
+	snprintf(sink_props, sizeof(sink_props),
+		 "sink_properties=device.description=\"%s\"", sink_desc);
 
 	/* 1. Try pactl */
 	pid = fork();
@@ -305,7 +325,7 @@ static void tap_ensure_sink(struct everlive_audio_tap *tap)
 		       "module-null-sink", sink_arg,
 		       "channels=6",
 		       "channel_map=front-left,front-right,front-center,lfe,rear-left,rear-right",
-		       "sink_properties=device.description=\"EverLive Capture Audio\"",
+		       sink_props,
 		       (char *)NULL);
 		_exit(127);
 	}
@@ -326,12 +346,12 @@ static void tap_ensure_sink(struct everlive_audio_tap *tap)
 	snprintf(args, sizeof(args),
 		 "{ factory.name = support.null-audio-sink "
 		 "node.name = %s "
-		 "node.description = \"EverLive Capture Audio\" "
+		 "node.description = \"%s\" "
 		 "media.class = Audio/Sink "
 		 "audio.position = [ FL FR FC LFE RL RR ] "
 		 "monitor.channel-volumes = true "
 		 "node.virtual = false }",
-		 tap->node_name);
+		 tap->node_name, sink_desc);
 
 	pid = fork();
 	if (pid == 0) {
@@ -513,24 +533,41 @@ void everlive_audio_tap_set_format(unsigned int rate_hz, unsigned int channels)
 	tap->rate = (int)rate_hz;
 	__atomic_store_n(&tap->channels, channels, __ATOMIC_RELAXED);
 
-	props = pw_properties_new(PW_KEY_MEDIA_TYPE, "Audio",
-				  PW_KEY_MEDIA_CATEGORY, "Capture",
-				  PW_KEY_MEDIA_ROLE, "Production",
-				  PW_KEY_APP_NAME, "EverLive-Capture",
-				  PW_KEY_APP_ICON_NAME, "everlive",
-				  PW_KEY_NODE_NAME, "everlive-capture-tap",
-				  PW_KEY_NODE_DESCRIPTION,
-				  "EverLive Capture Tap",
-				  PW_KEY_NODE_VIRTUAL, "true",
-				  PW_KEY_TARGET_OBJECT, tap->node_name,
-				  "node.dont-reconnect", "true",
-				  NULL);
-	if (!props) {
-		pw_thread_loop_unlock(tap->loop);
-		return;
-	}
+	{
+		char stream_name[128];
+		char stream_desc[128];
 
-	tap->stream = pw_stream_new(tap->core, "EverLive Capture Tap", props);
+		if (strcmp(tap->node_name, EVERLIVE_AUDIO_TAP_DEFAULT) == 0) {
+			snprintf(stream_name, sizeof(stream_name),
+				 "everlive-capture-tap");
+			snprintf(stream_desc, sizeof(stream_desc),
+				 "EverLive Capture Tap");
+		} else {
+			snprintf(stream_name, sizeof(stream_name),
+				 "%.90s-tap", tap->node_name);
+			snprintf(stream_desc, sizeof(stream_desc),
+				 "EverLive Capture Tap (%.64s)",
+				 tap->node_name);
+		}
+
+		props = pw_properties_new(PW_KEY_MEDIA_TYPE, "Audio",
+					  PW_KEY_MEDIA_CATEGORY, "Capture",
+					  PW_KEY_MEDIA_ROLE, "Production",
+					  PW_KEY_APP_NAME, "EverLive-Capture",
+					  PW_KEY_APP_ICON_NAME, "everlive",
+					  PW_KEY_NODE_NAME, stream_name,
+					  PW_KEY_NODE_DESCRIPTION, stream_desc,
+					  PW_KEY_NODE_VIRTUAL, "true",
+					  PW_KEY_TARGET_OBJECT, tap->node_name,
+					  "node.dont-reconnect", "true",
+					  NULL);
+		if (!props) {
+			pw_thread_loop_unlock(tap->loop);
+			return;
+		}
+
+		tap->stream = pw_stream_new(tap->core, stream_desc, props);
+	}
 	if (!tap->stream) {
 		pw_thread_loop_unlock(tap->loop);
 		return;

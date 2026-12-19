@@ -267,6 +267,41 @@ static void test_error_message(void)
 	assert(strstr(msg, "0700") != NULL);
 }
 
+static void test_card_socket_path(void)
+{
+	char dir[128];
+	char path_a[EVERLIVE_IPC_PATH_MAX];
+	char path_b[EVERLIVE_IPC_PATH_MAX];
+	char expected[256];
+	int rc;
+
+	printf("[*] IPC manifest-driven per-card socket path...\n");
+	make_temp_dir(dir, sizeof(dir));
+	rc = setenv("XDG_RUNTIME_DIR", dir, 1);
+	assert(rc == 0);
+
+	rc = everlive_ipc_resolve_card_socket_path("gc573", NULL, path_a,
+						   sizeof(path_a));
+	assert(rc == 0);
+	snprintf(expected, sizeof(expected), "%s/everlive.sock", dir);
+	assert(strcmp(path_a, expected) == 0);
+
+	rc = everlive_ipc_resolve_card_socket_path("gc573", "0000:85:00.0",
+						   path_a, sizeof(path_a));
+	assert(rc == 0);
+	rc = everlive_ipc_resolve_card_socket_path("gc573", "0000:06:00.0",
+						   path_b, sizeof(path_b));
+	assert(rc == 0);
+	snprintf(expected, sizeof(expected), "%s/everlive-gc573-85-00-0.sock",
+		 dir);
+	assert(strcmp(path_a, expected) == 0);
+	assert(strcmp(path_a, path_b) != 0);
+
+	unsetenv("XDG_RUNTIME_DIR");
+	rc = rmdir(dir);
+	assert(rc == 0);
+}
+
 int main(void)
 {
 	printf("=== Running IPC security tests ===\n");
@@ -280,6 +315,7 @@ int main(void)
 	test_peer_identity();
 	test_socket_lock();
 	test_error_message();
+	test_card_socket_path();
 	printf("=== All IPC security tests passed! ===\n");
 	return 0;
 }

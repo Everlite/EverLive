@@ -53,13 +53,13 @@ select_card_explicit() {
 
     if [ -n "${EVERLIVE_CARD_PCI:-}" ]; then
         use_card "${EVERLIVE_CARD_PCI}" && return 0
-        echo "[!] EVERLIVE_CARD_PCI=${EVERLIVE_CARD_PCI} ist keine unterstützte Karte; automatische Erkennung." >&2
+        echo "[!] EVERLIVE_CARD_PCI=${EVERLIVE_CARD_PCI} is not a supported card; falling back to auto-detection." >&2
     fi
     case "${EVERLIVE_CARD:-}" in
         gc573|gc570d|hwsuhd)
             pci="$(everlive_find_card_of_model "${EVERLIVE_CARD}" || true)"
             if [ -z "$pci" ]; then
-                echo "[!] EVERLIVE_CARD=${EVERLIVE_CARD}, aber keine solche Karte gefunden." >&2
+                echo "[!] EVERLIVE_CARD=${EVERLIVE_CARD}, but no matching card was found." >&2
                 exit 1
             fi
             use_card "$pci"

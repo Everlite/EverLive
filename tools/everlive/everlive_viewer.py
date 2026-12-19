@@ -53,6 +53,7 @@ try:
     import app_integrations
     import everlive_cam
     import everlive_multi
+    import everlive_onboarding
     import everlive_recorder
     import service_manager
     import ui_theme
@@ -76,6 +77,7 @@ except ImportError:  # imported as a module from another working directory
     import app_integrations
     import everlive_cam
     import everlive_multi
+    import everlive_onboarding
     import everlive_recorder
     import service_manager
     import ui_theme
@@ -108,7 +110,7 @@ def _read_repo_version() -> str:
                 return ver
     except OSError:
         pass
-    return "2.1.0"
+    return "2.2.0"
 
 
 __version__ = _read_repo_version()
@@ -958,6 +960,11 @@ def userd_bin(name: str, model: str = MODEL_GC573) -> str:
     if os.path.isfile(local) and os.access(local, os.X_OK):
         return local
     return shutil.which(name) or local
+
+
+def engine_search_paths(name: str, model: str = MODEL_GC573) -> List[str]:
+    """Return every path searched for ``name`` when launching the engine."""
+    return everlive_onboarding.engine_search_paths(name, userd_dir(model))
 
 
 def _stop_vfio_daemon(wait_s: float = 0.8):
@@ -4733,6 +4740,16 @@ if HAS_QT:
             self._card_refresh_tick: int = 0
             self._audio_worker = _AudioControlWorker()
             self._task_runner = TaskRunner(self)
+            self._onboarding_doctor_checks = None
+            self._onboarding_audio_ok = None
+            self._onboarding_obs_detected = None
+            self._onboarding_node_ok = None
+            self._onboarding_node_detail = ""
+            self._onboarding_record_ok = None
+            self._onboarding_record_detail = ""
+            self._onboarding_record_fix = ""
+            self._onboarding_dlg = None
+            self._active_error_recovery = None
             self._service_refresh_inflight = False
             self._serviceStatusReady.connect(self._apply_service_status)
             self._pending_settings_save: Dict[str, object] = {}
@@ -4757,6 +4774,7 @@ if HAS_QT:
 
             self.init_ui()
             self._apply_card_profile()
+            self._refresh_onboarding_banner()
             self._refresh_service_config()
             self._refresh_service_status()
 
@@ -4915,9 +4933,9 @@ if HAS_QT:
                 )
             source_layout.addWidget(self.lbl_card_title, 0, Qt.AlignVCenter)
 
-            # Card selector: only when more than one supported card exists.
+            # Card selector: shown for single or multiple supported cards.
             self._capture_cards = detect_capture_cards(include_usb=True)
-            if len(self._capture_cards) > 1:
+            if len(self._capture_cards) >= 1:
                 current_pci = card_selection_id(self.streamer.hw_info)
                 self.combo_card = QComboBox()
                 self.combo_card.setObjectName("sourceInputCombo")
@@ -4935,18 +4953,29 @@ if HAS_QT:
                 self.combo_card.currentIndexChanged.connect(self.on_card_changed)
                 source_layout.addWidget(self.combo_card, 0, Qt.AlignVCenter)
 
-                # Multiview: every other card in its own tile on the stage.
-                self.btn_multiview = IconButton(
-                    "table-cells-large",
-                    "Multiview: show the other capture cards beside this one. "
-                    "Record then records every card.",
-                    checkable=True,
-                    size=ui_theme.CONTROL_H,
-                    icon_size=15,
-                )
-                self.btn_multiview.setChecked(bool(load_settings().get("multiview", False)))
-                self.btn_multiview.toggled.connect(self.on_multiview_toggled)
-                source_layout.addWidget(self.btn_multiview, 0, Qt.AlignVCenter)
+                self.btn_bind_card = QPushButton("Bind")
+                self.btn_bind_card.setObjectName("sourceBindBtn")
+                self.btn_bind_card.setFixedHeight(ui_theme.CONTROL_H)
+                self.btn_bind_card.setCursor(Qt.PointingHandCursor)
+                self.btn_bind_card.setAccessibleName("Bind Capture Card to VFIO")
+                self.btn_bind_card.setToolTip("Bind the detected PCIe capture card to vfio-pci.")
+                self.btn_bind_card.clicked.connect(self._bind_selected_card)
+                self.btn_bind_card.setVisible(False)
+                source_layout.addWidget(self.btn_bind_card, 0, Qt.AlignVCenter)
+
+                if len(self._capture_cards) > 1:
+                    # Multiview: every other card in its own tile on the stage.
+                    self.btn_multiview = IconButton(
+                        "table-cells-large",
+                        "Multiview: show the other capture cards beside this one. "
+                        "Record then records every card.",
+                        checkable=True,
+                        size=ui_theme.CONTROL_H,
+                        icon_size=15,
+                    )
+                    self.btn_multiview.setChecked(bool(load_settings().get("multiview", False)))
+                    self.btn_multiview.toggled.connect(self.on_multiview_toggled)
+                    source_layout.addWidget(self.btn_multiview, 0, Qt.AlignVCenter)
 
             # Built for every card; _apply_card_profile() shows it on the DUO.
             saved_input = load_settings().get("duo_input", 0)
@@ -5289,6 +5318,184 @@ if HAS_QT:
 
             # The audio transport moved into the full-width bottom bar, so the
             # video card is now a clean, uninterrupted stage.
+            self.onboarding_banner = QFrame()
+            self.onboarding_banner.setObjectName("onboardingBanner")
+            ob_lay = QHBoxLayout(self.onboarding_banner)
+            ob_lay.setContentsMargins(16, 12, 16, 12)
+            ob_lay.setSpacing(16)
+            ob_text = QVBoxLayout()
+            ob_text.setContentsMargins(0, 0, 0, 0)
+            ob_text.setSpacing(4)
+
+            ob_head = QHBoxLayout()
+            ob_head.setContentsMargins(0, 0, 0, 0)
+            ob_head.setSpacing(8)
+            self.lbl_onboarding_badge = StatusChip("First-Run", "accent", height=22)
+            ob_head.addWidget(self.lbl_onboarding_badge, 0, Qt.AlignVCenter)
+            self.lbl_onboarding_title = QLabel("First-Run Setup")
+            self.lbl_onboarding_title.setObjectName("onboardingTitle")
+            ob_head.addWidget(self.lbl_onboarding_title, 0, Qt.AlignVCenter)
+            ob_head.addStretch(1)
+            ob_text.addLayout(ob_head)
+
+            self.lbl_onboarding_summary = QLabel("")
+            self.lbl_onboarding_summary.setObjectName("onboardingSummary")
+            self.lbl_onboarding_summary.setWordWrap(True)
+            ob_text.addWidget(self.lbl_onboarding_summary)
+
+            self.lbl_onboarding_steps = QLabel("")
+            self.lbl_onboarding_steps.setObjectName("onboardingSteps")
+            self.lbl_onboarding_steps.setWordWrap(True)
+            ob_text.addWidget(self.lbl_onboarding_steps)
+            ob_lay.addLayout(ob_text, 1)
+
+            ob_actions = QHBoxLayout()
+            ob_actions.setContentsMargins(0, 0, 0, 0)
+            ob_actions.setSpacing(8)
+            self.btn_onboarding_action = QPushButton("Setup Wizard")
+            self.btn_onboarding_action.setObjectName("btnPrimary")
+            self.btn_onboarding_action.setFixedHeight(ui_theme.BUTTON_H)
+            self.btn_onboarding_action.setCursor(Qt.PointingHandCursor)
+            self.btn_onboarding_action.setToolTip("Open the guided First-Run Setup Wizard.")
+            self.btn_onboarding_action.clicked.connect(self._on_onboarding_banner_action)
+            ob_actions.addWidget(self.btn_onboarding_action)
+
+            self.btn_onboarding_checklist = QPushButton("Checklist")
+            self.btn_onboarding_checklist.setObjectName("btnGhost")
+            self.btn_onboarding_checklist.setFixedHeight(ui_theme.BUTTON_H)
+            self.btn_onboarding_checklist.setCursor(Qt.PointingHandCursor)
+            self.btn_onboarding_checklist.setToolTip("Open the 6-step First-Run Checklist.")
+            self.btn_onboarding_checklist.clicked.connect(self._open_onboarding_dialog)
+            self.btn_onboarding_checklist.setVisible(False)
+            ob_actions.addWidget(self.btn_onboarding_checklist)
+
+            self.btn_onboarding_doctor = QPushButton("Run Diagnostics")
+            self.btn_onboarding_doctor.setObjectName("btnGhost")
+            self.btn_onboarding_doctor.setFixedHeight(ui_theme.BUTTON_H)
+            self.btn_onboarding_doctor.setCursor(Qt.PointingHandCursor)
+            self.btn_onboarding_doctor.setToolTip(
+                "Run everlive-ctl doctor to inspect hardware, permissions, and paths."
+            )
+            self.btn_onboarding_doctor.clicked.connect(self._run_doctor_diagnostics)
+            ob_actions.addWidget(self.btn_onboarding_doctor)
+
+            self.btn_onboarding_dismiss = QPushButton("Dismiss")
+            self.btn_onboarding_dismiss.setObjectName("btnGhost")
+            self.btn_onboarding_dismiss.setFixedHeight(ui_theme.BUTTON_H)
+            self.btn_onboarding_dismiss.setCursor(Qt.PointingHandCursor)
+            self.btn_onboarding_dismiss.setToolTip(
+                "Hide this banner when no critical setup steps remain."
+            )
+            self.btn_onboarding_dismiss.clicked.connect(self._dismiss_onboarding_banner)
+            ob_actions.addWidget(self.btn_onboarding_dismiss)
+            ob_lay.addLayout(ob_actions, 0)
+            ob_lay.setAlignment(ob_actions, Qt.AlignVCenter)
+
+            self._sync_onboarding_banner_buttons()
+            self.onboarding_banner.setVisible(False)
+            stage_col.addWidget(self.onboarding_banner, 0)
+
+            # Inline error recovery & expandable log panel (replaces "see streamer.log")
+            self.error_panel = QFrame()
+            self.error_panel.setObjectName("errorRecoveryPanel")
+            err_lay = QVBoxLayout(self.error_panel)
+            err_lay.setContentsMargins(16, 12, 16, 12)
+            err_lay.setSpacing(8)
+
+            err_head = QHBoxLayout()
+            err_head.setContentsMargins(0, 0, 0, 0)
+            err_head.setSpacing(8)
+            self.lbl_error_badge = StatusChip("Error", "danger", height=22)
+            err_head.addWidget(self.lbl_error_badge, 0, Qt.AlignVCenter)
+            self.lbl_error_title = QLabel("Capture Error")
+            self.lbl_error_title.setObjectName("errorPanelTitle")
+            err_head.addWidget(self.lbl_error_title, 0, Qt.AlignVCenter)
+            err_head.addStretch(1)
+            err_lay.addLayout(err_head)
+
+            self.lbl_error_summary = QLabel("")
+            self.lbl_error_summary.setObjectName("errorPanelSummary")
+            self.lbl_error_summary.setWordWrap(True)
+            err_lay.addWidget(self.lbl_error_summary)
+
+            self.lbl_error_fix_note = QLabel("")
+            self.lbl_error_fix_note.setObjectName("hintText")
+            self.lbl_error_fix_note.setWordWrap(True)
+            self.lbl_error_fix_note.setVisible(False)
+            err_lay.addWidget(self.lbl_error_fix_note)
+
+            self.error_cmd_row = QWidget(self.error_panel)
+            cmd_lay = QHBoxLayout(self.error_cmd_row)
+            cmd_lay.setContentsMargins(0, 0, 0, 0)
+            cmd_lay.setSpacing(8)
+            self.lbl_error_fix_cmd = QLabel("")
+            self.lbl_error_fix_cmd.setObjectName("onboardingCommand")
+            self.lbl_error_fix_cmd.setWordWrap(True)
+            self.lbl_error_fix_cmd.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            cmd_lay.addWidget(self.lbl_error_fix_cmd, 1)
+            self.btn_error_copy_fix = QPushButton("Copy Command")
+            self.btn_error_copy_fix.setObjectName("btnGhost")
+            self.btn_error_copy_fix.setFixedHeight(ui_theme.BUTTON_H)
+            self.btn_error_copy_fix.setCursor(Qt.PointingHandCursor)
+            self.btn_error_copy_fix.clicked.connect(self._copy_error_fix_command)
+            cmd_lay.addWidget(self.btn_error_copy_fix, 0)
+            self.error_cmd_row.setVisible(False)
+            err_lay.addWidget(self.error_cmd_row)
+
+            err_actions = QHBoxLayout()
+            err_actions.setContentsMargins(0, 0, 0, 0)
+            err_actions.setSpacing(8)
+            self.btn_error_primary = QPushButton("Retry")
+            self.btn_error_primary.setObjectName("btnPrimary")
+            self.btn_error_primary.setFixedHeight(ui_theme.BUTTON_H)
+            self.btn_error_primary.setCursor(Qt.PointingHandCursor)
+            self.btn_error_primary.clicked.connect(self._on_error_panel_primary_action)
+            err_actions.addWidget(self.btn_error_primary)
+
+            self.btn_error_toggle_log = QPushButton("Show Log (20 lines)")
+            self.btn_error_toggle_log.setObjectName("btnGhost")
+            self.btn_error_toggle_log.setFixedHeight(ui_theme.BUTTON_H)
+            self.btn_error_toggle_log.setCheckable(True)
+            self.btn_error_toggle_log.setCursor(Qt.PointingHandCursor)
+            self.btn_error_toggle_log.toggled.connect(self._on_error_log_toggled)
+            err_actions.addWidget(self.btn_error_toggle_log)
+
+            self.btn_error_doctor = QPushButton("Run Diagnostics")
+            self.btn_error_doctor.setObjectName("btnGhost")
+            self.btn_error_doctor.setFixedHeight(ui_theme.BUTTON_H)
+            self.btn_error_doctor.setCursor(Qt.PointingHandCursor)
+            self.btn_error_doctor.clicked.connect(self._run_doctor_diagnostics)
+            err_actions.addWidget(self.btn_error_doctor)
+
+            self.btn_error_copy_diag = QPushButton("Copy Diagnostics")
+            self.btn_error_copy_diag.setObjectName("btnGhost")
+            self.btn_error_copy_diag.setFixedHeight(ui_theme.BUTTON_H)
+            self.btn_error_copy_diag.setCursor(Qt.PointingHandCursor)
+            self.btn_error_copy_diag.setToolTip(
+                "Copy everlive-ctl doctor output, versions, paths, and recent log lines."
+            )
+            self.btn_error_copy_diag.clicked.connect(self._copy_full_diagnostics)
+            err_actions.addWidget(self.btn_error_copy_diag)
+
+            err_actions.addStretch(1)
+            self.btn_error_dismiss = QPushButton("Dismiss")
+            self.btn_error_dismiss.setObjectName("btnGhost")
+            self.btn_error_dismiss.setFixedHeight(ui_theme.BUTTON_H)
+            self.btn_error_dismiss.setCursor(Qt.PointingHandCursor)
+            self.btn_error_dismiss.clicked.connect(self._clear_error_panel)
+            err_actions.addWidget(self.btn_error_dismiss)
+            err_lay.addLayout(err_actions)
+
+            self.error_log_view = QTextEdit(self.error_panel)
+            self.error_log_view.setObjectName("errorLogView")
+            self.error_log_view.setReadOnly(True)
+            self.error_log_view.setFixedHeight(170)
+            self.error_log_view.setVisible(False)
+            err_lay.addWidget(self.error_log_view)
+
+            self.error_panel.setVisible(False)
+            stage_col.addWidget(self.error_panel, 0)
+
             stage_col.addWidget(self.video_stage_frame, 1)
 
             # =============================================================
@@ -6895,6 +7102,16 @@ if HAS_QT:
             )
             self.btn_run_doctor.clicked.connect(self._run_doctor_diagnostics)
             grid_diag.addWidget(self.btn_run_doctor, 2, 0)
+
+            self.btn_setup_wizard = QPushButton("Setup Wizard")
+            self.btn_setup_wizard.setObjectName("btnGhost")
+            self.btn_setup_wizard.setFixedHeight(ui_theme.BUTTON_H)
+            self.btn_setup_wizard.setCursor(Qt.PointingHandCursor)
+            self.btn_setup_wizard.setToolTip(
+                "Run guided first-run onboarding: detect, bind VFIO, permissions, audio, and OBS."
+            )
+            self.btn_setup_wizard.clicked.connect(self._open_onboarding_dialog)
+            grid_diag.addWidget(self.btn_setup_wizard, 3, 0)
             lay_app.addWidget(card_diag)
             lay_app.addStretch(1)
 
@@ -7955,9 +8172,29 @@ if HAS_QT:
             text.setReadOnly(True)
             text.setPlainText(service_manager.logs())
             lay.addWidget(text)
+            help_footer = QHBoxLayout()
+            help_footer.setContentsMargins(0, 4, 0, 0)
+            help_footer.setSpacing(8)
+            btn_help_doctor = QPushButton("Run Diagnostics")
+            btn_help_doctor.setObjectName("btnGhost")
+            btn_help_doctor.setFixedHeight(ui_theme.BUTTON_H)
+            btn_help_doctor.clicked.connect(
+                lambda: (dialog.accept(), self._run_doctor_diagnostics())
+            )
+            btn_help_wizard = QPushButton("Setup Wizard")
+            btn_help_wizard.setObjectName("btnGhost")
+            btn_help_wizard.setFixedHeight(ui_theme.BUTTON_H)
+            btn_help_wizard.clicked.connect(
+                lambda: (dialog.accept(), self._open_onboarding_dialog())
+            )
+            help_footer.addWidget(btn_help_doctor)
+            help_footer.addWidget(btn_help_wizard)
+            help_footer.addStretch(1)
             close = QPushButton("Close")
+            close.setFixedHeight(ui_theme.BUTTON_H)
             close.clicked.connect(dialog.accept)
-            lay.addWidget(close, 0, Qt.AlignRight)
+            help_footer.addWidget(close)
+            lay.addLayout(help_footer)
             dialog.exec()
 
         def _on_inspector_tab_changed(self, index: int):
@@ -8191,9 +8428,29 @@ if HAS_QT:
             lay.addLayout(_shortcut_grid(self.ENGINE_SHORTCUT_ROWS))
             lay.addStretch(1)
 
+            help_footer = QHBoxLayout()
+            help_footer.setContentsMargins(0, 4, 0, 0)
+            help_footer.setSpacing(8)
+            btn_help_doctor = QPushButton("Run Diagnostics")
+            btn_help_doctor.setObjectName("btnGhost")
+            btn_help_doctor.setFixedHeight(ui_theme.BUTTON_H)
+            btn_help_doctor.clicked.connect(
+                lambda: (dialog.accept(), self._run_doctor_diagnostics())
+            )
+            btn_help_wizard = QPushButton("Setup Wizard")
+            btn_help_wizard.setObjectName("btnGhost")
+            btn_help_wizard.setFixedHeight(ui_theme.BUTTON_H)
+            btn_help_wizard.clicked.connect(
+                lambda: (dialog.accept(), self._open_onboarding_dialog())
+            )
+            help_footer.addWidget(btn_help_doctor)
+            help_footer.addWidget(btn_help_wizard)
+            help_footer.addStretch(1)
             close = QPushButton("Close")
+            close.setFixedHeight(ui_theme.BUTTON_H)
             close.clicked.connect(dialog.accept)
-            lay.addWidget(close, 0, Qt.AlignRight)
+            help_footer.addWidget(close)
+            lay.addLayout(help_footer)
             dialog.exec()
 
         def _build_diagnostic_report(self) -> str:
@@ -8255,6 +8512,512 @@ if HAS_QT:
             )
             return report
 
+        def _current_onboarding_state(self):
+            cards = getattr(self, "_capture_cards", None) or []
+            if self._onboarding_obs_detected is None:
+                try:
+                    self._onboarding_obs_detected = bool(app_integrations.detect_obs().found)
+                except Exception:
+                    self._onboarding_obs_detected = False
+            if self._onboarding_audio_ok is None:
+                try:
+                    tap = app_integrations.probe_audio_tap_sink()
+                    if tap is not None:
+                        self._onboarding_audio_ok = bool(tap)
+                except Exception:
+                    pass
+
+            streamer = getattr(self, "streamer", None)
+            engine_binary_found = None
+            engine_running = None
+            engine_searched = None
+            engine_install_cmd = ""
+            node_ok = getattr(self, "_onboarding_node_ok", None)
+            node_detail = getattr(self, "_onboarding_node_detail", "")
+
+            if streamer is not None:
+                model = getattr(streamer, "model", self.model)
+                s_bin = getattr(streamer, "streamer_bin", "") or ""
+                if getattr(streamer, "vfio_mode", False) and s_bin:
+                    engine_binary_found = os.path.isfile(s_bin) and os.access(s_bin, os.X_OK)
+                    engine_searched = engine_search_paths(os.path.basename(s_bin), model)
+                    engine_install_cmd = everlive_onboarding.install_command_for_model(model)
+                engine_running = bool(
+                    getattr(streamer, "is_running", False)
+                    or getattr(self, "_remote", False)
+                    or getattr(self, "_background_service_active", False)
+                )
+                if node_ok is None and engine_running:
+                    n_ok, n_detail, _n_fix = everlive_onboarding.probe_capture_node(
+                        model,
+                        vfio_mode=bool(getattr(streamer, "vfio_mode", True)),
+                        vdev=getattr(streamer, "vdev", "") or "",
+                    )
+                    if n_ok:
+                        node_ok = True
+                        node_detail = n_detail
+
+            return everlive_onboarding.evaluate_onboarding_state(
+                cards,
+                doctor_checks=self._onboarding_doctor_checks,
+                engine_binary_found=engine_binary_found,
+                engine_running=engine_running,
+                engine_searched_paths=engine_searched,
+                engine_install_cmd=engine_install_cmd,
+                capture_node_ready=node_ok,
+                capture_node_detail=node_detail,
+                audio_tap_ready=self._onboarding_audio_ok,
+                audio_present=self._onboarding_audio_ok,
+                record_test_ok=getattr(self, "_onboarding_record_ok", None),
+                record_test_detail=getattr(self, "_onboarding_record_detail", ""),
+                record_test_fix=getattr(self, "_onboarding_record_fix", ""),
+                obs_detected=self._onboarding_obs_detected,
+                dismissed=bool(self.saved_cfg.get("onboarding_dismissed", False)),
+                completed=bool(self.saved_cfg.get("onboarding_completed", False)),
+            )
+
+        def _sync_onboarding_banner_buttons(self) -> None:
+            btn_action = getattr(self, "btn_onboarding_action", None)
+            btn_dismiss = getattr(self, "btn_onboarding_dismiss", None)
+            if btn_action is None or btn_dismiss is None:
+                return
+            for btn in (btn_action, btn_dismiss):
+                btn.style().unpolish(btn)
+                btn.style().polish(btn)
+                btn.setFixedHeight(ui_theme.BUTTON_H)
+            width = max(
+                btn_action.sizeHint().width(),
+                btn_dismiss.sizeHint().width(),
+                124,
+            )
+            btn_action.setFixedWidth(width)
+            btn_dismiss.setFixedWidth(width)
+
+        def _refresh_onboarding_banner(self) -> None:
+            banner = getattr(self, "onboarding_banner", None)
+            if banner is None:
+                return
+            state = self._current_onboarding_state()
+            banner.setVisible(state.needs_banner)
+            if not state.needs_banner:
+                return
+            has_action = any(st.status == "action" for st in state.steps)
+            tone = "warn" if has_action else "info"
+            if banner.property("tone") != tone:
+                banner.setProperty("tone", tone)
+                banner.style().unpolish(banner)
+                banner.style().polish(banner)
+            badge = getattr(self, "lbl_onboarding_badge", None)
+            if badge is not None:
+                if has_action:
+                    badge.set_state("Action Needed", "warn")
+                else:
+                    badge.set_state("First-Run", "accent")
+            self.lbl_onboarding_title.setText(state.headline)
+            self.lbl_onboarding_summary.setText(state.summary)
+            pills = []
+            for idx, st in enumerate(state.steps, 1):
+                mark = "✓" if st.status == "done" else ("!" if st.status == "action" else "○")
+                short = st.title.split(". ", 1)[-1]
+                pills.append(f"{idx}. {short} {mark}")
+            self.lbl_onboarding_steps.setText("  ·  ".join(pills))
+            btn_checklist = getattr(self, "btn_onboarding_checklist", None)
+            if state.primary_step == "bind" and state.unbound_cards:
+                self.btn_onboarding_action.setText("Bind")
+                if btn_checklist is not None:
+                    btn_checklist.setVisible(True)
+            else:
+                self.btn_onboarding_action.setText("Setup Wizard")
+                if btn_checklist is not None:
+                    btn_checklist.setVisible(False)
+            sync_fn = getattr(self, "_sync_onboarding_banner_buttons", None)
+            if callable(sync_fn):
+                sync_fn()
+
+        def _dismiss_onboarding_banner(self) -> None:
+            self.saved_cfg["onboarding_dismissed"] = True
+            save_settings(self.saved_cfg)
+            self._refresh_onboarding_banner()
+
+        def _bind_unbound_card(self, card: Dict[str, Optional[str]]) -> None:
+            label = card_display_name(card)
+            if hasattr(self, "_bind_card"):
+                self._bind_card(card, label)
+                return
+            self._open_onboarding_dialog()
+
+        def _bind_selected_card(self) -> None:
+            cards = getattr(self, "_capture_cards", None) or []
+            if not cards:
+                return
+            target = None
+            combo = getattr(self, "combo_card", None)
+            if combo is not None:
+                sel_id = combo.currentData()
+                target = next((c for c in cards if card_selection_id(c) == sel_id), None)
+            if target is None:
+                target = cards[0]
+            self._bind_unbound_card(target)
+
+        def _on_onboarding_banner_action(self) -> None:
+            state = self._current_onboarding_state()
+            if state.primary_step == "bind" and state.unbound_cards:
+                self._bind_unbound_card(state.unbound_cards[0])
+                return
+            self._open_onboarding_dialog()
+
+        def _jump_to_obs_setup(self) -> None:
+            tabbar = getattr(self, "inspector_tabbar", None)
+            if tabbar is not None:
+                tabbar.setCurrentIndex(2)
+            self._on_inspector_tab_changed(2)
+
+        def _open_onboarding_dialog(self) -> None:
+            dlg = QDialog(self)
+            dlg.setWindowTitle("EverLive First-Run Setup Wizard — Checklist")
+            dlg.setStyleSheet(ui_theme.build_stylesheet())
+            dlg.setMinimumSize(680, 580)
+            dlg.resize(700, 620)
+            dlg.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+            lay = QVBoxLayout(dlg)
+            lay.setContentsMargins(18, 16, 18, 16)
+            lay.setSpacing(10)
+
+            head_row = QHBoxLayout()
+            head_row.setContentsMargins(0, 0, 0, 0)
+            head_row.setSpacing(10)
+            title_lbl = QLabel("First-Run Checklist", dlg)
+            title_lbl.setObjectName("dialogTitle")
+            head_row.addWidget(title_lbl, 0, Qt.AlignVCenter)
+            head_row.addStretch(1)
+            progress_chip = StatusChip("0 / 6 Ready", "idle", dlg, height=24)
+            head_row.addWidget(progress_chip, 0, Qt.AlignVCenter)
+            lay.addLayout(head_row)
+
+            intro = QLabel(
+                "Complete these 6 checks to go from fresh hardware to live capture and recording."
+            )
+            intro.setObjectName("hintText")
+            intro.setWordWrap(True)
+            lay.addWidget(intro)
+
+            step_rows: Dict[
+                str, Tuple[QFrame, StatusChip, QLabel, QLabel, QLabel, QPushButton]
+            ] = {}
+            step_buttons: Dict[str, QPushButton] = {}
+
+            def _render_wizard() -> None:
+                state = self._current_onboarding_state()
+                self._refresh_onboarding_banner()
+                done_count = sum(1 for st in state.steps if st.status == "done")
+                has_action = any(st.status == "action" for st in state.steps)
+                progress_tone = (
+                    "active"
+                    if done_count == len(state.steps)
+                    else ("warn" if has_action else "idle")
+                )
+                progress_chip.set_state(f"{done_count} / {len(state.steps)} Ready", progress_tone)
+                for st in state.steps:
+                    box, badge, detail_lbl, fix_lbl, cmd_lbl, btn = step_rows[st.key]
+                    if box.property("stepState") != st.status:
+                        box.setProperty("stepState", st.status)
+                        box.style().unpolish(box)
+                        box.style().polish(box)
+                    if st.status == "done":
+                        badge.set_state("Pass", "active")
+                    elif st.status == "action":
+                        badge.set_state("Fail", "warn")
+                    else:
+                        badge.set_state("Todo", "idle")
+                    detail_lbl.setText(st.detail)
+                    if st.fix and st.status != "done":
+                        fix_lbl.setText(f"Fix: {st.fix}")
+                        fix_lbl.setVisible(True)
+                    else:
+                        fix_lbl.setText("")
+                        fix_lbl.setVisible(False)
+                    if st.command:
+                        cmd_lbl.setText(st.command)
+                        cmd_lbl.setVisible(True)
+                    else:
+                        cmd_lbl.setText("")
+                        cmd_lbl.setVisible(False)
+                    if st.key == "bind":
+                        btn.setEnabled(bool(state.unbound_cards))
+                    target_name = (
+                        "btnPrimary"
+                        if st.key == state.primary_step and btn.isEnabled()
+                        else "btnGhost"
+                    )
+                    if btn.objectName() != target_name:
+                        btn.setObjectName(target_name)
+                        btn.style().unpolish(btn)
+                        btn.style().polish(btn)
+
+            def _run_detect() -> None:
+                runner = getattr(self, "_task_runner", None)
+                if not isinstance(runner, TaskRunner):
+                    self._capture_cards = detect_capture_cards(include_usb=True)
+                    _render_wizard()
+                    return
+                step_buttons["detect"].setEnabled(False)
+                runner.submit(
+                    "onboarding_detect",
+                    lambda: detect_capture_cards(include_usb=True),
+                    on_success=lambda cards: (
+                        setattr(self, "_capture_cards", cards),
+                        step_buttons["detect"].setEnabled(True),
+                        _render_wizard(),
+                    ),
+                    on_error=lambda _exc: step_buttons["detect"].setEnabled(True),
+                )
+
+            def _run_bind() -> None:
+                state = self._current_onboarding_state()
+                if not state.unbound_cards:
+                    return
+                target_card = state.unbound_cards[0]
+                cmd = everlive_onboarding.bind_command_for_card(target_card)
+                if not cmd:
+                    return
+                pkexec = shutil.which("pkexec")
+                runner = getattr(self, "_task_runner", None)
+                if not pkexec or not isinstance(runner, TaskRunner):
+                    QApplication.clipboard().setText(f"sudo {' '.join(cmd)}")
+                    self._set_vfio_notice(
+                        "Bind Command Copied",
+                        "Run the copied sudo command in a terminal, then click Re-Detect.",
+                        seconds=6.0,
+                    )
+                    return
+                step_buttons["bind"].setEnabled(False)
+
+                def _do_bind():
+                    res = subprocess.run(
+                        [pkexec, *cmd], capture_output=True, text=True, timeout=20.0
+                    )
+                    cards = detect_capture_cards(include_usb=True)
+                    return res.returncode, (res.stderr or res.stdout or "").strip(), cards
+
+                def _done_bind(out):
+                    rc, msg, cards = out
+                    self._capture_cards = cards
+                    step_buttons["bind"].setEnabled(True)
+                    fresh = next((c for c in cards if c.get("pci") == target_card.get("pci")), None)
+                    if fresh is not None and fresh.get("mode") == "vfio":
+                        if hasattr(self, "_finish_card_switch"):
+                            self._finish_card_switch(fresh, card_display_name(fresh))
+                    elif rc != 0 and msg:
+                        self._set_vfio_notice("VFIO Bind", msg, seconds=6.0)
+                    _render_wizard()
+
+                runner.submit(
+                    "onboarding_bind",
+                    _do_bind,
+                    on_success=_done_bind,
+                    on_error=lambda exc: (
+                        step_buttons["bind"].setEnabled(True),
+                        self._set_vfio_notice("VFIO Bind Failed", str(exc), seconds=6.0),
+                    ),
+                )
+
+            def _run_engine() -> None:
+                streamer = getattr(self, "streamer", None)
+                if streamer is not None and hasattr(self, "_vfio_preflight"):
+                    if getattr(streamer, "vfio_mode", False):
+                        if not getattr(streamer, "is_running", False):
+                            self.start_gaming_screen()
+                    elif hasattr(self, "start_gaming_screen"):
+                        self.start_gaming_screen()
+                _render_wizard()
+
+            def _run_capture_node() -> None:
+                streamer = getattr(self, "streamer", None)
+                model = getattr(streamer, "model", getattr(self, "model", "gc573"))
+                vfio_mode = bool(getattr(streamer, "vfio_mode", True))
+                vdev = getattr(streamer, "vdev", "") or ""
+                runner = getattr(self, "_task_runner", None)
+                if not isinstance(runner, TaskRunner):
+                    ok, detail, _fix = everlive_onboarding.probe_capture_node(
+                        model, vfio_mode=vfio_mode, vdev=vdev
+                    )
+                    self._onboarding_node_ok = ok
+                    self._onboarding_node_detail = detail
+                    _render_wizard()
+                    return
+                step_buttons["capture_node"].setEnabled(False)
+                runner.submit(
+                    "onboarding_node",
+                    lambda: everlive_onboarding.probe_capture_node(
+                        model, vfio_mode=vfio_mode, vdev=vdev
+                    ),
+                    on_success=lambda res: (
+                        setattr(self, "_onboarding_node_ok", bool(res[0])),
+                        setattr(self, "_onboarding_node_detail", str(res[1])),
+                        step_buttons["capture_node"].setEnabled(True),
+                        _render_wizard(),
+                    ),
+                    on_error=lambda _exc: step_buttons["capture_node"].setEnabled(True),
+                )
+
+            def _run_audio() -> None:
+                runner = getattr(self, "_task_runner", None)
+                if not isinstance(runner, TaskRunner):
+                    ok, _msg = everlive_onboarding.run_audio_test()
+                    self._onboarding_audio_ok = ok
+                    _render_wizard()
+                    return
+                step_buttons["audio"].setEnabled(False)
+                runner.submit(
+                    "onboarding_audio",
+                    everlive_onboarding.run_audio_test,
+                    on_success=lambda res: (
+                        setattr(self, "_onboarding_audio_ok", bool(res[0])),
+                        step_buttons["audio"].setEnabled(True),
+                        _render_wizard(),
+                    ),
+                    on_error=lambda _exc: step_buttons["audio"].setEnabled(True),
+                )
+
+            def _run_record() -> None:
+                rec_dir = str(self.saved_cfg.get("rec_dir") or "")
+                enc_pref = str(self.saved_cfg.get("rec_encoder") or "auto")
+                runner = getattr(self, "_task_runner", None)
+                if not isinstance(runner, TaskRunner):
+                    ok, detail, fix = everlive_onboarding.run_record_test(
+                        rec_dir, encoder_pref=enc_pref
+                    )
+                    self._onboarding_record_ok = ok
+                    self._onboarding_record_detail = detail
+                    self._onboarding_record_fix = fix
+                    _render_wizard()
+                    return
+                step_buttons["record_test"].setEnabled(False)
+                runner.submit(
+                    "onboarding_record_test",
+                    lambda: everlive_onboarding.run_record_test(rec_dir, encoder_pref=enc_pref),
+                    on_success=lambda res: (
+                        setattr(self, "_onboarding_record_ok", bool(res[0])),
+                        setattr(self, "_onboarding_record_detail", str(res[1])),
+                        setattr(self, "_onboarding_record_fix", str(res[2])),
+                        step_buttons["record_test"].setEnabled(True),
+                        _render_wizard(),
+                    ),
+                    on_error=lambda exc: (
+                        setattr(self, "_onboarding_record_ok", False),
+                        setattr(self, "_onboarding_record_detail", str(exc)),
+                        step_buttons["record_test"].setEnabled(True),
+                        _render_wizard(),
+                    ),
+                )
+
+            actions = {
+                "detect": ("Re-Detect", _run_detect),
+                "bind": ("Bind", _run_bind),
+                "engine": ("Start Engine", _run_engine),
+                "capture_node": ("Check Node", _run_capture_node),
+                "audio": ("Test Audio", _run_audio),
+                "record_test": ("Record Test", _run_record),
+            }
+
+            initial_state = self._current_onboarding_state()
+            for st in initial_state.steps:
+                box = QFrame(dlg)
+                box.setObjectName("onboardingStepCard")
+                row = QHBoxLayout(box)
+                row.setContentsMargins(12, 9, 12, 9)
+                row.setSpacing(12)
+
+                badge = StatusChip("Todo", "idle", box, height=24)
+                badge.setFixedWidth(72)
+                row.addWidget(badge, 0, Qt.AlignVCenter)
+
+                col = QVBoxLayout()
+                col.setContentsMargins(0, 0, 0, 0)
+                col.setSpacing(2)
+                title = QLabel(st.title, box)
+                title.setObjectName("onboardingStepTitle")
+                detail_lbl = QLabel(st.detail, box)
+                detail_lbl.setWordWrap(True)
+                detail_lbl.setObjectName("hintText")
+                fix_lbl = QLabel("", box)
+                fix_lbl.setWordWrap(True)
+                fix_lbl.setObjectName("hintText")
+                fix_lbl.setVisible(False)
+                cmd_lbl = QLabel("", box)
+                cmd_lbl.setObjectName("onboardingCommand")
+                cmd_lbl.setWordWrap(True)
+                cmd_lbl.setTextInteractionFlags(Qt.TextSelectableByMouse)
+                cmd_lbl.setVisible(False)
+                col.addWidget(title)
+                col.addWidget(detail_lbl)
+                col.addWidget(fix_lbl)
+                col.addWidget(cmd_lbl)
+                row.addLayout(col, 1)
+
+                btn_label, handler = actions[st.key]
+                btn = QPushButton(btn_label, box)
+                btn.setObjectName("btnGhost")
+                btn.setFixedHeight(ui_theme.BUTTON_H)
+                btn.setCursor(Qt.PointingHandCursor)
+                btn.clicked.connect(handler)
+                row.addWidget(btn, 0, Qt.AlignVCenter)
+                lay.addWidget(box)
+                step_rows[st.key] = (box, badge, detail_lbl, fix_lbl, cmd_lbl, btn)
+                step_buttons[st.key] = btn
+
+            row_btn_w = max(max(b.sizeHint().width() for b in step_buttons.values()), 144)
+            for b in step_buttons.values():
+                b.setFixedWidth(row_btn_w)
+
+            lay.addStretch(1)
+
+            footer = QHBoxLayout()
+            footer.setContentsMargins(0, 4, 0, 0)
+            footer.setSpacing(8)
+            if hasattr(self, "_run_doctor_diagnostics"):
+                btn_doc = QPushButton("Run Diagnostics", dlg)
+                btn_doc.setObjectName("btnGhost")
+                btn_doc.setFixedHeight(ui_theme.BUTTON_H)
+                btn_doc.setCursor(Qt.PointingHandCursor)
+                btn_doc.clicked.connect(self._run_doctor_diagnostics)
+                footer.addWidget(btn_doc)
+            if hasattr(self, "_copy_full_diagnostics"):
+                btn_copy_diag = QPushButton("Copy Diagnostics", dlg)
+                btn_copy_diag.setObjectName("btnGhost")
+                btn_copy_diag.setFixedHeight(ui_theme.BUTTON_H)
+                btn_copy_diag.setCursor(Qt.PointingHandCursor)
+                btn_copy_diag.clicked.connect(self._copy_full_diagnostics)
+                footer.addWidget(btn_copy_diag)
+            footer.addStretch(1)
+            btn_done = QPushButton("Mark Setup Complete", dlg)
+            btn_done.setObjectName("btnPrimary")
+            btn_done.setFixedHeight(ui_theme.BUTTON_H)
+            btn_done.setCursor(Qt.PointingHandCursor)
+            btn_done.setToolTip("Dismiss the first-run banner and mark setup complete.")
+
+            def _complete_onboarding() -> None:
+                self.saved_cfg["onboarding_completed"] = True
+                self.saved_cfg["onboarding_dismissed"] = True
+                save_settings(self.saved_cfg)
+                self._refresh_onboarding_banner()
+                dlg.accept()
+
+            btn_done.clicked.connect(_complete_onboarding)
+            btn_close = QPushButton("Close", dlg)
+            btn_close.setObjectName("btnGhost")
+            btn_close.setFixedHeight(ui_theme.BUTTON_H)
+            btn_close.setMinimumWidth(104)
+            btn_close.setCursor(Qt.PointingHandCursor)
+            btn_close.clicked.connect(dlg.accept)
+            footer.addWidget(btn_done)
+            footer.addWidget(btn_close)
+            lay.addLayout(footer)
+
+            self._onboarding_dlg = dlg
+            _render_wizard()
+            dlg.open()
+
         def _run_doctor_diagnostics(self):
             tools_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
             ctl_bin = os.path.join(tools_dir, "libeverlive-core", "everlive-ctl")
@@ -8285,20 +9048,41 @@ if HAS_QT:
             view.setPlainText("Running everlive-ctl doctor --verbose…")
             lay.addWidget(view, 1)
 
+            def _copy_report() -> None:
+                doc_text = view.toPlainText()
+                streamer = getattr(self, "streamer", None)
+                if streamer is not None and hasattr(self, "_build_diagnostic_report"):
+                    s_bin = getattr(streamer, "streamer_bin", "") or ""
+                    searched = (
+                        engine_search_paths(
+                            os.path.basename(s_bin), getattr(self, "model", "gc573")
+                        )
+                        if s_bin
+                        else None
+                    )
+                    bundle = everlive_onboarding.build_diagnostics_bundle(
+                        hub_version=__version__,
+                        hub_report=self._build_diagnostic_report(),
+                        ctl_bin=ctl_bin,
+                        doctor_output=doc_text,
+                        streamer_bin=s_bin,
+                        searched_paths=searched,
+                        log_path=getattr(streamer, "_vfio_log_path", "") or "",
+                    )
+                else:
+                    bundle = doc_text
+                QApplication.clipboard().setText(bundle)
+                self._set_vfio_notice(
+                    "Diagnostics Copied",
+                    "Doctor output, versions, and paths copied to clipboard.",
+                    seconds=3.5,
+                )
+
             row = QHBoxLayout()
             row.addStretch(1)
             btn_copy = QPushButton("Copy Report", dlg)
             btn_copy.setEnabled(False)
-            btn_copy.clicked.connect(
-                lambda: (
-                    QApplication.clipboard().setText(view.toPlainText()),
-                    self._set_vfio_notice(
-                        "Diagnostics Copied",
-                        "everlive-ctl doctor output copied to clipboard.",
-                        seconds=3.5,
-                    ),
-                )
-            )
+            btn_copy.clicked.connect(_copy_report)
             btn_close = QPushButton("Close", dlg)
             btn_close.clicked.connect(dlg.accept)
             row.addWidget(btn_copy)
@@ -8328,6 +9112,192 @@ if HAS_QT:
                 _apply_output(_exec_doctor())
                 dlg.exec()
 
+        def _show_error_recovery(
+            self,
+            info: everlive_onboarding.RecoveryInfo,
+            *,
+            expand_details: bool = False,
+        ) -> None:
+            self._active_error_recovery = info
+            panel = getattr(self, "error_panel", None)
+            if panel is None:
+                return
+            tone = "warn" if info.kind in ("unbound", "device_busy") else "danger"
+            if panel.property("tone") != tone:
+                panel.setProperty("tone", tone)
+                panel.style().unpolish(panel)
+                panel.style().polish(panel)
+            badge = getattr(self, "lbl_error_badge", None)
+            if badge is not None:
+                badge.set_state(
+                    "Action Needed" if tone == "warn" else "Error",
+                    "warn" if tone == "warn" else "danger",
+                )
+            self.lbl_error_title.setText(info.title)
+            self.lbl_error_summary.setText(info.summary)
+            if info.fix_note:
+                self.lbl_error_fix_note.setText(info.fix_note)
+                self.lbl_error_fix_note.setVisible(True)
+            else:
+                self.lbl_error_fix_note.setText("")
+                self.lbl_error_fix_note.setVisible(False)
+            if info.fix_command:
+                self.lbl_error_fix_cmd.setText(info.fix_command)
+                self.error_cmd_row.setVisible(True)
+            else:
+                self.lbl_error_fix_cmd.setText("")
+                self.error_cmd_row.setVisible(False)
+
+            if info.action_label:
+                self.btn_error_primary.setText(info.action_label)
+                self.btn_error_primary.setVisible(True)
+            else:
+                self.btn_error_primary.setVisible(False)
+
+            detail_sections: List[str] = []
+            if info.searched_paths:
+                detail_sections.append(
+                    "Searched engine paths:\n" + "\n".join(f"  - {p}" for p in info.searched_paths)
+                )
+            if info.log_lines:
+                header = f"Log: {info.log_path}" if info.log_path else "Engine log"
+                detail_sections.append(
+                    f"{header} (last {len(info.log_lines)} lines):\n" + "\n".join(info.log_lines)
+                )
+            elif info.log_path:
+                detail_sections.append(f"No log lines written yet at {info.log_path}")
+
+            detail_text = "\n\n".join(detail_sections)
+            self.error_log_view.setPlainText(detail_text)
+            has_details = bool(detail_text.strip())
+            self.btn_error_toggle_log.setVisible(has_details)
+            if info.searched_paths and not info.log_lines:
+                self._error_toggle_show_label = "Show Searched Paths"
+                self._error_toggle_hide_label = "Hide Searched Paths"
+            else:
+                n_lines = len(info.log_lines) if info.log_lines else 20
+                self._error_toggle_show_label = f"Show Log ({n_lines} lines)"
+                self._error_toggle_hide_label = "Hide Log"
+            show_now = bool(expand_details and has_details)
+            self.btn_error_toggle_log.blockSignals(True)
+            self.btn_error_toggle_log.setChecked(show_now)
+            self.btn_error_toggle_log.setText(
+                self._error_toggle_hide_label if show_now else self._error_toggle_show_label
+            )
+            self.btn_error_toggle_log.blockSignals(False)
+            self.error_log_view.setVisible(show_now)
+            panel.setVisible(True)
+
+        def _clear_error_panel(self) -> None:
+            self._active_error_recovery = None
+            panel = getattr(self, "error_panel", None)
+            if panel is not None:
+                panel.setVisible(False)
+            log_view = getattr(self, "error_log_view", None)
+            if log_view is not None:
+                log_view.setVisible(False)
+
+        def _on_error_log_toggled(self, checked: bool) -> None:
+            log_view = getattr(self, "error_log_view", None)
+            if log_view is not None:
+                log_view.setVisible(bool(checked))
+            show_lbl = getattr(self, "_error_toggle_show_label", "Show Log (20 lines)")
+            hide_lbl = getattr(self, "_error_toggle_hide_label", "Hide Log")
+            self.btn_error_toggle_log.setText(hide_lbl if checked else show_lbl)
+
+        def _copy_error_fix_command(self) -> None:
+            cmd = self.lbl_error_fix_cmd.text().strip()
+            if cmd:
+                QApplication.clipboard().setText(cmd)
+                self._set_vfio_notice(
+                    "Command Copied",
+                    "Fix command copied to clipboard.",
+                    seconds=3.5,
+                )
+
+        def _on_error_panel_primary_action(self) -> None:
+            info = getattr(self, "_active_error_recovery", None)
+            if info is None:
+                return
+            if info.action_key == "bind":
+                self._bind_selected_card()
+            elif info.action_key == "doctor":
+                self._run_doctor_diagnostics()
+            elif info.action_key == "retry":
+                self._clear_error_panel()
+                self.start_gaming_screen()
+
+        def _show_engine_failure_panel(
+            self,
+            title: str,
+            log_path: Optional[str] = None,
+        ) -> everlive_onboarding.RecoveryInfo:
+            streamer = getattr(self, "streamer", None)
+            eff_log = (
+                log_path
+                or getattr(streamer, "_vfio_log_path", "")
+                or os.path.join(CONFIG_DIR, "streamer.log")
+            )
+            s_bin = getattr(streamer, "streamer_bin", "") or ""
+            hw_info = getattr(streamer, "hw_info", None)
+            info = everlive_onboarding.classify_engine_failure(
+                title,
+                eff_log,
+                max_lines=20,
+                model=getattr(self, "model", MODEL_GC573),
+                streamer_bin=s_bin,
+                card=hw_info,
+                doctor_checks=getattr(self, "_onboarding_doctor_checks", None),
+            )
+            self._show_error_recovery(info, expand_details=(info.kind == "permission"))
+            return info
+
+        def _copy_full_diagnostics(self) -> None:
+            streamer = getattr(self, "streamer", None)
+            s_bin = getattr(streamer, "streamer_bin", "") or ""
+            model = getattr(self, "model", MODEL_GC573)
+            searched = engine_search_paths(os.path.basename(s_bin), model) if s_bin else None
+            log_path = getattr(streamer, "_vfio_log_path", "") or os.path.join(
+                CONFIG_DIR, "streamer.log"
+            )
+            hub_report = (
+                self._build_diagnostic_report()
+                if hasattr(self, "_build_diagnostic_report") and streamer is not None
+                else ""
+            )
+
+            def _build() -> str:
+                return everlive_onboarding.build_diagnostics_bundle(
+                    hub_version=__version__,
+                    hub_report=hub_report,
+                    streamer_bin=s_bin,
+                    searched_paths=searched,
+                    log_path=log_path,
+                    max_log_lines=20,
+                )
+
+            def _done(text: str) -> None:
+                QApplication.clipboard().setText(text)
+                self._set_vfio_notice(
+                    "Diagnostics Copied",
+                    "Doctor output, versions, paths, and log tail copied to clipboard.",
+                    seconds=4.0,
+                )
+
+            runner = getattr(self, "_task_runner", None)
+            if isinstance(runner, TaskRunner):
+                runner.submit(
+                    "copy_full_diagnostics",
+                    _build,
+                    on_success=_done,
+                    on_error=lambda exc: self._set_vfio_notice(
+                        "Diagnostics Error", str(exc), seconds=4.0
+                    ),
+                    single_flight=False,
+                )
+            else:
+                _done(_build())
+
         def _background_service_blocks_local_start(self) -> bool:
             if not self._background_service_active:
                 return False
@@ -8353,10 +9323,13 @@ if HAS_QT:
                 os.path.isfile(self.streamer.streamer_bin)
                 and os.access(self.streamer.streamer_bin, os.X_OK)
             ):
-                folder = os.path.basename(userd_dir(self.streamer.model))
-                self._set_vfio_notice(
-                    "Userspace Engine Missing", f"Build it with: make -C tools/{folder}"
+                info = everlive_onboarding.describe_missing_engine(
+                    os.path.basename(self.streamer.streamer_bin),
+                    userd_dir(self.streamer.model),
+                    model=self.streamer.model,
                 )
+                self._show_error_recovery(info, expand_details=True)
+                self._set_vfio_notice(info.title, f"Install with: {info.fix_command}")
                 return False
             if self._takeover_pending:
                 return True
@@ -9861,9 +10834,7 @@ if HAS_QT:
                     continue
                 rec_badge, rec_err = format_tile_recording_badge(progress_by_pci.get(pci, ()))
                 if not sess.alive:
-                    err = sess.last_error or (
-                        f"Engine stopped (see {sess.log_path or '~/.config/everlive/multi/'})"
-                    )
+                    err = sess.last_error or "Engine stopped — inspect inline log"
                     inp = everlive_multi.input_label_for(sess.card, sess.last_status)
                     tile.set_tile_state(
                         input_text=f"{inp} · Stopped",
@@ -9873,6 +10844,11 @@ if HAS_QT:
                         error_text=err,
                     )
                     if sel_id:
+                        if self._card_errors.get(sel_id) != err:
+                            self._show_engine_failure_panel(
+                                f"{card_display_name(sess.card)} Engine Stopped",
+                                log_path=sess.log_path,
+                            )
                         self._card_errors[sel_id] = err
                     continue
 
@@ -10221,10 +11197,7 @@ if HAS_QT:
                 return True
             mv = getattr(self, "_mv_runner", None)
             mv_has_alive = bool(mv is not None and any(s.alive for s in mv.sessions))
-            shm_alive = any(
-                os.path.exists(f"/dev/shm/{m}_v4l2_shm")
-                for m in (MODEL_GC573, MODEL_GC570D, MODEL_HWSUHD)
-            )
+            shm_alive = card_profile.any_framestore_shm_exists()
             primary_ready = (not self.vfio_mode) or bool(
                 self.streamer.is_running
                 or self._remote
@@ -10643,6 +11616,7 @@ if HAS_QT:
                     parent_winid=parent_wid,
                 )
                 if success:
+                    self._clear_error_panel()
                     self._set_launch_running(True, "gaming")
                     if getattr(self.streamer, "_stopped_duo_service", False):
                         self._service_was_active = True
@@ -10656,13 +11630,35 @@ if HAS_QT:
                     QTimer.singleShot(350, self._ipc_try_attach)
                 else:
                     self._refresh_stage_overlay()
-                    self._set_vfio_notice(
-                        "Userspace Engine Failed",
-                        "See ~/.config/everlive/streamer.log for the hardware error",
-                    )
+                    info = self._show_engine_failure_panel("Userspace Engine Failed")
+                    self._set_vfio_notice(info.title, info.summary)
                     self._restore_service_after_failed_start()
                     QTimer.singleShot(300, self._restore_led_after_stream)
                 return
+
+            if not self.uvc_mode and not getattr(self.streamer, "kernel_mode", False):
+                cards = getattr(self, "_capture_cards", None) or []
+                unbound = [
+                    c for c in cards if c.get("pci") and str(c.get("driver") or "") != "vfio-pci"
+                ]
+                if unbound:
+                    card = unbound[0]
+                    cmd = everlive_onboarding.bind_command_for_card(card)
+                    info = everlive_onboarding.RecoveryInfo(
+                        kind="unbound",
+                        title="Card detected, not bound → Bind",
+                        summary=(
+                            f"{card_display_name(card)} is not bound to vfio-pci yet. "
+                            "Click Bind to attach the VFIO driver."
+                        ),
+                        fix_command=f"sudo {' '.join(cmd)}" if cmd else "",
+                        fix_note="Click Bind to attach vfio-pci without opening a terminal.",
+                        action_label="Bind",
+                        action_key="bind",
+                    )
+                    self._show_error_recovery(info)
+                    self._set_vfio_notice(info.title, info.summary)
+                    return
 
             preset = self.combo_presets.currentText()
             vol = self.slider_vol.value() / 100.0
@@ -10785,6 +11781,7 @@ if HAS_QT:
                 fg_low_latency=fg_cfg["fg_low_latency"],
             )
             if success:
+                self._clear_error_panel()
                 self._set_launch_running(True, "studio")
                 if getattr(self.streamer, "_stopped_duo_service", False):
                     self._service_was_active = True
@@ -10807,10 +11804,8 @@ if HAS_QT:
                     )
                 self._check_audio_sink()
             else:
-                self._set_vfio_notice(
-                    "Studio Engine Failed",
-                    "See ~/.config/everlive/streamer.log for the hardware error",
-                )
+                info = self._show_engine_failure_panel("Studio Engine Failed")
+                self._set_vfio_notice(info.title, info.summary)
                 self._restore_service_after_failed_start()
                 QTimer.singleShot(300, self._restore_led_after_stream)
 
@@ -11117,6 +12112,20 @@ if HAS_QT:
                 self.btn_mute.setToolTip(f"Mute HDMI audio for {active_name} (active Hub card).")
             if hasattr(self, "slider_vol") and combo.count() > 1:
                 self.slider_vol.setToolTip(f"Volume 0-150% for {active_name} (active Hub card).")
+            btn_bind = getattr(self, "btn_bind_card", None)
+            if btn_bind is not None:
+                active_card = cards_by_id.get(current_id) or (
+                    next(iter(cards_by_id.values()), None) if len(cards_by_id) == 1 else None
+                )
+                needs_bind = bool(
+                    active_card
+                    and active_card.get("pci")
+                    and str(active_card.get("driver") or "") != "vfio-pci"
+                    and active_card.get("mode") != "uvc"
+                )
+                btn_bind.setVisible(needs_bind)
+                if needs_bind and active_card is not None:
+                    btn_bind.setToolTip(f"Bind {card_display_name(active_card)} to vfio-pci.")
 
         def _select_card_combo(self, pci: Optional[str]):
             if not hasattr(self, "combo_card"):
@@ -11237,10 +12246,21 @@ if HAS_QT:
                 )
                 args = [script, "--bind"] if script is not None else []
             if script is None or not shutil.which("pkexec"):
-                self._card_switch_failed(
-                    f"{label} is not bound to vfio-pci; run sudo ./install.sh or ./play.sh once.",
-                    pci=card_selection_id(card),
+                cmd = everlive_onboarding.bind_command_for_card(card)
+                cmd_str = f"sudo {' '.join(cmd)}" if cmd else "sudo ./install.sh"
+                msg = f"{label} is not bound to vfio-pci; run {cmd_str} or ./play.sh once."
+                self._show_error_recovery(
+                    everlive_onboarding.RecoveryInfo(
+                        kind="unbound",
+                        title="Card detected, not bound → Bind",
+                        summary=msg,
+                        fix_command=cmd_str,
+                        fix_note="pkexec or everlive-vfio-bind was not available for GUI binding.",
+                        action_label="Run Diagnostics",
+                        action_key="doctor",
+                    )
                 )
+                self._card_switch_failed(msg, pci=card_selection_id(card))
                 return
             pci = card.get("pci")
             if pci:
@@ -11265,6 +12285,20 @@ if HAS_QT:
                 if fresh is not None and fresh["mode"] == "vfio":
                     self._finish_card_switch(fresh, label)
                 else:
+                    cmd = everlive_onboarding.bind_command_for_card(card)
+                    cmd_str = f"sudo {' '.join(cmd)}" if cmd else ""
+                    self._show_error_recovery(
+                        everlive_onboarding.RecoveryInfo(
+                            kind="unbound",
+                            title="Card Bind Failed",
+                            summary=f"Could not bind {label} to vfio-pci.",
+                            fix_command=cmd_str,
+                            fix_note="Run the command above or check IOMMU/VFIO via Run Diagnostics.",
+                            action_label="Bind",
+                            action_key="bind",
+                            log_lines=out.splitlines()[-20:] if out else [],
+                        )
+                    )
                     self._card_switch_failed(
                         f"Could not bind {label} to vfio-pci.", pci=card_selection_id(card)
                     )
@@ -11292,9 +12326,29 @@ if HAS_QT:
                         break
             self._primary_rec_error = ""
             save_settings({"card_pci": card["pci"]})
+            if hasattr(self, "btn_studio"):
+                self.btn_studio.setEnabled(self.vfio_mode)
+                preload_lib = self.card_profile.preload_library or "userspace SHM"
+                self.btn_studio.setToolTip(
+                    (
+                        "Runs the userspace engine headless and publishes native video & audio "
+                        f"to PipeWire, Userspace SHM ({preload_lib}), and optional V4L2 for "
+                        "OBS/Discord."
+                    )
+                    if self.vfio_mode
+                    else "Studio / headless mode requires the userspace VFIO engine."
+                )
+            if hasattr(self, "btn_resync"):
+                self.btn_resync.setToolTip(
+                    "Restart the userspace VFIO engine. HDMI hot-switching is automatic."
+                    if self.vfio_mode
+                    else "Trigger hardware HDMI handshake (HPD pulse) - also key 'H' in window"
+                )
+            self._clear_error_panel()
             self._apply_card_profile()
             self._refresh_primary_tile_bar()
             self._refresh_card_switcher(rescan_bindings=True)
+            self._refresh_onboarding_banner()
             self._card_switching = False
             print(f"[*] Console Hub switched to {label} ({new.model_label}).")
             self._set_vfio_notice("Capture Card", f"Switched to {label}", seconds=5.0)
@@ -13015,10 +14069,8 @@ if HAS_QT:
                     self._set_launch_running(False)
                     QTimer.singleShot(900, self._restore_led_after_stream)
                     if not self.streamer._vfio_saw_output:
-                        self._set_vfio_notice(
-                            "Userspace Engine Stopped",
-                            "See ~/.config/everlive/streamer.log for the hardware error",
-                        )
+                        info = self._show_engine_failure_panel("Userspace Engine Stopped")
+                        self._set_vfio_notice(info.title, info.summary)
                     else:
                         self._set_vfio_standby(self.streamer.get_signal_info())
                     return

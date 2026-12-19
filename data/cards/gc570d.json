@@ -5,6 +5,16 @@
   "short_label": "GC570D • DUO",
   "bus": "pci",
   "socket": "everlive-gc570d.sock",
+  "socket_template": "everlive-gc570d-{bdf}.sock",
+  "shm_name": "/gc570d_v4l2_shm",
+  "shm_template": "/gc570d-{bdf}_v4l2_shm",
+  "audio_tap": "everlive-capture-audio",
+  "audio_tap_template": "everlive-gc570d-{bdf}-audio",
+  "audio_nodes": ["gc570d_hdmi1_audio", "gc570d_hdmi2_audio"],
+  "audio_node_templates": [
+    "gc570d-{bdf}-hdmi1-audio",
+    "gc570d-{bdf}-hdmi2-audio"
+  ],
   "engine_dir": "opengc570d-userd",
   "engine_bin": "opengc570d-userd",
   "input_count": 2,

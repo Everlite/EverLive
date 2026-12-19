@@ -1,6 +1,8 @@
 <!-- SPDX-License-Identifier: GPL-2.0-only -->
 # Adding a New Capture Card to EverLive
 
+> **Authoritative Reference:** For the current card manifest schema (`data/cards/*.json` + `tools/cards/gen.py`), `libeverlive-core` APIs (`everlive_vfio`, `everlive_ipc_server`, `everlive_audio_tap`, `everlive_framestore`), node allocations, HIL QA checklist, and security review gates, see [`docs/HARDWARE_IMPLEMENTATION_GUIDE.md`](HARDWARE_IMPLEMENTATION_GUIDE.md). Use this document as supplemental reverse-engineering context.
+
 This guide documents the contributor workflow for adding support for new capture hardware to EverLive. It covers the complete architecture from hardware reverse-engineering and core library registration down to userspace DMA streaming, JSON-RPC 2.0 control, packaging, and unit testing.
 
 > **Contribution Path for Hardware Explorers**:
@@ -16,7 +18,7 @@ EverLive separates hardware abstraction, streaming daemons, and client applicati
 - **Engine Daemon (`tools/opengc*-userd`)**: Runs the hardware-specific driver logic, manages video/audio streaming, publishes post-processing frames to the shared store, and hosts the Unix domain socket server (`everlive.sock`).
 - **Clients & Packaging**: The PySide6 Console Hub (`tools/everlive/everlive_viewer.py`), the `everlive-ctl` CLI, system udev rules, modprobe configs, optional per-card V4L2 preload DSOs, and Arch/AUR packaging (`packaging/arch/`).
 
-```
+```text
 +--------------------------------------------------------------------------+
 |                        EverLive Architecture                             |
 +--------------------------------------------------------------------------+
@@ -255,9 +257,10 @@ Current examples:
 | GC573 | `/gc573_v4l2_shm` | 63 | 1 | 3840×2160 | 1920×1080 | `0x02000000` |
 
 **Node allocation:** reserve `/dev/video60–69` for EverLive preload nodes.
-GC570D uses 60/61 and GC573 uses 63; `/dev/video62` is currently unused and the
-next recommended allocation is 64. A new card must use a `node_base` range that
-does not overlap another preload descriptor or a real system node.
+GC570D uses 60/61, GC573 uses 63, HWS UHD uses 64, and the webcam bridge
+(`everlive_camd`) uses 65; the next available preload slots are 66–69. A new
+card must use a `node_base` range that does not overlap another preload
+descriptor or a real system node.
 
 **Store geometry:** use three slots per port. The card-specific `frame_stride`
 must hold the largest source YUY2 frame (`3840×2160×2 = 16,588,800` bytes for
@@ -665,8 +668,12 @@ Publisher contract:
 - Keep the raw `mmap`/`munmap`/`close` syscalls inside `everlive_framestore.c`.
   Replacing them with libc calls reintroduces the deadlock that occurs when the
   preload shim attaches a store while holding its own internal mutex.
-- One publisher per card model is supported. Two simultaneous instances of the
-  same model share one store name and are not currently isolated.
+- Multiple simultaneous instances of the same model are isolated via
+  manifest-driven templates (`socket_template`, `shm_template`,
+  `audio_tap_template`, `audio_node_templates` in `data/cards/<slug>.json`).
+  Resolve the store name with `everlive_framestore_resolve_name()` (honouring
+  `--shm-name`, `EVERLIVE_SHM_<SLUG>`, `EVERLIVE_SHM`, and
+  `EVERLIVE_CARD_ISOLATE=1`) so each BDF receives its own `/dev/shm` segment.
 
 The store payload is YUY2 by design. Branch B engines that capture MJPEG/NV12
 must decode/convert to YUY2 before calling `everlive_framestore_publish()`.
@@ -761,7 +768,7 @@ To ensure compatibility with the PySide6 Console Hub, `status.get` must return a
   "id": 1,
   "result": {
     "proto": 1,
-    "version": "2.1.0",
+    "version": "2.2.0",
     "pid": 21080,
     "headless": false,
     "streaming": true,

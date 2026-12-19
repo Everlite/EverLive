@@ -40,6 +40,8 @@ INTERCEPT_BUILD ?= $(or $(shell command -v intercept-build 2>/dev/null),$(shell 
 SHELLCHECK      ?= shellcheck
 RUFF            ?= ruff
 BANDIT          ?= bandit
+DOCS_CHECK_EXTERNAL ?= 0
+DOCS_CHECK_TIMEOUT  ?= 5
 
 # P2-3 / #103: the tree uses GNU void-pointer arithmetic (allowed by -std=gnu11)
 # and the kernel-derived readl_poll_timeout() statement-expression macro, which
@@ -78,7 +80,7 @@ ICON_SIZES  := 16 32 48 64 128 256 512
 VIEWER_PY := everlive_client.py card_profile.py card_profile_data.py \
              service_manager.py app_integrations.py everlive_recorder.py \
              gc553g2_control.py ui_theme.py ui_widgets.py fa_icons.py \
-             everlive_multi.py everlive_cam.py
+             everlive_multi.py everlive_cam.py everlive_onboarding.py
 VIEWER_ASSETS := fonts/fa-solid-900.ttf fonts/fa-brands-400.ttf \
                  fonts/LICENSE.txt fonts/chevron-down.png \
                  fonts/NotoSans-Regular.ttf fonts/NotoSans-SemiBold.ttf \
@@ -92,7 +94,7 @@ L := $(DESTDIR)$(EVERLIVE_LIBDIR)
 
 .PHONY: all core gc573 gc570d hwsuhd cam test check asan tsan coverage fuzz \
 	fuzz-build clean osd-theme lint lint-c lint-analyzer lint-tidy lint-shell \
-	lint-python release-check abi-check bench
+	lint-python release-check abi-check bench docs-check docs-check-external
 
 all: core gc573 gc570d cam
 
@@ -195,6 +197,12 @@ lint-python:
 
 release-check:
 	$(PYTHON) tools/check_version_sync.py --check-binaries
+
+docs-check:
+	$(PYTHON) tools/check_docs.py $(if $(filter 1 true yes,$(DOCS_CHECK_EXTERNAL)),--check-external --external-timeout $(DOCS_CHECK_TIMEOUT),)
+
+docs-check-external:
+	$(PYTHON) tools/check_docs.py --check-external --external-timeout $(DOCS_CHECK_TIMEOUT)
 
 abi-check: all hwsuhd
 	$(PYTHON) tools/check_abi.py

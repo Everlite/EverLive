@@ -30,7 +30,7 @@ integration files, usage documentation, and the functional interoperability
 information needed to operate the device: PCI and I2C identifiers, register
 operations, timing and format tables, EDID data, and a generated tone-mapping
 lookup table. See [`docs/REVERSE_ENGINEERING.md`](docs/REVERSE_ENGINEERING.md)
-and [`docs/USERSPACE.md`](docs/USERSPACE.md) for an honest description of how
+and [`README.md`](README.md) for an honest description of how
 that information was obtained and how AI agents (including Gemini Argon) were
 used.
 
