@@ -9,6 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+---
+
+## [2.2.0] - 2026-12-19
+
+### Added
+- **Multi-card identity, per-card/BDF routing & onboarding (`#123`, `#133`, `#135`, `#194`, `#195`, `#201`, `#203`):**
+  - Manifest-driven per-card and BDF-scoped IPC sockets, SHM segments, and PipeWire audio tap/node names (`tools/cards/gen.py`, `packaging/libexec/everlive-card-env`, `libeverlive-core`).
+  - First-run onboarding banner, 6-step setup checklist, single-card bind UX, inline error recovery, and multi-card switcher/multiview tile telemetry (`everlive_onboarding.py`, `everlive_viewer.py`).
+- **Consolidated Integrations tab (`#134`, `#192`):** unified OBS, virtual camera (`/dev/video10`), `LD_PRELOAD` shim, and PipeWire audio routing setup into the Hub Integrations tab.
+- **Accessibility, shortcuts & non-blocking Hub (`#130`, `#131`, `#132`):** improved contrast/focus rings/reduced-motion support, scoped single-key shortcuts (`WindowShortcut`), and moved blocking subprocess/service calls off the GUI thread.
+
+### Packaging & CI
+- **Single-source Makefile installer & hardened UX (`#124`, `#126`, `#190`, `#191`):** manifest-driven install/uninstall parity, `install.sh` preflight checks, and `--dry-run`.
+- **Automated documentation & governance gates (`#137`, `#139`, `#140`, `#141`, `#143`, `#197`–`#200`, `#202`):** added `make docs-check` (`tools/check_docs.py`), `docs/HARDWARE_IMPLEMENTATION_GUIDE.md`, `docs/RELEASE.md`, `docs/SECURITY_CHECKLIST.md`, `docs/DEPRECATION.md`, `docs/T2-VERIFICATION.md`, `docs/audit/2026-11.md`, ADRs `0001–0005`, `.github/CODEOWNERS`, and `tools/release.sh`.
+
 ### Documentation & Governance
 - **2026-11 Audit Register & Public Response (`P7-1`, `#137`):**
   - Published [`docs/audit/2026-11.md`](docs/audit/2026-11.md) using the Step 0 schema (67 rows covering all 61 tracked `plan/hardening` issues `#83`–`#143` plus stale, framing-corrected, and unitemised claims, with 0 confirmed Critical/High items lacking an owner and release) and linked it from [`SECURITY.md`](SECURITY.md), [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md), [`README.md`](README.md), [`docs/RELEASE.md`](docs/RELEASE.md), and `tools/release.sh`.

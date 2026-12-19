@@ -768,7 +768,7 @@ To ensure compatibility with the PySide6 Console Hub, `status.get` must return a
   "id": 1,
   "result": {
     "proto": 1,
-    "version": "2.1.0",
+    "version": "2.2.0",
     "pid": 21080,
     "headless": false,
     "streaming": true,
