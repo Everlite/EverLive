@@ -10650,10 +10650,7 @@ if HAS_QT:
                 return True
             mv = getattr(self, "_mv_runner", None)
             mv_has_alive = bool(mv is not None and any(s.alive for s in mv.sessions))
-            shm_alive = any(
-                os.path.exists(f"/dev/shm/{m}_v4l2_shm")
-                for m in (MODEL_GC573, MODEL_GC570D, MODEL_HWSUHD)
-            )
+            shm_alive = card_profile.any_framestore_shm_exists()
             primary_ready = (not self.vfio_mode) or bool(
                 self.streamer.is_running
                 or self._remote

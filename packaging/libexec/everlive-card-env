@@ -3,6 +3,82 @@
 # Generated from data/cards/*.json by tools/cards/gen.py — do not edit.
 # shellcheck disable=SC2034
 
+everlive_pci_slug() {
+    local raw="${1:-}"
+    local lowered slug
+
+    lowered="$(printf '%s' "${raw}" | tr '[:upper:]' '[:lower:]')"
+    lowered="${lowered#0000:}"
+    slug="$(printf '%s' "${lowered}" | sed -E 's/[^0-9a-z]+/-/g; s/^-+//; s/-+$//')"
+    [ -n "${slug}" ] || return 1
+    echo "${slug}"
+}
+
+everlive_card_socket_name() {
+    local model="${1:-}"
+    local bdf="${2:-}"
+    local slug=""
+
+    if [ -n "${bdf}" ]; then
+        slug="$(everlive_pci_slug "${bdf}")" || return 1
+    fi
+    case "${model}" in
+        "gc570d") if [ -n "${slug}" ]; then echo "everlive-gc570d-${slug}.sock"; else echo "everlive-gc570d.sock"; fi ;;
+        "gc573") if [ -n "${slug}" ]; then echo "everlive-gc573-${slug}.sock"; else echo "everlive.sock"; fi ;;
+        "hwsuhd") if [ -n "${slug}" ]; then echo "everlive-hwsuhd-${slug}.sock"; else echo "everlive-hwsuhd.sock"; fi ;;
+        "gc553g2") if [ -n "${slug}" ]; then echo "everlive-gc553g2-${slug}.sock"; else echo "everlive-gc553g2.sock"; fi ;;
+        *) return 1 ;;
+    esac
+}
+
+everlive_card_shm_name() {
+    local model="${1:-}"
+    local bdf="${2:-}"
+    local slug=""
+
+    if [ -n "${bdf}" ]; then
+        slug="$(everlive_pci_slug "${bdf}")" || return 1
+    fi
+    case "${model}" in
+        "gc570d") if [ -n "${slug}" ]; then echo "/gc570d-${slug}_v4l2_shm"; else echo "/gc570d_v4l2_shm"; fi ;;
+        "gc573") if [ -n "${slug}" ]; then echo "/gc573-${slug}_v4l2_shm"; else echo "/gc573_v4l2_shm"; fi ;;
+        "hwsuhd") if [ -n "${slug}" ]; then echo "/hwsuhd-${slug}_v4l2_shm"; else echo "/hwsuhd_v4l2_shm"; fi ;;
+        *) return 1 ;;
+    esac
+}
+
+everlive_card_audio_tap_name() {
+    local model="${1:-}"
+    local bdf="${2:-}"
+    local slug=""
+
+    if [ -n "${bdf}" ]; then
+        slug="$(everlive_pci_slug "${bdf}")" || return 1
+    fi
+    case "${model}" in
+        "gc570d") if [ -n "${slug}" ]; then echo "everlive-gc570d-${slug}-audio"; else echo "everlive-capture-audio"; fi ;;
+        "gc573") if [ -n "${slug}" ]; then echo "everlive-gc573-${slug}-audio"; else echo "everlive-capture-audio"; fi ;;
+        "hwsuhd") if [ -n "${slug}" ]; then echo "everlive-hwsuhd-${slug}-audio"; else echo "everlive-capture-audio"; fi ;;
+        *) return 1 ;;
+    esac
+}
+
+everlive_card_audio_node_name() {
+    local model="${1:-}"
+    local idx="${2:-0}"
+    local bdf="${3:-}"
+    local slug=""
+
+    if [ -n "${bdf}" ]; then
+        slug="$(everlive_pci_slug "${bdf}")" || return 1
+    fi
+    case "${model}:${idx}" in
+        "gc570d:0") if [ -n "${slug}" ]; then echo "gc570d-${slug}-hdmi1-audio"; else echo "gc570d_hdmi1_audio"; fi ;;
+        "gc570d:1") if [ -n "${slug}" ]; then echo "gc570d-${slug}-hdmi2-audio"; else echo "gc570d_hdmi2_audio"; fi ;;
+        *) return 1 ;;
+    esac
+}
+
 everlive_card_model_for_bdf() {
     local bdf="${1:-}"
     local dev="/sys/bus/pci/devices/${bdf}"

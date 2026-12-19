@@ -300,14 +300,25 @@ def _refresh_desktop_database() -> None:
         pass
 
 
-def launch_command(app: AppEntry, library: str) -> str:
-    return f"env LD_PRELOAD={shlex.quote(library)} {app.exec_line}"
+def launch_command(app: AppEntry, library: str, shm_name: Optional[str] = None) -> str:
+    env_parts = []
+    if shm_name:
+        env_parts.append(f"EVERLIVE_SHM={shlex.quote(shm_name)}")
+    env_parts.append(f"LD_PRELOAD={shlex.quote(library)}")
+    return f"env {' '.join(env_parts)} {app.exec_line}"
 
 
-def test_camera(library: str, node: str, timeout: float = 5.0) -> Tuple[bool, str]:
+def test_camera(
+    library: str,
+    node: str,
+    timeout: float = 5.0,
+    shm_name: Optional[str] = None,
+) -> Tuple[bool, str]:
     """Open @node through the preload shim and return diagnostic output."""
     env = dict(os.environ)
     env["LD_PRELOAD"] = library
+    if shm_name:
+        env["EVERLIVE_SHM"] = shm_name
     if shutil.which("v4l2-ctl"):
         cmd = ["v4l2-ctl", "-d", node, "--all"]
     elif shutil.which("ffmpeg"):

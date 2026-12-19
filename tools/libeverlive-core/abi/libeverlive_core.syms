@@ -1,5 +1,10 @@
 everlive_build_id
+everlive_card_audio_node_name
+everlive_card_audio_tap_name
 everlive_card_ops_for
+everlive_card_resources_for
+everlive_card_shm_name
+everlive_card_socket_name
 everlive_core_version
 everlive_ctl_build_request
 everlive_ctl_format_exposure
@@ -10,6 +15,7 @@ everlive_ctl_parse_hex_rgb
 everlive_ctl_response_has_error
 everlive_detect_installed_cards
 everlive_find_card_by_slug
+everlive_format_pci_slug
 everlive_format_version
 everlive_framestore_alive
 everlive_framestore_bdf
@@ -21,6 +27,7 @@ everlive_framestore_read_begin
 everlive_framestore_read_snapshot
 everlive_framestore_read_validate
 everlive_framestore_reset
+everlive_framestore_resolve_name
 everlive_framestore_set_geometry
 everlive_framestore_slot_count
 everlive_get_card_registry
@@ -46,6 +53,7 @@ everlive_ipc_is_security_error
 everlive_ipc_peer_identity
 everlive_ipc_prepare_runtime_dir
 everlive_ipc_prepare_socket_path
+everlive_ipc_resolve_card_socket_path
 everlive_ipc_resolve_socket_path
 everlive_ipc_runtime_dir
 everlive_ipc_runtime_subdir

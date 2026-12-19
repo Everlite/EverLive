@@ -11,8 +11,9 @@
 
 #define HWS_CAMERA_SHM_NAME	"/hwsuhd_v4l2_shm"
 
-int hws_camera_start(const char *pci_bdf);
+int hws_camera_start(const char *pci_bdf, const char *shm_override);
 void hws_camera_stop(void);
+const char *hws_camera_shm_name(void);
 bool hws_camera_active(void);
 bool hws_camera_publish(const void *frame, size_t bytes, unsigned int width,
 			unsigned int height, bool no_signal);

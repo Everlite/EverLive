@@ -16,20 +16,34 @@
 #include <string.h>
 
 static struct everlive_framestore *g_camera_fs;
+static char g_camera_shm_name[64] = "/gc573_v4l2_shm";
 
-int gc573_camera_start(const char *pci_bdf)
+int gc573_camera_start(const char *pci_bdf, const char *shm_override)
 {
+	char resolved[64];
+	int ret;
+
+	if (g_camera_fs)
+		return 0;
+
+	ret = everlive_framestore_resolve_name("gc573", pci_bdf, shm_override,
+					       resolved, sizeof(resolved));
+	if (ret < 0) {
+		fprintf(stderr,
+			"[gc573 WARN] Virtual camera SHM name invalid: %s\n",
+			strerror(-ret));
+		return ret;
+	}
+	snprintf(g_camera_shm_name, sizeof(g_camera_shm_name), "%s", resolved);
+
 	struct everlive_framestore_config cfg = {
-		.name = "/gc573_v4l2_shm",
+		.name = g_camera_shm_name,
 		.pci_bdf = pci_bdf,
 		.port_count = 1,
 		.slot_count = 3,
 		.frame_stride = 3840U * 2160U * 2U,
 	};
 	int err;
-
-	if (g_camera_fs)
-		return 0;
 
 	errno = 0;
 	g_camera_fs = everlive_framestore_create(&cfg);
@@ -43,6 +57,11 @@ int gc573_camera_start(const char *pci_bdf)
 	}
 
 	return 0;
+}
+
+const char *gc573_camera_shm_name(void)
+{
+	return g_camera_shm_name;
 }
 
 void gc573_camera_stop(void)
