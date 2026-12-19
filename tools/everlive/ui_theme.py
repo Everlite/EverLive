@@ -250,6 +250,58 @@ QFrame#cardFrame {
     border: 1px solid @BORDER@;
     border-radius: @RADIUS@;
 }
+QFrame#onboardingBanner {
+    background-color: @SURFACE@;
+    border: 1px solid @BLUE@;
+    border-radius: @RADIUS@;
+}
+QFrame#onboardingBanner[tone="warn"] {
+    border-color: @WARN_BORDER@;
+}
+QLabel#onboardingTitle {
+    color: @TEXT@;
+    font-size: 15px;
+    font-weight: 700;
+}
+QLabel#onboardingSummary {
+    color: @TEXT_MUTED@;
+    font-size: 13px;
+}
+QLabel#onboardingSteps {
+    color: @TEXT_DIM@;
+    font-size: 12px;
+    font-weight: 600;
+}
+QLabel#dialogTitle {
+    color: @TEXT@;
+    font-size: 16px;
+    font-weight: 700;
+}
+QFrame#onboardingStepCard {
+    background-color: @SURFACE@;
+    border: 1px solid @BORDER@;
+    border-radius: 8px;
+}
+QFrame#onboardingStepCard[stepState="action"] {
+    border-color: @WARN_BORDER@;
+}
+QFrame#onboardingStepCard[stepState="done"] {
+    border-color: @MINT_BORDER@;
+}
+QLabel#onboardingStepTitle {
+    color: @TEXT@;
+    font-size: 14px;
+    font-weight: 700;
+}
+QLabel#onboardingCommand {
+    background-color: @KBD_BG@;
+    color: @TEXT@;
+    border: 1px solid @BORDER@;
+    border-radius: @SEGMENT_RADIUS@;
+    padding: 4px 8px;
+    font-family: @MONO_STACK@;
+    font-size: 11.5px;
+}
 QGroupBox#cameraGroup {
     background: transparent;
     border: none;
@@ -775,14 +827,32 @@ QPushButton#btnGhost:checked {
     color: @BLUE_TEXT@;
     border-color: @BLUE_HOVER@;
 }
+QPushButton#btnPrimary {
+    background-color: @BLUE@;
+    color: @BLUE_TEXT@;
+    border: 1px solid @BLUE_HOVER@;
+    font-weight: 600;
+}
+QPushButton#btnPrimary:hover {
+    background-color: @BLUE_HOVER@;
+    border-color: @BLUE_HOVER@;
+}
+QPushButton#btnPrimary:pressed {
+    background-color: @INPUT_BG@;
+}
+QPushButton#btnPrimary:disabled {
+    background-color: @SURFACE_RAISED@;
+    color: @TEXT_DIM@;
+    border-color: @BORDER@;
+}
 QPushButton#btnLaunchStart {
     background-color: qlineargradient(x1:0, y1:0, x2:1, y2:0,
         stop:0 #25856B, stop:1 #36A888);
     border: 1px solid #5ED4B2;
     color: #FFFFFF;
-    font-size: 12px;
+    font-size: 13px;
     font-weight: 700;
-    padding: 5px 15px;
+    padding: 0px 15px;
 }
 QPushButton#btnLaunchStart:hover {
     background-color: qlineargradient(x1:0, y1:0, x2:1, y2:0,

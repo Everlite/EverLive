@@ -67,10 +67,22 @@ class TokenTests(unittest.TestCase):
             "QFrame#telemetryDeck",
             "QFrame#cardFrame",
             "QFrame#edidCard",
+            "QFrame#onboardingBanner",
         ):
             start = stylesheet.index(needle)
             block = stylesheet[start : stylesheet.index("}", start)]
             self.assertIn("border-radius: 12px", block, needle)
+
+    def test_onboarding_selectors_and_primary_button(self):
+        stylesheet = ui_theme.build_stylesheet()
+        for selector in (
+            "QFrame#onboardingBanner",
+            "QFrame#onboardingStepCard",
+            "QPushButton#btnPrimary",
+            "QLabel#onboardingCommand",
+            "QLabel#dialogTitle",
+        ):
+            self.assertIn(selector, stylesheet, selector)
 
         start = stylesheet.index("QFrame#sourceGroup")
         block = stylesheet[start : stylesheet.index("}", start)]
