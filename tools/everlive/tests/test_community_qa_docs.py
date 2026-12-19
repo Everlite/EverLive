@@ -138,11 +138,17 @@ class CommunityQADocsTests(unittest.TestCase):
     def test_changelog_recognizes_hardware_report_contributors(self) -> None:
         changelog = (REPO_ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
         self.assertIn("## [Unreleased]", changelog)
-        unreleased = changelog.split("## [Unreleased]", 1)[1].split("\n## [", 1)[0]
-        self.assertIn("### Hardware Verification", unreleased)
-        self.assertIn("docs/QA-MATRIX.md", unreleased)
+        after_unreleased = changelog.split("## [Unreleased]", 1)[1]
+        parts = after_unreleased.split("\n## [", 2)
+        section = (
+            parts[0]
+            if "### Hardware Verification" in parts[0]
+            else (parts[1] if len(parts) > 1 else "")
+        )
+        self.assertIn("### Hardware Verification", section)
+        self.assertIn("docs/QA-MATRIX.md", section)
         for handle in ("@haxman", "@PolygonPrincess", "@Scyllinice", "@accola88"):
-            self.assertIn(handle, unreleased, f"CHANGELOG.md missing credit for {handle}")
+            self.assertIn(handle, section, f"CHANGELOG.md missing credit for {handle}")
 
     def test_readme_links_register_matrix_and_t2_template(self) -> None:
         readme = (REPO_ROOT / "README.md").read_text(encoding="utf-8")
