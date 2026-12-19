@@ -297,13 +297,13 @@ def render_c_header(manifests: list[dict]) -> str:
         )
         res_entries.append(
             "\t{\n"
-            f'\t\t.model_slug = {json.dumps(card["slug"])},\n'
-            f'\t\t.socket_name = {json.dumps(card["socket"])},\n'
-            f'\t\t.socket_template = {json.dumps(card["socket_template"])},\n'
-            f'\t\t.shm_name = {json.dumps(card["shm_name"])},\n'
-            f'\t\t.shm_template = {json.dumps(card["shm_template"])},\n'
-            f'\t\t.audio_tap = {json.dumps(card["audio_tap"])},\n'
-            f'\t\t.audio_tap_template = {json.dumps(card["audio_tap_template"])},\n'
+            f"\t\t.model_slug = {json.dumps(card['slug'])},\n"
+            f"\t\t.socket_name = {json.dumps(card['socket'])},\n"
+            f"\t\t.socket_template = {json.dumps(card['socket_template'])},\n"
+            f"\t\t.shm_name = {json.dumps(card['shm_name'])},\n"
+            f"\t\t.shm_template = {json.dumps(card['shm_template'])},\n"
+            f"\t\t.audio_tap = {json.dumps(card['audio_tap'])},\n"
+            f"\t\t.audio_tap_template = {json.dumps(card['audio_tap_template'])},\n"
             f"\t\t.audio_node_count = {len(nodes)},\n"
             f"\t\t.audio_nodes = {{ {c_nodes} }},\n"
             f"\t\t.audio_node_templates = {{ {c_node_tmpls} }},\n"
