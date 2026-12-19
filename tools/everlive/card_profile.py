@@ -266,6 +266,7 @@ HWSUHD_SUBSYSTEM_ID = next(
 )
 
 PCI_DEVICES_DIR = "/sys/bus/pci/devices"
+SHM_ROOT = "/dev/shm"  # nosec B108
 _DETECT_CACHE: Optional[List[dict]] = None
 
 
@@ -598,7 +599,7 @@ def card_shm_name(model: str, pci: Optional[str] = None) -> str:
 def card_shm_path(model: str, pci: Optional[str] = None) -> str:
     """Return the ``/dev/shm/...`` path for ``model`` (+ ``pci``), or ``""``."""
     name = card_shm_name(model, pci)
-    return f"/dev/shm{name}" if name else ""
+    return f"{SHM_ROOT}{name}" if name else ""
 
 
 def card_audio_tap_name(model: str, pci: Optional[str] = None) -> str:
@@ -649,7 +650,7 @@ def card_shm_env(model: str, shm_name: Optional[str]) -> Dict[str, str]:
     return env
 
 
-def any_framestore_shm_exists(shm_root: str = "/dev/shm") -> bool:
+def any_framestore_shm_exists(shm_root: str = SHM_ROOT) -> bool:
     """Return True if any manifest-defined or per-BDF ``*_v4l2_shm`` exists."""
     for m in CARD_MANIFESTS:
         default_name = m.get("shm_name", "")
