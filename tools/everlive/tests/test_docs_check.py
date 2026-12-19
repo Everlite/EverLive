@@ -166,7 +166,9 @@ class TestDocsCheck(unittest.TestCase):
                 (root / rel).mkdir(parents=True, exist_ok=True)
             for card in (REPO_ROOT / "data" / "cards").glob("*.json"):
                 shutil.copy2(card, root / "data" / "cards" / card.name)
-            shutil.copy2(REPO_ROOT / "tools" / "cards" / "gen.py", root / "tools" / "cards" / "gen.py")
+            shutil.copy2(
+                REPO_ROOT / "tools" / "cards" / "gen.py", root / "tools" / "cards" / "gen.py"
+            )
             for f in (
                 "tools/libeverlive-core/everlive_card_registry.h",
                 "tools/everlive/card_profile_data.py",
