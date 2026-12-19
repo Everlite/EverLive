@@ -21,6 +21,7 @@ Update these tracked files for a new release:
 - [ ] `tools/opengc573-userd/README.md` (example `status.get` JSON response)
 - [ ] `docs/ADDING_A_NEW_CARD.md` (example `status.get` JSON response)
 - [ ] `CHANGELOG.md`: move `## [Unreleased]` entries into `## [X.Y.Z] - YYYY-MM-DD`, add any missing PR summaries since the previous tag, publish updated `make bench` performance budget numbers when they change, and keep an empty `## [Unreleased]` section at the top.
+- [ ] `docs/audit/2026-11.md`: update finding statuses and release versions for any hardening tasks shipped in `vX.Y.Z`.
 
 Verify everything matches before committing:
 
