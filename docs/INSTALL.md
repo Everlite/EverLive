@@ -31,15 +31,26 @@ sudo ./install.sh
 | `--no-lsfg`, `--no-framegen`, `--skip-framegen` | Skip `lsfg-vk` without prompting |
 | `--with-lsfg`, `--with-framegen` | Install optional `lsfg-vk` Vulkan layer without prompting (interactive runs prompt `[y/N]`; non-interactive runs skip unless requested) |
 | `--no-loopback`, `--skip-loopback` | Skip `v4l2loopback` (keeps the system free of DKMS/out-of-tree modules; use `LD_PRELOAD` or PipeWire window capture for OBS) |
+| `--with-loopback` | Install and configure the optional `v4l2loopback` virtual camera (`/dev/video10`, `/dev/video11`; default) |
+| `-h`, `--help` | Show installer usage, flags, and exit codes, then exit |
 
 Exit codes: `0` ok, `1` failed, `2` invalid CLI usage, `3` installation succeeded but a reboot or logout/login is required (only emitted when triggered by user groups, kernel module state, or udev reload).
 
-To remove EverLive and revert its system configuration (preserving `~/.config/everlive/` and logs unless `--purge` is passed):
+### Uninstall & Purge (`uninstall.sh`)
+
+To remove EverLive and revert its system configuration (preserving `~/.config/everlive/` and logs unless `--purge` is passed, and preserving any file owned by `pacman`, `dpkg`, or `rpm`):
 
 ```bash
 sudo ./uninstall.sh            # remove installed system files via install-manifest.txt
-sudo ./uninstall.sh --purge    # also remove ~/.config/everlive and logs/state/cache
+sudo ./uninstall.sh --purge    # also remove user config, logs, state, and cache
 ```
+
+| Flag | Behavior |
+|:---|:---|
+| `--prefix=<dir>`, `--prefix <dir>` | Uninstall from the given prefix (default: `/usr/local`; respects `DESTDIR`) |
+| `--purge` | Also remove `~/.config/everlive`, `~/.config/everlive-experimental`, `~/.local/state/everlive`, `~/.cache/everlive`, and `~/.local/share/everlive` (plus matching `$XDG_*` dirs) |
+| `--non-interactive` | Run without interactive prompts |
+| `-h`, `--help` | Show uninstaller help and exit |
 
 ### Service Hardening
 
@@ -64,7 +75,7 @@ with `AmbientCapabilities=`).
 ```bash
 make -j"$(nproc)"                                       # core + GC573 + GC570D + VK pacer + cam
 make hwsuhd                                             # optional: HWS UHD (ACASIS VS2583 / VC12-4K) engine
-make test                                               # 10 C unit-test suites (7 core, 2 GC570D, 1 GC573)
+make test                                               # build all + run C unit-test suites (tests/Makefile) & Python Hub tests
 python3 -m unittest discover -s tools/everlive/tests -v # Python Console Hub & GC553G2 unit tests
 make asan                                               # AddressSanitizer + UBSan build & test
 sudo make install                                       # optional system-wide install (PREFIX=/usr/local)
@@ -93,6 +104,12 @@ Whenever bumping a pinned version, always update the version and its SHA-256 che
 ## IOMMU & PCIe Group Setup
 
 PCIe VFIO engines require hardware IOMMU enabled in both UEFI/BIOS and the Linux kernel.
+
+### UEFI Secure Boot Compatibility
+
+EverLive's core PCIe VFIO engines and USB UVC support run entirely in userspace using the kernel's in-tree `vfio-pci` and `uvcvideo` drivers—**zero** out-of-tree kernel modules are built or loaded (`sys_init_module` is never required), so EverLive works with **UEFI Secure Boot enabled** without MOK enrollment.
+
+Only the optional `v4l2loopback` virtual camera uses a DKMS kernel module, which requires MOK signing when Secure Boot is enabled. To stay 100% DKMS/MOK-free, install with `sudo ./install.sh --no-loopback` and use `LD_PRELOAD` virtual cameras or PipeWire Window Capture for OBS (see [`docs/OBS.md`](OBS.md)).
 
 ### 1. Enable IOMMU in UEFI/BIOS
 - **Intel:** Enable **VT-d**.
@@ -134,7 +151,27 @@ AM5 boards have a few common PCIe/IOMMU pitfalls:
 
 ---
 
-## Supported Distributions & Installer vs. Package
+## Supported Distributions, Prerequisites & Installer vs. Package
+
+### Per-Distro Prerequisites
+
+`sudo ./install.sh` installs missing dependencies automatically (unless `--no-deps` is passed). For manual builds (`make`) or `--no-deps` installs:
+
+- **Arch Linux / CachyOS / Manjaro (`pacman`):**
+  ```bash
+  sudo pacman -S --needed base-devel sdl2 sdl2_ttf ffmpeg pipewire wireplumber libcap xcb-util-cursor pyside6
+  ```
+  *(Optional: `v4l2loopback-dkms` for system-wide virtual camera, `lsfg-vk` for frame generation.)*
+- **Ubuntu 24.04 LTS / Debian 13 (`apt`):**
+  ```bash
+  sudo apt-get update && sudo apt-get install -y build-essential pkg-config libsdl2-dev libsdl2-ttf-dev libavcodec-dev libswresample-dev libswscale-dev libavutil-dev libpipewire-0.3-dev libcap2-bin wireplumber libxcb-cursor0 python3-pip python3-venv
+  ```
+  *(Optional: `v4l2loopback-dkms`; `install.sh` sets up a Python venv for `PySide6` when system `PySide6` is absent.)*
+- **Fedora (`dnf`):**
+  ```bash
+  sudo dnf install -y gcc make pkgconf-pkg-config SDL2-devel SDL2_ttf-devel ffmpeg-devel pipewire-devel libcap wireplumber xcb-util-cursor python3-pyside6
+  ```
+  *(Optional: `v4l2loopback` from RPM Fusion.)*
 
 ### Tested Distributions (CI Container Matrix)
 - **Arch Linux / CachyOS / Manjaro** (`base-devel`)
