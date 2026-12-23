@@ -68,10 +68,79 @@ class PureMultiCardHelperTests(unittest.TestCase):
         self.assertIn("VFIO (vfio-pci)", text)
         self.assertIn("● REC 00:12", text)
         self.assertIn("⚠ encoder stalled on frame 100", text)
+        self.assertIn("Doctor:", text)
         self.assertIn("Active Hub card", tip)
         self.assertIn("Bound: VFIO · Driver: vfio-pci", tip)
         self.assertIn("Recording: REC 00:12", tip)
         self.assertIn("Error: encoder stalled on frame 100", tip)
+        self.assertIn("Doctor hint:", tip)
+
+    def test_card_doctor_hint_surfaces_doctor_checks_and_unbound_fixes(self) -> None:
+        self.assertEqual(ev.card_doctor_hint(GC573), "")
+        unbound_hint = ev.card_doctor_hint(HWS_UNBOUND)
+        self.assertIn("everlive-ctl doctor", unbound_hint)
+        self.assertIn("0000:84:00.0", unbound_hint)
+
+        perm_hint = ev.card_doctor_hint(GC573, error="open(/dev/vfio/12) failed: Permission denied")
+        self.assertIn("usermod -aG video", perm_hint)
+
+        checks = [
+            {
+                "id": "hardware.binding",
+                "status": "fail",
+                "detail": "hwsuhd (0000:84:00.0) is bound to 'snd_hda_intel' instead of vfio-pci",
+                "fix": "sudo /usr/local/libexec/everlive-vfio-bind --card hwsuhd --bdf 0000:84:00.0 --bind",
+            }
+        ]
+        self.assertIn("0000:84:00.0", ev.card_doctor_hint(HWS_UNBOUND, doctor_checks=checks))
+        self.assertEqual(ev.card_doctor_hint(GC573, doctor_checks=checks), "")
+
+        host_checks = [
+            {
+                "id": "user.memlock",
+                "status": "fail",
+                "detail": "RLIMIT_MEMLOCK too low",
+                "fix": "sudo /usr/local/libexec/everlive-setcap /usr/local/bin/gc573_user_streamer",
+            }
+        ]
+        self.assertIn("everlive-setcap", ev.card_doctor_hint(GC573, doctor_checks=host_checks))
+
+    def test_tile_manifest_info_reads_synthetic_manifest_without_hardcoding(self) -> None:
+        import card_profile
+
+        synthetic = card_profile.CardProfile(
+            model="synth2",
+            display_name="SYNTH2 · Synthetic Dual Card",
+            capabilities=frozenset({"video", "audio", "dual_input"}),
+            input_count=2,
+            v4l2_nodes=("/dev/video18", "/dev/video19"),
+            preload_nodes=("/dev/video68", "/dev/video69"),
+            preload_library="libsynth2-v4l2.so",
+            short_label="SYNTH2",
+            socket="everlive-synth2.sock",
+            socket_template="everlive-synth2-{bdf}.sock",
+            shm_name="/synth2_v4l2_shm",
+            shm_template="/synth2-{bdf}_v4l2_shm",
+            audio_tap="everlive-capture-audio",
+            audio_tap_template="everlive-synth2-{bdf}-audio",
+        )
+        synth_card = _card("0000:09:00.0", "synth2", "vfio", "vfio-pci")
+        with mock.patch.dict(card_profile._STATIC_PROFILES, {"synth2": synthetic}):
+            spec = em.tile_manifest_info(synth_card)
+            self.assertEqual(spec.display_name, "SYNTH2 · Synthetic Dual Card")
+            self.assertEqual(spec.short_name, "SYNTH2 · 09:00.0")
+            self.assertEqual(spec.inputs, ("HDMI 1", "HDMI 2"))
+            self.assertEqual(spec.recording_nodes, ("/dev/video68", "/dev/video69"))
+            self.assertEqual(spec.recording_node, "/dev/video68")
+            self.assertEqual(ev.card_display_name(synth_card), "SYNTH2 · 09:00.0")
+            self.assertEqual(em.card_label(synth_card), "SYNTH2 · 09:00.0")
+            self.assertEqual(em.input_label_for(synth_card), "HDMI 1 & 2")
+            self.assertEqual(em.input_label_for(synth_card, duo_input=1), "HDMI 2")
+            srcs = em.recording_sources(synth_card)
+            self.assertEqual([s.camera_node for s in srcs], ["/dev/video68", "/dev/video69"])
+            self.assertIn(
+                "_HDMI2_", em.take_filename_for("synth2", "0000:09:00.0", 1, "S", 60, "mkv")
+            )
 
     def test_audio_state_from_status(self) -> None:
         self.assertEqual(em.audio_state_from_status(None), ("No Audio", False))
@@ -329,6 +398,11 @@ class QtMultiCardSessionTests(unittest.TestCase):
     def test_multiview_tile_shows_name_input_audio_rec_and_error(self) -> None:
         tile = ev.MultiviewTile(HWS)
         self.assertEqual(tile.lbl_name.text(), "HWS UHD · 84:00.0")
+        self.assertEqual(tile.manifest_display_name, "HWS UHD · 4K60 Capture")
+        self.assertEqual(tile.inputs, ("HDMI",))
+        self.assertEqual(tile.recording_node, "/dev/video64")
+        self.assertEqual(tile.recording_nodes, ("/dev/video64",))
+        self.assertIn("/dev/video64", tile.lbl_name.toolTip())
         self.assertIn("HDMI", tile.lbl_input.text())
         self.assertEqual(tile.lbl_audio.text(), "Muted")
         self.assertTrue(tile.lbl_error.isHidden())
@@ -362,6 +436,21 @@ class QtMultiCardSessionTests(unittest.TestCase):
         self.assertEqual(win.combo_card.count(), 2)
         self.assertIn("VFIO (vfio-pci)", win.combo_card.itemText(0))
         self.assertIn("Unbound (no driver)", win.combo_card.itemText(1))
+        self.assertIn("Doctor:", win.combo_card.itemText(1))
+        self.assertIn("Doctor hint:", win.combo_card.itemData(0, ev.Qt.ToolTipRole))
+        self.assertIn("Doctor hint:", win.combo_card.itemData(1, ev.Qt.ToolTipRole))
+
+        win._onboarding_doctor_checks = [
+            {
+                "id": "user.memlock",
+                "status": "fail",
+                "detail": "RLIMIT_MEMLOCK too low",
+                "fix": "sudo /usr/local/libexec/everlive-setcap /usr/local/bin/gc573_user_streamer",
+            }
+        ]
+        win._refresh_card_switcher()
+        self.assertIn("Doctor:", win.combo_card.itemText(0))
+        self.assertIn("everlive-setcap", win.combo_card.itemData(0, ev.Qt.ToolTipRole))
 
         win._card_switch_failed("Could not bind HWS UHD", pci=HWS_UNBOUND["pci"])
         self.assertIn("⚠ Could not bind HWS UHD", win.combo_card.itemText(1))

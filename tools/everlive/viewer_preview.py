@@ -34,10 +34,8 @@ from viewer_settings import (
     QWidget,
     Qt,
     Signal,
-    _ev,
     card_bound_state_label,
     card_display_name,
-    card_profile,
     card_selection_id,
     detect_capture_cards,
     everlive_multi,
@@ -52,6 +50,7 @@ from viewer_settings import (
 
 
 if HAS_QT:
+
     class _TaskSignals(QObject):
         finished = Signal(str, int, object)
         error = Signal(str, int, object)
@@ -327,7 +326,6 @@ if HAS_QT:
                 QRectF(0, h - 38.0 * s, w, 22 * s), Qt.AlignHCenter | Qt.AlignTop, self._footer
             )
 
-
     class PipPreview(QWidget):
         """Webcam picture-in-picture preview painted by the Hub.
 
@@ -428,9 +426,21 @@ if HAS_QT:
             super().__init__(parent)
             self.card = dict(card)
             self.pci = str(card.get("pci") or "")
-            self._display_name = card_display_name(card)
+            self.tile_spec = everlive_multi.tile_manifest_info(card)
+            self._display_name = self.tile_spec.short_name
+            self.manifest_display_name = self.tile_spec.display_name
+            self.inputs = self.tile_spec.inputs
+            self.input_count = self.tile_spec.input_count
+            self.recording_nodes = self.tile_spec.recording_nodes
+            self.recording_node = self.tile_spec.recording_node
             self._error_text = ""
             self.setObjectName("multiviewTile")
+            self.setAccessibleName(self._display_name)
+            nodes_str = ", ".join(self.recording_nodes) or "none"
+            inputs_str = ", ".join(self.inputs)
+            self.setAccessibleDescription(
+                f"{self.manifest_display_name} · Inputs: {inputs_str} · Recording node: {nodes_str}"
+            )
             self._apply_border_style(has_error=False)
             lay = QVBoxLayout(self)
             lay.setContentsMargins(1, 1, 1, 1)
@@ -451,15 +461,10 @@ if HAS_QT:
                 " letter-spacing: 0.4px; border: none;"
             )
             bound, driver = card_bound_state_label(card)
-            model_slug = str(card.get("model") or "")
-            full_name = (
-                card_profile.static_profile(model_slug).display_name
-                if model_slug
-                else self._display_name
-            )
             self.lbl_name.setToolTip(
-                f"{full_name} ({self.pci or card.get('usb_port') or ''})\n"
-                f"Bound: {bound} · Driver: {driver}"
+                f"{self.manifest_display_name} ({self.pci or card.get('usb_port') or ''})\n"
+                f"Bound: {bound} · Driver: {driver}\n"
+                f"Inputs: {inputs_str} · Recording node: {nodes_str}"
             )
             bar_lay.addWidget(self.lbl_name)
 
@@ -468,6 +473,7 @@ if HAS_QT:
             self.lbl_input.setStyleSheet(
                 f"color: {ui_theme.TEXT_MUTED}; font-size: 11px; border: none;"
             )
+            self.lbl_input.setToolTip(f"Inputs: {inputs_str} · Recording node: {nodes_str}")
             self.lbl_state = self.lbl_input
             bar_lay.addWidget(self.lbl_input, 1)
 
@@ -482,6 +488,7 @@ if HAS_QT:
             self.lbl_rec.setStyleSheet(
                 f"color: {ui_theme.DANGER}; font-size: 11px; font-weight: 700; border: none;"
             )
+            self.lbl_rec.setToolTip(f"Recording node: {nodes_str}")
             self.lbl_rec.setVisible(False)
             bar_lay.addWidget(self.lbl_rec)
 
@@ -604,6 +611,10 @@ if HAS_QT:
 
         def set_state(self, text: str, rec: str = ""):
             self.set_tile_state(input_text=text, rec_text=rec)
+else:
+
+    class TaskRunner:  # type: ignore[no-redef]
+        """Headless stub when Qt is unavailable."""
 
 
 class PreviewMixin:
@@ -736,9 +747,7 @@ class PreviewMixin:
             getattr(self, "_remote_docked", False)
         )
         if hasattr(self, "remote_card"):
-            self.remote_card.setVisible(
-                remote_detached and not self._is_embedded_gaming_active()
-            )
+            self.remote_card.setVisible(remote_detached and not self._is_embedded_gaming_active())
             if self.remote_card.isVisible():
                 self._position_remote_card()
                 self.remote_card.raise_()
@@ -831,20 +840,15 @@ class PreviewMixin:
             self.btn_launch.set_icon("tower-broadcast")
             self.btn_launch.setEnabled(True)
             self.btn_launch.setToolTip(
-                "Studio Capture Active — click to open the gaming window "
-                "without interrupting OBS"
+                "Studio Capture Active — click to open the gaming window without interrupting OBS"
             )
             self.btn_studio.set_icon("stop")
             self.btn_studio.setEnabled(True)
-            self.btn_studio.setToolTip(
-                "Stop the headless streamer and release the capture card."
-            )
+            self.btn_studio.setToolTip("Stop the headless streamer and release the capture card.")
         elif self._launch_mode == "gaming":
             self.btn_launch.set_icon("stop")
             self.btn_launch.setEnabled(True)
-            self.btn_launch.setToolTip(
-                "Local Capture Active — click to stop the gaming session"
-            )
+            self.btn_launch.setToolTip("Local Capture Active — click to stop the gaming session")
             self.btn_studio.set_icon("tower-broadcast")
             self.btn_studio.setEnabled(self.vfio_mode)
             self.btn_studio.setToolTip(
@@ -908,9 +912,7 @@ class PreviewMixin:
                     self.btn_multiview.blockSignals(False)
                 return
             results = self._mv_runner.stop_recording()
-            stop_entries = [
-                {"label": r.label, "ok": r.ok, "message": r.message} for r in results
-            ]
+            stop_entries = [{"label": r.label, "ok": r.ok, "message": r.message} for r in results]
             if stop_entries:
                 ntitle, ndetail, _tone = summarize_take_results(
                     self._active_take_stamp, stop_entries, action="stop"
@@ -940,9 +942,7 @@ class PreviewMixin:
             return
         cards = self._multiview_cards()[:3]
         if not cards:
-            self._set_vfio_notice(
-                "Multiview", "No other capture card is installed.", seconds=8.0
-            )
+            self._set_vfio_notice("Multiview", "No other capture card is installed.", seconds=8.0)
             if getattr(self, "btn_multiview", None) is not None:
                 self.btn_multiview.blockSignals(True)
                 self.btn_multiview.setChecked(False)
@@ -1068,7 +1068,16 @@ class PreviewMixin:
                 "QFrame#primaryTileFrame { background: transparent; border: none; }"
             )
 
-        self.lbl_primary_tile_name.setText(card_display_name(hw))
+        spec = everlive_multi.tile_manifest_info(hw)
+        nodes_str = ", ".join(spec.recording_nodes) or "none"
+        inputs_str = ", ".join(spec.inputs)
+        bound, driver = card_bound_state_label(hw)
+        self.lbl_primary_tile_name.setText(spec.short_name)
+        self.lbl_primary_tile_name.setToolTip(
+            f"{spec.display_name} ({hw.get('pci') or hw.get('usb_port') or ''})\n"
+            f"Bound: {bound} · Driver: {driver}\n"
+            f"Inputs: {inputs_str} · Recording node: {nodes_str}"
+        )
 
         duo_inp = None
         if getattr(self, "duo_mode", False) and hasattr(self, "combo_duo_input"):
@@ -1086,7 +1095,7 @@ class PreviewMixin:
         else:
             sig_txt = "Standby"  # nosec B606
         self.lbl_primary_tile_input.setText(f"{inp} · {sig_txt}")
-  # nosec B606
+        # nosec B606
         audio_lbl = (
             self.lbl_audio_fmt.state_text() if hasattr(self, "lbl_audio_fmt") else "No Audio"
         )
@@ -1109,6 +1118,7 @@ class PreviewMixin:
         )
 
         rec_active = bool(getattr(self, "recorder", None) and self.recorder.is_recording)
+        self.lbl_primary_tile_rec.setToolTip(f"Recording node: {nodes_str}")
         if rec_active:
             rec_txt = f"● REC {self.recorder.format_elapsed()} · {self.recorder.format_size()}"
             self.lbl_primary_tile_rec.setText(rec_txt)

@@ -35,88 +35,194 @@ CARD_ORDER = ("gc570d", "gc573", "hwsuhd", "gc553g2")
 CAM_NODE = "/dev/video65"
 DEFAULT_LOOPBACK_NODES = ("/dev/video10", "/dev/video11")
 
-HUB_SHORTCUTS = (
-    ("F / F11 / Double-click", "Toggle Cinema Fullscreen"),
-    ("Esc", "Exit Fullscreen"),
-    ("G", "Cycle Frame Generation"),
-    ("I", "Toggle On-Screen Stats"),
-    ("H", "Toggle HDR Tonemapping"),
-    ("M", "Mute Or Unmute Audio"),
-    ("A", "Cycle Aspect Ratio"),
-    ("+ / -", "Volume Up / Down (5%)"),
-    ("Ctrl+Shift+A", "Toggle Simple / Advanced View"),
-    ("Ctrl+R", "Start / Stop Video Recording"),
-    ("T", "Dock Remote Video"),
-    ("F1 / ?", "Open Keyboard Shortcuts"),
-)
-
-ENGINE_SHORTCUTS = (
-    ("I", "Toggle Performance HUD"),
-    ("L", "Cycle Scaling Mode"),
-    ("Alt + Z", "Toggle Quick Navigation Bar"),
-    ("P", "Toggle OSD Position (Top / Bottom)"),
-)
-
-DOCS_SHORTCUTS = (
+# Single source of truth for Hub + Engine shortcuts and docs/CONTROLS.md.
+# Fields: (hub_key, hub_desc, engine_key, engine_desc, doc_keys, doc_scope, doc_context, doc_func)
+SHORTCUT_REGISTRY = (
     (
+        "F / F11 / Double-click",
+        "Toggle Cinema Fullscreen",
+        None,
+        None,
         "<kbd>F</kbd> / <kbd>F11</kbd> / Double-click",
         "All",
+        "Global (`F11`) / Hub Window (non-input) + Video (`F`, Double-click)",
         "Toggle borderless / Cinema fullscreen",
     ),
     (
+        "Esc",
+        "Exit Fullscreen",
+        None,
+        None,
         "<kbd>Esc</kbd> / <kbd>Q</kbd> *(pop-out)*",
         "All / Engine",
+        "Hub Window (non-input) (`Esc`) / Video-only (`Q`)",
         "Exit Cinema fullscreen (embedded: <kbd>Esc</kbd>) or close pop-out window (<kbd>Esc</kbd>/<kbd>Q</kbd>)",
     ),
-    ("<kbd>M</kbd>", "All", "Mute / unmute audio"),
     (
-        "<kbd>↑</kbd> / <kbd>↓</kbd> *(pop-out)* or <kbd>+</kbd> / <kbd>-</kbd>",
-        "All",
-        "Volume up / down (5% steps)",
-    ),
-    ("<kbd>A</kbd>", "All", "Cycle aspect ratio (`auto` → `16:9` → `4:3` → `stretch`)"),
-    (
-        "<kbd>L</kbd> / <kbd>1</kbd> *(GC573/HWS)* · <kbd>L</kbd> *(GC570D)*",
-        "All",
-        "Toggle scaling (`fit` bilinear ↔ `integer` nearest-neighbor)",
+        "G",
+        "Cycle Frame Generation",
+        None,
+        None,
+        "<kbd>G</kbd>",
+        "GC573 / Hub",
+        "Hub Window (non-input) + Video",
+        "Cycle Frame Generation (`Off` → `2×` → `3×` → `4×` → `Off`)",
     ),
     (
+        "I",
+        "Toggle On-Screen Stats",
+        "I",
+        "Toggle Performance HUD",
         "<kbd>I</kbd> *(Hub/All)* · <kbd>Tab</kbd> *(pop-out)*",
         "All",
+        "Hub Window (non-input) (`I`) / Video-only (`I`, `Tab`)",
         "Toggle the Performance Stats HUD",
     ),
     (
+        "H",
+        "Toggle HDR Tonemapping",
+        None,
+        None,
+        "<kbd>H</kbd>",
+        "GC573 / Hub",
+        "Hub Window (non-input) + Video",
+        "Toggle HDR10 / HLG → SDR tonemapping",
+    ),
+    (
+        "M",
+        "Mute Or Unmute Audio",
+        None,
+        None,
+        "<kbd>M</kbd>",
+        "All",
+        "Hub Window (non-input) + Video",
+        "Mute / unmute audio",
+    ),
+    (
+        "A",
+        "Cycle Aspect Ratio",
+        None,
+        None,
+        "<kbd>A</kbd>",
+        "All",
+        "Hub Window (non-input) + Video",
+        "Cycle aspect ratio (`auto` → `16:9` → `4:3` → `stretch`)",
+    ),
+    (
+        "+ / -",
+        "Volume Up / Down (5%)",
+        None,
+        None,
+        "<kbd>↑</kbd> / <kbd>↓</kbd> *(pop-out)* or <kbd>+</kbd> / <kbd>-</kbd>",
+        "All",
+        "Hub Window (non-input) (`+`/`=`, `-`) / Video-only (`↑`/`↓`)",
+        "Volume up / down (5% steps)",
+    ),
+    (
+        "Ctrl+Shift+A",
+        "Toggle Simple / Advanced View",
+        None,
+        None,
+        "<kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>A</kbd>",
+        "Hub",
+        "Global (Hub)",
+        "Toggle Simple / Advanced UI view",
+    ),
+    (
+        "Ctrl+R",
+        "Start / Stop Video Recording",
+        None,
+        None,
+        "<kbd>Ctrl</kbd> + <kbd>R</kbd>",
+        "Hub",
+        "Global (Hub)",
+        "Start / stop recording",
+    ),
+    (
+        "T",
+        "Dock Remote Video",
+        None,
+        None,
+        "<kbd>T</kbd>",
+        "Hub",
+        "Hub Window (non-input)",
+        "Dock remote video",
+    ),
+    (
+        "F1 / ?",
+        "Open Keyboard Shortcuts",
+        None,
+        None,
+        "<kbd>F1</kbd> / <kbd>?</kbd> *(Hub/GC573)*",
+        "Hub / GC573",
+        "Hub Window (non-input) + Video",
+        "Open keyboard shortcuts dialog (Hub) or on-screen help overlay (pop-out)",
+    ),
+    (
+        None,
+        None,
+        "L",
+        "Cycle Scaling Mode",
+        "<kbd>L</kbd> / <kbd>1</kbd> *(GC573/HWS)* · <kbd>L</kbd> *(GC570D)*",
+        "All",
+        "Hub Window (non-input) (`L`, `1`) / Video-only",
+        "Toggle scaling (`fit` bilinear ↔ `integer` nearest-neighbor)",
+    ),
+    (
+        None,
+        None,
+        "Alt + Z",
+        "Toggle Quick Navigation Bar",
         "<kbd>Alt</kbd> + <kbd>Z</kbd>",
         "All",
+        "Global (Hub) + Video",
         "Toggle the Quick Navigation bar on/off (mouse wake is disabled while toggled off)",
     ),
     (
+        None,
+        None,
+        "P",
+        "Toggle OSD Position (Top / Bottom)",
         "<kbd>P</kbd> *(GC573/HWS)* · <kbd>C</kbd> *(GC570D)*",
         "All",
+        "Hub Window (non-input) (`P`) / Video-only (`P`, `C`)",
         "Toggle OSD position (Top / Bottom)",
     ),
     (
-        "<kbd>F1</kbd> / <kbd>?</kbd> *(Hub/GC573)*",
-        "Hub / GC573",
-        "Open keyboard shortcuts dialog (Hub) or on-screen help overlay (pop-out)",
+        None,
+        None,
+        None,
+        None,
+        "<kbd>1</kbd> / <kbd>2</kbd>",
+        "GC570D",
+        "Video-only (Engine)",
+        "Select HDMI IN 1 / HDMI IN 2",
     ),
-    ("<kbd>H</kbd>", "GC573 / Hub", "Toggle HDR10 / HLG → SDR tonemapping"),
-    ("<kbd>G</kbd>", "GC573 / Hub", "Cycle Frame Generation (`Off` → `2×` → `3×` → `4×` → `Off`)"),
-    ("<kbd>1</kbd> / <kbd>2</kbd>", "GC570D", "Select HDMI IN 1 / HDMI IN 2"),
-    ("<kbd>P</kbd>", "GC570D", "Toggle Picture-in-Picture of secondary HDMI input"),
-    ("<kbd>Ctrl</kbd> + <kbd>R</kbd>", "Hub", "Start / stop recording"),
     (
-        "<kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>A</kbd>",
-        "Hub",
-        "Toggle Simple / Advanced UI view",
+        None,
+        None,
+        None,
+        None,
+        "<kbd>P</kbd>",
+        "GC570D",
+        "Video-only (Engine)",
+        "Toggle Picture-in-Picture of secondary HDMI input",
     ),
-    ("<kbd>T</kbd>", "Hub", "Dock remote video"),
     (
+        None,
+        None,
+        None,
+        None,
         "<kbd>S</kbd> / <kbd>F10</kbd>",
-        "GC573 (pop-out)",
+        "GC573 / HWS (pop-out)",
+        "Video-only (Engine)",
         "Streamer Mode (hide OSD + mouse cursor; `--streamer-mode` at launch)",
     ),
 )
+
+HUB_SHORTCUTS = tuple((row[0], row[1]) for row in SHORTCUT_REGISTRY if row[0] and row[1])
+ENGINE_SHORTCUTS = tuple((row[2], row[3]) for row in SHORTCUT_REGISTRY if row[2] and row[3])
+DOCS_SHORTCUTS = tuple((row[4], row[5], row[6], row[7]) for row in SHORTCUT_REGISTRY)
 
 
 def load_manifests(cards_dir: Path = CARDS_DIR) -> list[dict]:
@@ -645,6 +751,8 @@ def render_docs_md(manifests: list[dict]) -> str:
         "",
         "<!-- Generated from data/cards/*.json by tools/cards/gen.py — do not edit. -->",
         "",
+        "## Hardware & IPC Matrix",
+        "",
         "| Slug | Name | Bus | Hardware IDs | Inputs | V4L2 Nodes | Preload Nodes | Socket | SHM | Audio | Capabilities |",
         "|---|---|---|---|---:|---|---|---|---|---|---|",
     ]
@@ -677,7 +785,63 @@ def render_docs_md(manifests: list[dict]) -> str:
             f"{'<br>'.join(ids)} | {card['input_count']} | {v4l2} | {preload} | "
             f"{sock} | {shm} | {audio} | {caps} |"
         )
-    lines.append("")
+
+    lines.extend(
+        [
+            "",
+            "## Engine, Preload & UI Controls",
+            "",
+            "| Slug | Display Name | Engine Directory | Engine Binary | Preload Library | UI Controls | Notes |",
+            "|---|---|---|---|---|---|---|",
+        ]
+    )
+    for card in manifests:
+        eng_dir = (
+            f"`tools/{card['engine_dir']}/`" if card["engine_dir"] else "*(native `uvcvideo`)*"
+        )
+        eng_bin = f"`{card['engine_bin']}`" if card["engine_bin"] else "—"
+        preload_lib = f"`{card['preload_library']}`" if card["preload_library"] else "—"
+        ui = card.get("ui", {})
+        controls = ", ".join(f"`{c}`" for c in ui.get("controls", [])) or "—"
+        notes_parts: list[str] = []
+        if ui.get("edid_policy"):
+            notes_parts.append(f"EDID policy: `{ui['edid_policy']}`")
+        if ui.get("audio_channels_note"):
+            notes_parts.append(str(ui["audio_channels_note"]))
+        notes = "; ".join(notes_parts) or "—"
+        lines.append(
+            f"| `{card['slug']}` | {card['display_name']} | {eng_dir} | {eng_bin} | "
+            f"{preload_lib} | {controls} | {notes} |"
+        )
+
+    lines.extend(
+        [
+            "",
+            "## V4L2 & Preload Node Allocations",
+            "",
+            "| Owner | Allocated Node(s) | Role |",
+            "|---|---|---|",
+        ]
+    )
+    role_map = {
+        "loopback": "Optional `v4l2loopback` system-wide sink",
+        "cam": "Webcam bridge (`everlive_camd` / `libeverlive-cam-v4l2.so`)",
+    }
+    for owner, nodes in build_node_allocations(manifests).items():
+        node_str = ", ".join(f"`{n}`" for n in nodes)
+        role = role_map.get(owner, f"`{owner}` module-free `LD_PRELOAD` virtual camera")
+        lines.append(f"| `{owner}` | {node_str} | {role} |")
+
+    lines.extend(
+        [
+            "",
+            "For hardware verification status, see [`docs/QA-MATRIX.md`](QA-MATRIX.md). "
+            "For OBS configuration per card, see [`docs/OBS.md`](OBS.md). "
+            "For multi-card sessions (`play.sh --all`), per-BDF templates (`{bdf}`) isolate "
+            "sockets, `/dev/shm` stores, and PipeWire audio sinks automatically.",
+            "",
+        ]
+    )
     return "\n".join(lines)
 
 
@@ -689,13 +853,19 @@ def render_controls_md() -> str:
         "",
         "## Keyboard Shortcuts",
         "",
-        "| Key / Action | Scope | Function |",
-        "|:---|:---|:---|",
+        "| Key / Action | Scope | Context | Function |",
+        "|:---|:---|:---|:---|",
     ]
-    for keys, scope, desc in DOCS_SHORTCUTS:
-        lines.append(f"| {keys} | {scope} | {desc} |")
+    for keys, scope, context, desc in DOCS_SHORTCUTS:
+        lines.append(f"| {keys} | {scope} | {context} | {desc} |")
     lines.extend(
         [
+            "",
+            "### Shortcut Contexts",
+            "",
+            "- **Global (`ApplicationShortcut`):** Active anywhere inside the Console Hub window, regardless of which widget has focus (`F11`, `Ctrl+R`, `Ctrl+Shift+A`, `Alt+Z`).",
+            "- **Hub Window (non-input) (`WindowShortcut`):** Active in the Console Hub when focus is not inside a text field, spinbox, editable combo box, or modal dialog (`F`, `Esc`, `M`, `+`/`=`/`-`, `A`, `L`/`1`, `I`, `P`, `F1`/`?`, `H`, `G`, `T`).",
+            "- **Video-only (Engine):** Handled directly by the SDL2 capture engine window (`Q`, `↑`/`↓`, `Tab`, `1`/`2`, `C`, `P`, `S`/`F10`). `Tab` is intentionally unbound in the Console Hub so keyboard focus traversal works across all controls and dialogs.",
             "",
             "*VSync is a launch option (`--vsync` / `--no-vsync` / Hub checkbox) for OpenGL pass-through and cannot be toggled while streaming; the Vulkan / LSFG-VK frame-generation path always uses FIFO VSync presentation.*",
             "",

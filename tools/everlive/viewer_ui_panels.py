@@ -76,9 +76,7 @@ class UiPanelsMixin:
         self.combo_audio_channels.currentIndexChanged.connect(self.on_audio_channels_changed)
         if self.duo_mode:
             self.combo_audio_channels.setEnabled(False)
-            self.combo_audio_channels.setToolTip(
-                "The Live Gamer DUO engine publishes stereo only."
-            )
+            self.combo_audio_channels.setToolTip("The Live Gamer DUO engine publishes stereo only.")
         elif self.uvc_mode:
             self.combo_audio_channels.setEnabled(False)
             self.combo_audio_channels.setToolTip(
@@ -120,8 +118,7 @@ class UiPanelsMixin:
         if pos_idx >= 0:
             self.combo_osd_pos.setCurrentIndex(pos_idx)
         self.combo_osd_pos.setToolTip(
-            "Top or bottom edge for the stats HUD and Quick Navigation "
-            "bar. Forwarded as --osd-pos."
+            "Top or bottom edge for the stats HUD and Quick Navigation bar. Forwarded as --osd-pos."
         )
         self.combo_osd_pos.setEnabled(self.chk_osd.isChecked())
         self.combo_osd_pos.currentIndexChanged.connect(self.on_osd_pos_changed)
@@ -170,9 +167,7 @@ class UiPanelsMixin:
         grid_osd.addWidget(_toggle(self.chk_quicknav_fs), 3, 0, 1, 2)
 
         self.chk_streamer = QCheckBox("Clean Feed (Hide All Overlays)")
-        self.chk_streamer.setToolTip(
-            "Hides mouse cursor, HUD and overlays for clean recordings."
-        )
+        self.chk_streamer.setToolTip("Hides mouse cursor, HUD and overlays for clean recordings.")
         self.chk_streamer.setChecked(self.saved_cfg.get("streamer_mode", False))
         self.chk_streamer.toggled.connect(lambda val: save_settings({"streamer_mode": val}))
         self.chk_streamer.toggled.connect(lambda _val: self._update_osd_controls())
@@ -226,9 +221,7 @@ class UiPanelsMixin:
             "MKV survives unexpected power loss; MP4 enables faststart."
         )
         self.combo_rec_format.currentIndexChanged.connect(
-            lambda *_: save_settings(
-                {"rec_format": self.combo_rec_format.currentData() or "mkv"}
-            )
+            lambda *_: save_settings({"rec_format": self.combo_rec_format.currentData() or "mkv"})
         )
         grid_rec.addWidget(_stacked_field("Format", self.combo_rec_format), 0, 1)
 
@@ -243,9 +236,7 @@ class UiPanelsMixin:
             "Gaming Viewport records rendered post-FrameGen output (120-240 FPS)."
         )
         self.combo_rec_source.currentIndexChanged.connect(
-            lambda *_: save_settings(
-                {"rec_source": self.combo_rec_source.currentData() or "auto"}
-            )
+            lambda *_: save_settings({"rec_source": self.combo_rec_source.currentData() or "auto"})
         )
         grid_rec.addWidget(_stacked_field("Capture Source", self.combo_rec_source), 1, 0, 1, 2)
 
@@ -256,8 +247,7 @@ class UiPanelsMixin:
         if renc_idx >= 0:
             self.combo_rec_encoder.setCurrentIndex(renc_idx)
         self.combo_rec_encoder.setToolTip(
-            "Video encoder backend. Auto prefers GPU hardware (NVENC / VAAPI) "
-            "with CPU fallback."
+            "Video encoder backend. Auto prefers GPU hardware (NVENC / VAAPI) with CPU fallback."
         )
         self.combo_rec_encoder.currentIndexChanged.connect(
             lambda *_: save_settings(
@@ -307,8 +297,7 @@ class UiPanelsMixin:
         rec_dir_frame_lay = QHBoxLayout(rec_dir_frame)
         rec_dir_frame_lay.setContentsMargins(10, 0, 10, 0)
         rec_dir_val = (
-            self.saved_cfg.get("rec_dir", "").strip()
-            or everlive_recorder.default_recording_dir()
+            self.saved_cfg.get("rec_dir", "").strip() or everlive_recorder.default_recording_dir()
         )
         self.edit_rec_dir = QLabel(_format_rec_dir_display(rec_dir_val))
         self.edit_rec_dir.setObjectName("fieldLabel")
@@ -434,9 +423,7 @@ class UiPanelsMixin:
         size_idx = self.combo_pip_size.findData(pip_cfg["pip_size"])
         self.combo_pip_size.setCurrentIndex(size_idx if size_idx >= 0 else 1)
         self.combo_pip_size.currentIndexChanged.connect(
-            lambda *_: self._pip_setting_changed(
-                {"pip_size": self.combo_pip_size.currentData()}
-            )
+            lambda *_: self._pip_setting_changed({"pip_size": self.combo_pip_size.currentData()})
         )
         grid_pip.addWidget(_stacked_field("Size", self.combo_pip_size), 3, 1)
 
@@ -737,14 +724,12 @@ class UiPanelsMixin:
         if self.uvc_mode:
             card_hw.setVisible(False)
         lay_app.addWidget(card_hw)
-      # nosec B603
+        # nosec B603
         if self.uvc_mode and _gc553g2_control is not None:
             card_uvc, grid_uvc = _section("GC553G2 · USB / HDMI 2.1", "#38BDF8")
             grid_uvc.setColumnStretch(0, 1)
 
-            self.lbl_gc553_status = QLabel(
-                "USB UVC (07ca:2553) · Click Refresh for AT/HDMI status"
-            )
+            self.lbl_gc553_status = QLabel("USB UVC (07ca:2553) · Click Refresh for AT/HDMI status")
             self.lbl_gc553_status.setObjectName("hintText")
             self.lbl_gc553_status.setWordWrap(True)
             self.lbl_gc553_input = QLabel("HDMI input status unknown")
@@ -776,9 +761,7 @@ class UiPanelsMixin:
             self.btn_gc553_60 = QPushButton("Restore 60 Hz")
             self.btn_gc553_60.setObjectName("btnGhost")
             self.btn_gc553_60.setFixedHeight(ui_theme.BUTTON_H)
-            self.btn_gc553_60.setToolTip(
-                "Restores GC553G2 default USB descriptor index 0 (60 Hz)."
-            )
+            self.btn_gc553_60.setToolTip("Restores GC553G2 default USB descriptor index 0 (60 Hz).")
             self.btn_gc553_60.clicked.connect(self._on_gc553_restore_60hz)
             btn_uvc_row.addWidget(self.btn_gc553_60)
 
@@ -801,9 +784,7 @@ class UiPanelsMixin:
             self.combo_gc553_preset.setPlaceholderText("HDMI preset unknown")
             self.combo_gc553_preset.setCurrentIndex(-1)
             self.combo_gc553_preset.activated.connect(self._on_gc553_hdmi_preset)
-            grid_uvc.addWidget(
-                _stacked_field("HDMI Preset", self.combo_gc553_preset), 2, 0, 1, 2
-            )
+            grid_uvc.addWidget(_stacked_field("HDMI Preset", self.combo_gc553_preset), 2, 0, 1, 2)
 
             self.combo_gc553_edid = _shrinkable(QComboBox())
             for label, key in [("Merge", "merge"), ("Copy", "copy"), ("Internal", "internal")]:
@@ -831,9 +812,7 @@ class UiPanelsMixin:
             ]:
                 self.combo_gc553_rgb.addItem(label, key)
             self.combo_gc553_rgb.activated.connect(self._on_gc553_rgb)
-            grid_uvc.addWidget(
-                _stacked_field("LampArray RGB", self.combo_gc553_rgb), 6, 0, 1, 2
-            )
+            grid_uvc.addWidget(_stacked_field("LampArray RGB", self.combo_gc553_rgb), 6, 0, 1, 2)
 
             lay_app.addWidget(card_uvc)
             QTimer.singleShot(250, lambda: self._refresh_gc553_status(include_at=False))
@@ -866,9 +845,7 @@ class UiPanelsMixin:
         grid_app.addWidget(_toggle(self.chk_tray), 3, 0)
 
         self.chk_reduced_motion = QCheckBox("Reduced Motion")
-        self.chk_reduced_motion.setToolTip(
-            "Disable animated transitions on switches and overlays."
-        )
+        self.chk_reduced_motion.setToolTip("Disable animated transitions on switches and overlays.")
         rm_enabled = bool(self.saved_cfg.get("reduced_motion", False))
         self.chk_reduced_motion.setChecked(rm_enabled)
         ToggleSwitch.set_global_reduced_motion(rm_enabled)
@@ -961,9 +938,7 @@ class UiPanelsMixin:
         # Shown for the GC573 only (_apply_card_profile).
 
         self.chk_service_v4l2.toggled.connect(lambda _checked: self._service_config_changed())
-        self.chk_service_audio_tap.toggled.connect(
-            lambda _checked: self._service_config_changed()
-        )
+        self.chk_service_audio_tap.toggled.connect(lambda _checked: self._service_config_changed())
 
         if self.uvc_mode:
             card_integrations.setVisible(False)
@@ -984,8 +959,7 @@ class UiPanelsMixin:
         self.btn_diag_report.setFixedHeight(ui_theme.BUTTON_H)
         self.btn_diag_report.setCursor(Qt.PointingHandCursor)
         self.btn_diag_report.setToolTip(
-            "Copy engine, signal, routing and service details to the "
-            "clipboard for a bug report."
+            "Copy engine, signal, routing and service details to the clipboard for a bug report."
         )
         self.btn_diag_report.clicked.connect(self._copy_diagnostic_report)
         grid_diag.addWidget(self.btn_diag_report, 1, 0)
@@ -1055,9 +1029,7 @@ class UiPanelsMixin:
         b_layout.addWidget(self.lbl_vol, 0, Qt.AlignVCenter)
 
         if self.vfio_mode:
-            self.btn_mute.setToolTip(
-                "Mutes the SDL2 HDMI audio stream via PipeWire/PulseAudio."
-            )
+            self.btn_mute.setToolTip("Mutes the SDL2 HDMI audio stream via PipeWire/PulseAudio.")
             self.slider_vol.setToolTip(
                 "Sets the PipeWire volume of the userspace SDL2 HDMI audio stream."
             )
@@ -1134,4 +1106,3 @@ class UiPanelsMixin:
         )
         self.btn_cinema_fs.clicked.connect(self.toggle_cinema_fullscreen)
         b_layout.addWidget(self.btn_cinema_fs, 0, Qt.AlignVCenter)
-

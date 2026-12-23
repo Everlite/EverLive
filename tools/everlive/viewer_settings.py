@@ -129,14 +129,14 @@ except Exception:
 try:
     from card_profile_data import (
         DEFAULT_LOOPBACK_NODES,
-        ENGINE_SHORTCUTS,
-        HUB_SHORTCUTS,
+        ENGINE_SHORTCUTS,  # noqa: F401
+        HUB_SHORTCUTS,  # noqa: F401
     )
 except ImportError:
     from .card_profile_data import (
         DEFAULT_LOOPBACK_NODES,
-        ENGINE_SHORTCUTS,
-        HUB_SHORTCUTS,
+        ENGINE_SHORTCUTS,  # noqa: F401
+        HUB_SHORTCUTS,  # noqa: F401
     )
 
 ENGINE_VFIO_TEXT = "● Userspace VFIO"
@@ -654,11 +654,9 @@ def card_selection_id(card: Dict[str, Optional[str]]) -> Optional[str]:
 
 def card_display_name(card: Dict[str, Optional[str]]) -> str:
     """Short selector label, e.g. "GC573 · 85:00.0"."""
+    short = card_profile.card_short_name(card.get("model"))
     if card.get("usb_port"):
-        return f"GC553G2 · USB {card['usb_port']}"
-    short = {MODEL_GC573: "GC573", MODEL_GC570D: "GC570D", MODEL_HWSUHD: "HWS UHD"}.get(
-        card.get("model") or "", "Card"
-    )
+        return f"{short} · USB {card['usb_port']}"
     pci = card.get("pci") or ""
     if pci.startswith("0000:"):
         pci = pci[5:]
@@ -680,12 +678,63 @@ def card_bound_state_label(card: Dict[str, Optional[str]]) -> Tuple[str, str]:  
     return "Unbound", "no driver"
 
 
+def card_doctor_hint(
+    card: Dict[str, Optional[str]],
+    *,
+    error: str = "",
+    doctor_checks: Optional[Sequence[Dict[str, str]]] = None,
+) -> str:
+    """Return an actionable ``everlive-ctl doctor`` hint for a card, or ``""``."""
+    pci = str(card.get("pci") or "").strip().lower()
+    short_pci = pci[5:] if pci.startswith("0000:") else pci
+    mode = str(card.get("mode") or "unknown").lower()
+    is_pci = bool(pci) and mode != "uvc"
+
+    if doctor_checks:
+        host_ids = {
+            "kernel.iommu",
+            "kernel.vfio_pci",
+            "user.video_group",
+            "user.memlock",
+            "ipc.runtime_dir",
+            "ipc.framestore_shm",
+        }
+        failing = [chk for chk in doctor_checks if str(chk.get("status") or "").lower() == "fail"]
+        for chk in failing:
+            hay = " ".join(str(chk.get(k) or "") for k in ("detail", "summary", "fix")).lower()
+            if (pci and pci in hay) or (short_pci and short_pci in hay):
+                return str(chk.get("fix") or chk.get("detail") or chk.get("summary") or "").strip()
+        if is_pci:
+            for chk in failing:
+                if str(chk.get("id") or "") in host_ids:
+                    return str(
+                        chk.get("fix") or chk.get("detail") or chk.get("summary") or ""
+                    ).strip()
+
+    err_clean = str(error or "").strip()
+    if err_clean:
+        perm = everlive_onboarding.classify_permission_failure(err_clean)
+        if perm is not None and perm.fix_command:
+            return f"Run 'everlive-ctl doctor' ({perm.fix_command})"
+        return "Run 'everlive-ctl doctor' for diagnostics"
+
+    if is_pci and mode != "vfio":
+        cmd = everlive_onboarding.bind_command_for_card(card)
+        if cmd:
+            return f"Run 'everlive-ctl doctor' or: sudo {' '.join(cmd)}"
+        return "Run 'everlive-ctl doctor' to check VFIO binding"
+
+    return ""
+
+
 def format_card_switcher_item(
     card: Dict[str, Optional[str]],
     *,
     is_active: bool = False,
     recording_text: str = "",
     error: str = "",
+    doctor_hint: Optional[str] = None,
+    doctor_checks: Optional[Sequence[Dict[str, str]]] = None,
 ) -> Tuple[str, str]:
     """Return ``(item_text, tooltip_text)`` for a card-switcher entry."""
     base = card_display_name(card)
@@ -693,11 +742,19 @@ def format_card_switcher_item(
     parts = [base, f"{bound} ({driver})"]
     rec_clean = str(recording_text or "").strip()
     err_clean = str(error or "").strip()
+    hint_clean = (
+        card_doctor_hint(card, error=err_clean, doctor_checks=doctor_checks)
+        if doctor_hint is None
+        else str(doctor_hint or "").strip()
+    )
     if rec_clean:
         parts.append(f"● {rec_clean}")
     if err_clean:  # nosec B607 B603
         short_err = err_clean if len(err_clean) <= 36 else f"{err_clean[:35]}…"
         parts.append(f"⚠ {short_err}")
+    if hint_clean:
+        short_hint = hint_clean if len(hint_clean) <= 44 else f"{hint_clean[:43]}…"
+        parts.append(f"Doctor: {short_hint}")
 
     model_slug = str(card.get("model") or "")
     full_name = card_profile.static_profile(model_slug).display_name if model_slug else base
@@ -708,6 +765,12 @@ def format_card_switcher_item(
         tip_lines.append(f"Recording: {rec_clean}")
     if err_clean:
         tip_lines.append(f"Error: {err_clean}")
+    if hint_clean:
+        tip_lines.append(f"Doctor hint: {hint_clean}")
+    elif doctor_checks is not None:
+        tip_lines.append("Doctor hint: OK (everlive-ctl doctor)")
+    else:
+        tip_lines.append("Doctor hint: Run 'everlive-ctl doctor' for diagnostics")
     return " · ".join(parts), "\n".join(tip_lines)
 
 

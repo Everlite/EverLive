@@ -34,8 +34,6 @@ from viewer_settings import (
 
 def find_gc573_vdev() -> str:
     """Auto-detects the V4L2 device node for open_gc573."""
-    import glob
-
     # 1. Check open_gc573 driver binding in sysfs
     for cand in sorted(glob.glob("/sys/bus/pci/drivers/open_gc573/*/video4linux/video*")):
         vdev_name = os.path.basename(cand)
@@ -76,7 +74,10 @@ def find_gc573_vdev() -> str:
 
     # Default fallback if card has not yet registered
     return card_profile.default_v4l2_node(MODEL_GC553G2)
-  # nosec B603
+
+
+# nosec B603
+
 
 def find_gc573_adev() -> str:
     """Auto-detects ALSA capture card for GC573 / GC553G2."""
@@ -308,7 +309,8 @@ def led_hex_for_mode(mode: int) -> str:  # nosec B110
     red, green, blue = LED_RGB_VALUES.get(int(mode), (0, 204, 255))
     return f"#{red:02x}{green:02x}{blue:02x}"
 
-  # nosec B607 B603
+
+# nosec B607 B603
 def send_gc570d_ctl(*args: str) -> Optional[str]:
     """Send one command to a running GC570D daemon."""
     ctl = userd_bin("gc570d-ctl", MODEL_GC570D)
@@ -341,11 +343,11 @@ def set_gc570d_led(mode: int) -> bool:
 
 def set_vfio_led(mode: int) -> bool:
     """Apply an LED colour through everlive_userd (VFIO mode).
-  # nosec B110
-    everlive_userd owns BAR0 in standby.  A colour change therefore restarts
-    the daemon with --color.  While the userspace streamer is running it owns
-    BAR0 and drives the LED itself; in that case the choice is only persisted
-    and restored after the streamer exits.
+    # nosec B110
+      everlive_userd owns BAR0 in standby.  A colour change therefore restarts
+      the daemon with --color.  While the userspace streamer is running it owns
+      BAR0 and drives the LED itself; in that case the choice is only persisted
+      and restored after the streamer exits.
     """
     mode = int(mode)
     resolved = userd_bin("everlive_userd")
@@ -382,7 +384,8 @@ def set_vfio_led(mode: int) -> bool:
         return True
     return False
 
-  # nosec B110
+
+# nosec B110
 def create_led_icon(mode: int, size: int = 14):
     """Creates a smooth anti-aliased circular color swatch for the LED mode dropdown."""
     if not HAS_QT:
@@ -408,8 +411,6 @@ def create_led_icon(mode: int, size: int = 14):
 
 def find_led_sysfs_path() -> Optional[str]:
     """Locates the open_gc573 standard multicolor LED class or legacy sysfs led_mode attribute."""
-    import glob
-
     led_class = "/sys/class/leds/gc573:rgb:status"
     if os.path.exists(led_class):
         return led_class
@@ -494,8 +495,6 @@ def write_led_mode(mode: int) -> bool:
 
 def find_hpd_pulse_sysfs_path() -> Optional[str]:
     """Locates the open_gc573 sysfs hpd_pulse attribute."""
-    import glob
-
     candidates = glob.glob("/sys/bus/pci/drivers/open_gc573/*/hpd_pulse")
     if candidates and os.path.exists(candidates[0]):
         return candidates[0]
@@ -820,4 +819,3 @@ def default_sink_issue():
     except Exception:
         pass  # nosec B607 B603
     return None
-

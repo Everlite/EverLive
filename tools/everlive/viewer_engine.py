@@ -49,9 +49,7 @@ class GameStreamer(_GameStreamerLaunchMixin):
     ):  # nosec B110
         # ``card`` comes from detect_capture_cards() when the Hub's card
         # selector switches cards; otherwise the usual selection applies.
-        self.hw_info = (
-            dict(card) if card else _ev("detect_gc573_driver", detect_gc573_driver)()
-        )
+        self.hw_info = dict(card) if card else _ev("detect_gc573_driver", detect_gc573_driver)()
         self.mode = self.hw_info.get("mode", "unknown")
         self.model = self.hw_info.get("model", MODEL_GC573)
         self.duo_mode = self.model == MODEL_GC570D
@@ -59,7 +57,7 @@ class GameStreamer(_GameStreamerLaunchMixin):
         self.vfio_mode = self.mode == "vfio"
         self.kernel_mode = self.mode == "kernel"
         self.uvc_mode = self.mode == "uvc"
-  # nosec B607 B603
+        # nosec B607 B603
         if self.vfio_mode:
             # VFIO intentionally has no V4L2 node and no ALSA card.  Never
             # probe them, or the GUI would report misleading warnings.
@@ -716,7 +714,8 @@ class GameStreamer(_GameStreamerLaunchMixin):
             )
         except Exception:
             return None
-  # nosec B603
+
+    # nosec B603
     def _duo_ipc(self):
         """Return the attached control client, or None when unavailable."""
         ipc = getattr(self, "ipc", None)
@@ -769,7 +768,8 @@ class GameStreamer(_GameStreamerLaunchMixin):
         if ipc is not None:
             return ipc.request("edid.set", {"profile": "default" if bridge else "copy"})
         return self.ctl("action", node, "1") is not None
-  # nosec B603
+
+    # nosec B603
 
     def stop(self):
         self.is_running = False

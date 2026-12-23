@@ -191,7 +191,7 @@ class _GameStreamerLaunchMixin:
             self.v4l2_device_2 = None
             print(f"[!] Userspace streamer exited at startup; see {self._vfio_log_path}")
             return False
-      # nosec B607 B603
+        # nosec B607 B603
         # Apply the saved LED effect once the daemon owns BAR0.
         mode = load_settings().get("led_mode", 4)
         if isinstance(mode, int):

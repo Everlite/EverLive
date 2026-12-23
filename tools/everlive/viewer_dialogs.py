@@ -4,7 +4,6 @@
 
 import os
 import shutil
-import signal
 import subprocess  # nosec B404
 import threading
 from pathlib import Path
@@ -131,14 +130,10 @@ class DialogsMixin:
         if self.lbl_background_service.text() != text:
             self.lbl_background_service.setText(text)
         if status.active:
-            _set_stylesheet_cached(
-                self.lbl_background_service, "color: #5ED4B2; font-size: 11px;"
-            )
+            _set_stylesheet_cached(self.lbl_background_service, "color: #5ED4B2; font-size: 11px;")
             self.lbl_card_title.setToolTip(f"Status: {status.label}")
         elif status.installed:
-            _set_stylesheet_cached(
-                self.lbl_background_service, "color: #A8A1BC; font-size: 11px;"
-            )
+            _set_stylesheet_cached(self.lbl_background_service, "color: #A8A1BC; font-size: 11px;")
             if self.lbl_card_title.toolTip().startswith("Status: Background service"):
                 self.lbl_card_title.setToolTip("Status: Standby")
         else:
@@ -157,8 +152,7 @@ class DialogsMixin:
         self.btn_service_stop.setEnabled(bool(status.active))
         user_unit = bool(
             status.unit_path
-            and Path(status.unit_path).parent
-            == Path(os.path.expanduser("~/.config/systemd/user"))
+            and Path(status.unit_path).parent == Path(os.path.expanduser("~/.config/systemd/user"))
         )
         self.btn_service_uninstall.setEnabled(user_unit)
         self.btn_service_uninstall.setToolTip(
@@ -236,15 +230,11 @@ class DialogsMixin:
         btn_help_doctor = QPushButton("Run Diagnostics")
         btn_help_doctor.setObjectName("btnGhost")
         btn_help_doctor.setFixedHeight(ui_theme.BUTTON_H)
-        btn_help_doctor.clicked.connect(
-            lambda: (dialog.accept(), self._run_doctor_diagnostics())
-        )
+        btn_help_doctor.clicked.connect(lambda: (dialog.accept(), self._run_doctor_diagnostics()))
         btn_help_wizard = QPushButton("Setup Wizard")
         btn_help_wizard.setObjectName("btnGhost")
         btn_help_wizard.setFixedHeight(ui_theme.BUTTON_H)
-        btn_help_wizard.clicked.connect(
-            lambda: (dialog.accept(), self._open_onboarding_dialog())
-        )
+        btn_help_wizard.clicked.connect(lambda: (dialog.accept(), self._open_onboarding_dialog()))
         help_footer.addWidget(btn_help_doctor)
         help_footer.addWidget(btn_help_wizard)
         help_footer.addStretch(1)
@@ -286,9 +276,7 @@ class DialogsMixin:
                 seconds=5.0,
             )
             return
-        _ok, message = app_integrations.create_launcher(
-            plan.obs.entry, plan.preload_library_path
-        )
+        _ok, message = app_integrations.create_launcher(plan.obs.entry, plan.preload_library_path)
         self._set_vfio_notice("OBS Shortcut", message, seconds=5.0)
         self._refresh_integrations_view(probe_audio=False)
 
@@ -304,9 +292,7 @@ class DialogsMixin:
         plan = app_integrations.build_obs_setup_plan(
             self.card_profile,
             v4l2_enabled=hasattr(self, "chk_v4l2") and self.chk_v4l2.isChecked(),
-            audio_tap_enabled=(
-                hasattr(self, "chk_audio_tap") and self.chk_audio_tap.isChecked()
-            ),
+            audio_tap_enabled=(hasattr(self, "chk_audio_tap") and self.chk_audio_tap.isChecked()),
             audio_tap_node=AUDIO_TAP_NODE,
             audio_tap_sink_present=sink_present,
             vfio_mode=self.vfio_mode,
@@ -328,9 +314,7 @@ class DialogsMixin:
             rec_text = "Recommended: V4L2 Loopback (OBS is sandboxed or loopback active)"
         else:
             rec_text = "Recommended: Preload Virtual Camera (module-free)"
-        self.lbl_obs_detected.setText(
-            f"Card: {plan.card_name} · OBS: {obs_status} · {rec_text}"
-        )
+        self.lbl_obs_detected.setText(f"Card: {plan.card_name} · OBS: {obs_status} · {rec_text}")
         self.lbl_obs_path_preload_title.setText(plan.preload_title)
         self.lbl_obs_path_preload_desc.setText(plan.preload_summary)
         self.lbl_obs_path_loopback_title.setText(plan.loopback_title)
@@ -417,9 +401,7 @@ class DialogsMixin:
             )
             self.btn_obs_quick_shortcut.setVisible(can_quick_obs)
             self.btn_obs_quick_shortcut.setText(
-                "Recreate OBS Shortcut"
-                if plan.obs.launcher_installed
-                else "Create OBS Shortcut"
+                "Recreate OBS Shortcut" if plan.obs.launcher_installed else "Create OBS Shortcut"
             )
 
     def _open_app_shortcuts(self):
@@ -489,15 +471,11 @@ class DialogsMixin:
         btn_help_doctor = QPushButton("Run Diagnostics")
         btn_help_doctor.setObjectName("btnGhost")
         btn_help_doctor.setFixedHeight(ui_theme.BUTTON_H)
-        btn_help_doctor.clicked.connect(
-            lambda: (dialog.accept(), self._run_doctor_diagnostics())
-        )
+        btn_help_doctor.clicked.connect(lambda: (dialog.accept(), self._run_doctor_diagnostics()))
         btn_help_wizard = QPushButton("Setup Wizard")
         btn_help_wizard.setObjectName("btnGhost")
         btn_help_wizard.setFixedHeight(ui_theme.BUTTON_H)
-        btn_help_wizard.clicked.connect(
-            lambda: (dialog.accept(), self._open_onboarding_dialog())
-        )
+        btn_help_wizard.clicked.connect(lambda: (dialog.accept(), self._open_onboarding_dialog()))
         help_footer.addWidget(btn_help_doctor)
         help_footer.addWidget(btn_help_wizard)
         help_footer.addStretch(1)
@@ -524,9 +502,7 @@ class DialogsMixin:
         hdr = live.get("hdr") or "SDR"
         chroma = live.get("chroma") or "—"
         audio = live.get("audio") or "No Audio"
-        ipc_state = (
-            "connected" if self._ipc is not None and self._ipc.connected else "disconnected"
-        )
+        ipc_state = "connected" if self._ipc is not None and self._ipc.connected else "disconnected"
         service_state = getattr(service, "label", "unknown")
         unit_path = getattr(service, "unit_path", "") or "—"
 
@@ -756,9 +732,7 @@ class DialogsMixin:
         intro.setWordWrap(True)
         lay.addWidget(intro)
 
-        step_rows: Dict[
-            str, Tuple[QFrame, StatusChip, QLabel, QLabel, QLabel, QPushButton]
-        ] = {}
+        step_rows: Dict[str, Tuple[QFrame, StatusChip, QLabel, QLabel, QLabel, QPushButton]] = {}
         step_buttons: Dict[str, QPushButton] = {}
 
         def _render_wizard() -> None:
@@ -767,9 +741,7 @@ class DialogsMixin:
             done_count = sum(1 for st in state.steps if st.status == "done")
             has_action = any(st.status == "action" for st in state.steps)
             progress_tone = (
-                "active"
-                if done_count == len(state.steps)
-                else ("warn" if has_action else "idle")
+                "active" if done_count == len(state.steps) else ("warn" if has_action else "idle")
             )
             progress_chip.set_state(f"{done_count} / {len(state.steps)} Ready", progress_tone)
             for st in state.steps:
@@ -800,9 +772,7 @@ class DialogsMixin:
                 if st.key == "bind":
                     btn.setEnabled(bool(state.unbound_cards))
                 target_name = (
-                    "btnPrimary"
-                    if st.key == state.primary_step and btn.isEnabled()
-                    else "btnGhost"
+                    "btnPrimary" if st.key == state.primary_step and btn.isEnabled() else "btnGhost"
                 )
                 if btn.objectName() != target_name:
                     btn.setObjectName(target_name)
@@ -849,9 +819,7 @@ class DialogsMixin:
             step_buttons["bind"].setEnabled(False)
 
             def _do_bind():
-                res = subprocess.run(
-                    [pkexec, *cmd], capture_output=True, text=True, timeout=20.0
-                )
+                res = subprocess.run([pkexec, *cmd], capture_output=True, text=True, timeout=20.0)
                 cards = _ev("detect_capture_cards", detect_capture_cards)(include_usb=True)
                 return res.returncode, (res.stderr or res.stdout or "").strip(), cards
 
@@ -1110,9 +1078,7 @@ class DialogsMixin:
             if streamer is not None and hasattr(self, "_build_diagnostic_report"):
                 s_bin = getattr(streamer, "streamer_bin", "") or ""
                 searched = (
-                    engine_search_paths(
-                        os.path.basename(s_bin), getattr(self, "model", "gc573")
-                    )
+                    engine_search_paths(os.path.basename(s_bin), getattr(self, "model", "gc573"))
                     if s_bin
                     else None
                 )

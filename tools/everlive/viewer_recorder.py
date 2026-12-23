@@ -55,6 +55,7 @@ from viewer_preview import TaskRunner
 
 
 if HAS_QT:
+
     class CameraLauncherDialog(QDialog):
         """Create reversible per-app desktop shortcuts with LD_PRELOAD."""
 
@@ -282,19 +283,15 @@ if HAS_QT:
                     pass
 
 
-
 class RecorderMixin:
     """Recording and webcam PiP methods for MainWindow."""
 
     def _browse_recording_dir(self):
         current = (
-            self.saved_cfg.get("rec_dir", "").strip()
-            or everlive_recorder.default_recording_dir()
+            self.saved_cfg.get("rec_dir", "").strip() or everlive_recorder.default_recording_dir()
         )
         os.makedirs(current, exist_ok=True)
-        chosen = QFileDialog.getExistingDirectory(
-            self, "Select Recording Output Folder", current
-        )
+        chosen = QFileDialog.getExistingDirectory(self, "Select Recording Output Folder", current)
         if not chosen:
             return
         _ev("save_settings", save_settings)({"rec_dir": chosen})
@@ -305,8 +302,7 @@ class RecorderMixin:
 
     def _open_recording_dir(self):
         folder = (
-            self.saved_cfg.get("rec_dir", "").strip()
-            or everlive_recorder.default_recording_dir()
+            self.saved_cfg.get("rec_dir", "").strip() or everlive_recorder.default_recording_dir()
         )
         os.makedirs(folder, exist_ok=True)
         QDesktopServices.openUrl(QUrl.fromLocalFile(folder))
@@ -314,9 +310,7 @@ class RecorderMixin:
     def _recording_geometry_and_fps(self) -> Tuple[int, int, float]:
         w, h, src_fps = 1920, 1080, 60.0
         status = (
-            self._remote_status
-            if isinstance(getattr(self, "_remote_status", None), dict)
-            else {}
+            self._remote_status if isinstance(getattr(self, "_remote_status", None), dict) else {}
         )
         signal_d = status.get("signal") if isinstance(status.get("signal"), dict) else {}
         video_d = status.get("video") if isinstance(status.get("video"), dict) else {}
@@ -361,9 +355,7 @@ class RecorderMixin:
 
     def _ensure_cam(self):
         if getattr(self, "_cam", None) is None:
-            self._cam = everlive_cam.CameraBridge(
-                log_path=os.path.join(CONFIG_DIR, "webcam.log")
-            )
+            self._cam = everlive_cam.CameraBridge(log_path=os.path.join(CONFIG_DIR, "webcam.log"))
 
     def _pip_settings(self) -> dict:
         """PiP settings as the Hub shows them.
@@ -500,9 +492,7 @@ class RecorderMixin:
             # The window grab already holds the (smaller, scaled)
             # preview; draw the full-quality camera exactly over it.
             ratio = self.video_host.devicePixelRatioF() or 1.0
-            local = self.pip_host.geometry().translated(
-                -self.video_host.x(), -self.video_host.y()
-            )
+            local = self.pip_host.geometry().translated(-self.video_host.x(), -self.video_host.y())
             pip = dataclasses.replace(
                 pip,
                 rect=(
@@ -640,9 +630,7 @@ class RecorderMixin:
             if idx >= 0:
                 cb.setCurrentIndex(idx)
             cb.currentIndexChanged.connect(
-                lambda *_, c=cb: self._on_camera_control_changed(
-                    "auto_exposure", c.currentData()
-                )
+                lambda *_, c=cb: self._on_camera_control_changed("auto_exposure", c.currentData())
             )
             exp_lay.addWidget(_field_box("Exposure Mode", cb), exp_row, 0, 1, 2)
             exp_row += 1
@@ -820,9 +808,7 @@ class RecorderMixin:
                 _slider_row("brightness", "Brightness", ctrls["brightness"]), col_row, 0
             )
         if "contrast" in ctrls:
-            col_lay.addWidget(
-                _slider_row("contrast", "Contrast", ctrls["contrast"]), col_row, 1
-            )
+            col_lay.addWidget(_slider_row("contrast", "Contrast", ctrls["contrast"]), col_row, 1)
         col_row += 1
 
         if "saturation" in ctrls:
@@ -830,9 +816,7 @@ class RecorderMixin:
                 _slider_row("saturation", "Saturation", ctrls["saturation"]), col_row, 0
             )
         if "sharpness" in ctrls:
-            col_lay.addWidget(
-                _slider_row("sharpness", "Sharpness", ctrls["sharpness"]), col_row, 1
-            )
+            col_lay.addWidget(_slider_row("sharpness", "Sharpness", ctrls["sharpness"]), col_row, 1)
         col_row += 1
 
         if "backlight_compensation" in ctrls:
@@ -1018,27 +1002,19 @@ class RecorderMixin:
                     self.lbl_rec_status.setText(
                         f"● {active_count}/{total_count} active · {len(failed_entries)} failed"
                     )
-                    self.lbl_rec_status.setStyleSheet(
-                        f"color: {ui_theme.WARN}; font-weight: 700;"
-                    )
+                    self.lbl_rec_status.setStyleSheet(f"color: {ui_theme.WARN}; font-weight: 700;")
                 else:
                     elapsed = str(
                         (active_entries[0].get("elapsed") if active_entries else "") or "00:00"
                     )
-                    self.lbl_rec_status.setText(
-                        f"● {active_count}/{total_count} cards · {elapsed}"
-                    )
+                    self.lbl_rec_status.setText(f"● {active_count}/{total_count} cards · {elapsed}")
                     self.lbl_rec_status.setStyleSheet("color: #FF6B7A; font-weight: 700;")
             elif primary_active and plan is not None:
-                self.lbl_rec_status.setText(
-                    f"● {self.recorder.format_elapsed()} · {plan.fps} fps"
-                )
+                self.lbl_rec_status.setText(f"● {self.recorder.format_elapsed()} · {plan.fps} fps")
                 self.lbl_rec_status.setStyleSheet("color: #FF6B7A; font-weight: 700;")
             elif failed_entries:
                 self.lbl_rec_status.setText(f"⚠ {len(failed_entries)} failed")
-                self.lbl_rec_status.setStyleSheet(
-                    f"color: {ui_theme.DANGER}; font-weight: 700;"
-                )
+                self.lbl_rec_status.setStyleSheet(f"color: {ui_theme.DANGER}; font-weight: 700;")
             else:
                 self.lbl_rec_status.setText("Standby")
                 self.lbl_rec_status.setStyleSheet("")
@@ -1156,10 +1132,7 @@ class RecorderMixin:
         mv_has_alive = bool(mv is not None and any(s.alive for s in mv.sessions))
         shm_alive = card_profile.any_framestore_shm_exists()
         primary_ready = (not self.vfio_mode) or bool(
-            self.streamer.is_running
-            or self._remote
-            or self._background_service_active
-            or shm_alive
+            self.streamer.is_running or self._remote or self._background_service_active or shm_alive
         )
         if not primary_ready and not mv_has_alive:
             self._set_vfio_notice(
@@ -1170,9 +1143,7 @@ class RecorderMixin:
             return False
 
         enc_setting = (
-            self.combo_rec_encoder.currentData()
-            if hasattr(self, "combo_rec_encoder")
-            else "auto"
+            self.combo_rec_encoder.currentData() if hasattr(self, "combo_rec_encoder") else "auto"
         )
         runner = getattr(self, "_task_runner", None)
         probe_may_block = getattr(
@@ -1246,9 +1217,7 @@ class RecorderMixin:
                 except Exception:
                     win_rect = None
             preload_lib = (
-                app_integrations.find_preload_library(self.card_profile)
-                if self.vfio_mode
-                else None
+                app_integrations.find_preload_library(self.card_profile) if self.vfio_mode else None
             )
             duo_inp = (
                 self.combo_duo_input.currentData()
@@ -1261,9 +1230,7 @@ class RecorderMixin:
                 else self.saved_cfg.get("rec_audio", "everlive")
             )
             audio_tap_active = bool(
-                self.vfio_mode
-                and hasattr(self, "chk_audio_tap")
-                and self.chk_audio_tap.isChecked()
+                self.vfio_mode and hasattr(self, "chk_audio_tap") and self.chk_audio_tap.isChecked()
             )
             audio_mode = rec_audio or "everlive"
             audio_source = everlive_recorder.resolve_pulse_monitor(
@@ -1298,9 +1265,7 @@ class RecorderMixin:
                 height=h,
                 source_fps=src_fps,
                 fps_setting=(
-                    self.combo_rec_fps.currentData()
-                    if hasattr(self, "combo_rec_fps")
-                    else "auto"
+                    self.combo_rec_fps.currentData() if hasattr(self, "combo_rec_fps") else "auto"
                 ),
                 source_setting=(
                     self.combo_rec_source.currentData()
@@ -1410,8 +1375,7 @@ class RecorderMixin:
     def stop_recording(self):
         mv = getattr(self, "_mv_runner", None)
         primary_was = bool(
-            getattr(self, "recorder", None)
-            and (self.recorder.is_recording or self._rec_was_active)
+            getattr(self, "recorder", None) and (self.recorder.is_recording or self._rec_was_active)
         )
         mv_was = bool(mv is not None and mv.is_recording)
         if not primary_was and not mv_was:

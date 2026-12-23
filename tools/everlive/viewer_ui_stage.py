@@ -58,9 +58,7 @@ class UiStageMixin:
     def _build_ui_header_and_stage(self, ui_ctx: dict) -> None:
         self._cinema_fullscreen = False
         self.ui_mode = (
-            "advanced"
-            if str(self.saved_cfg.get("ui_mode", "simple")) == "advanced"
-            else "simple"
+            "advanced" if str(self.saved_cfg.get("ui_mode", "simple")) == "advanced" else "simple"
         )
         self.resize(1440, 860)
         self.setMinimumSize(1180, 720)
@@ -248,9 +246,7 @@ class UiStageMixin:
         self.btn_studio.clicked.connect(self.toggle_studio)
         if not self.vfio_mode:
             self.btn_studio.setEnabled(False)
-            self.btn_studio.setToolTip(
-                "Studio / headless mode requires the userspace VFIO engine."
-            )
+            self.btn_studio.setToolTip("Studio / headless mode requires the userspace VFIO engine.")
         action_layout.addWidget(self.btn_studio)
 
         # Picture-in-picture overlay over the main card's picture.
@@ -304,9 +300,7 @@ class UiStageMixin:
         self.combo_ui_mode.addItem("Simple", "simple")
         self.combo_ui_mode.addItem("Advanced", "advanced")
         saved_mode = (
-            "advanced"
-            if str(self.saved_cfg.get("ui_mode", "simple")) == "advanced"
-            else "simple"
+            "advanced" if str(self.saved_cfg.get("ui_mode", "simple")) == "advanced" else "simple"
         )
         self.combo_ui_mode.setCurrentIndex(self.combo_ui_mode.findData(saved_mode))
         self.combo_ui_mode.setFixedHeight(ui_theme.CONTROL_H)
@@ -708,7 +702,6 @@ class UiStageMixin:
 
         stage_col.addWidget(self.video_stage_frame, 1)
 
-
         ui_ctx["workspace_layout"] = workspace_layout
         ui_ctx["stage_col"] = stage_col
 
@@ -1088,8 +1081,7 @@ class UiStageMixin:
         if idx >= 0:
             self.combo_aspect.setCurrentIndex(idx)
         self.combo_aspect.setToolTip(
-            "Forwarded as --aspect to gc573_user_streamer unless "
-            "'Auto (Native HDMI)' is selected."
+            "Forwarded as --aspect to gc573_user_streamer unless 'Auto (Native HDMI)' is selected."
         )
         self.combo_aspect.currentIndexChanged.connect(self.on_aspect_changed)
         grid_video.addWidget(
@@ -1183,9 +1175,7 @@ class UiStageMixin:
         exposure_head.setContentsMargins(0, 0, 0, 0)
         exposure_head.setSpacing(8)
         exposure_head.addWidget(
-            _field(
-                "Exposure Bias", "Linear exposure bias for the tonemapper (-2.0 .. +2.0 EV)."
-            )
+            _field("Exposure Bias", "Linear exposure bias for the tonemapper (-2.0 .. +2.0 EV).")
         )
         exposure_head.addStretch(1)
         exposure_head.addWidget(self.lbl_hdr_exposure)
@@ -1300,14 +1290,10 @@ class UiStageMixin:
         h_flow.setSpacing(8)
         self.slider_flow = QSlider(Qt.Horizontal)
         self.slider_flow.setAccessibleName("Frame Generation Flow Scale")
-        self.slider_flow.setAccessibleDescription(
-            "Adjust optical flow resolution scale percentage"
-        )
+        self.slider_flow.setAccessibleDescription("Adjust optical flow resolution scale percentage")
         self.slider_flow.setMinimumHeight(20)
         self.slider_flow.setRange(50, 100)
-        self.slider_flow.setValue(
-            int(round(float(self.saved_cfg.get("fg_flow_scale", 1.0)) * 100))
-        )
+        self.slider_flow.setValue(int(round(float(self.saved_cfg.get("fg_flow_scale", 1.0)) * 100)))
         self.slider_flow.setToolTip("LSFGVK_FLOW_SCALE: 50% to 100%.")
         self.slider_flow.valueChanged.connect(self.on_flow_scale_changed)
         self.slider_flow.sliderReleased.connect(self._on_flow_slider_released)
@@ -1379,7 +1365,6 @@ class UiStageMixin:
             self.lbl_uvc_framegen.setWordWrap(True)
             grid_usb_fg.addWidget(self.lbl_uvc_framegen, 1, 0)
             lay_video.addWidget(usb_fg)
-
 
         ui_ctx["lay_video"] = lay_video
         ui_ctx["lay_rec"] = lay_rec

@@ -52,9 +52,7 @@ class IpcLifecycleMixin:
     def _handoff_apply_buttons(self):
         self.btn_launch.set_icon("play")
         self.btn_launch.setEnabled(True)
-        self.btn_launch.setToolTip(
-            "Take Back Capture — ask the other session to release the card"
-        )
+        self.btn_launch.setToolTip("Take Back Capture — ask the other session to release the card")
         self.btn_studio.set_icon("stop")
         self.btn_studio.setEnabled(True)
         self.btn_studio.setToolTip(
@@ -220,12 +218,7 @@ class IpcLifecycleMixin:
 
     def _remote_dock(self):
         """Attach the external engine's SDL window to the Hub viewport."""
-        if (
-            not self._remote
-            or self._remote_docked
-            or self._ipc is None
-            or not self._ipc.connected
-        ):
+        if not self._remote or self._remote_docked or self._ipc is None or not self._ipc.connected:
             return
         parent_wid = self._target_parent_winid()
         if parent_wid < 0:
@@ -430,9 +423,7 @@ class IpcLifecycleMixin:
             self.lbl_vol.setText(f"{pct}%")
 
         muted = bool(audio.get("muted"))
-        if muted != self.muted and time.monotonic() >= getattr(
-            self, "_mute_pending_until", 0.0
-        ):
+        if muted != self.muted and time.monotonic() >= getattr(self, "_mute_pending_until", 0.0):
             self._set_mute_visual(muted)
 
         aspect = status.get("aspect")
@@ -968,9 +959,7 @@ class IpcLifecycleMixin:
             and self.combo_rec_audio.currentData() == "everlive"
         )
         audio_tap = (
-            AUDIO_TAP_NODE
-            if (self.chk_audio_tap.isChecked() or want_isolated_rec_tap)
-            else None
+            AUDIO_TAP_NODE if (self.chk_audio_tap.isChecked() or want_isolated_rec_tap) else None
         )
         want_hdr = self.chk_hdr.isChecked()
         hdr_exposure = float(self.spin_hdr_exposure.value())
@@ -1102,9 +1091,7 @@ class IpcLifecycleMixin:
         res_clean = re.sub(r"(\d+)x(\d+)([pi]?)", r"\1 × \2\3", res)
 
         if self.vfio_mode:
-            pill_text = (
-                "● Live · Studio" if self._launch_mode == "studio" else "● Live · Gaming"
-            )
+            pill_text = "● Live · Studio" if self._launch_mode == "studio" else "● Live · Gaming"
             self.lbl_pill.setText(pill_text)
             self.lbl_pill.setStyleSheet(
                 "background-color: #122B26; color: #5ED4B2; border: 1px solid #24584B;"
@@ -1121,9 +1108,7 @@ class IpcLifecycleMixin:
             else:
                 audio_str = "HDMI LPCM"
                 audio_kv = "48 kHz LPCM"
-            pclk_khz = int(
-                (getattr(self.streamer, "_vfio_metrics", {}) or {}).get("pclk_khz") or 0
-            )
+            pclk_khz = int((getattr(self.streamer, "_vfio_metrics", {}) or {}).get("pclk_khz") or 0)
             pclk_str = f" • {pclk_khz / 1000.0:.1f} MHz PCLK" if pclk_khz > 0 else ""
             hdr_state = self._kv_hdr_text("HDR Tonemap", "HDR Bypass")
             self.lbl_hero_meta.setText(f"{chroma_val}{pclk_str} • {hdr_state} • {audio_str}")
@@ -1156,9 +1141,7 @@ class IpcLifecycleMixin:
                 self.lbl_uvc_framegen.setText(
                     f"{fps_text}Output target 60 FPS (2×). Display FPS not measured."
                 )
-            color = " · ".join(
-                filter(None, (info.get("pixel_format"), info.get("color_matrix")))
-            )
+            color = " · ".join(filter(None, (info.get("pixel_format"), info.get("color_matrix"))))
             self.lbl_kv_color.setText(color or "—")
             self.lbl_kv_pclk.setText("USB capture")
             self.lbl_kv_audio.setText(info["audio"])
@@ -1190,14 +1173,12 @@ class IpcLifecycleMixin:
             res_clean = re.sub(r"(\d+)x(\d+)([pi]?)", r"\1 × \2\3", res)
             self.lbl_hero_signal.setText(f"{res_clean} @ {fps}".strip())
             self.lbl_hero_meta.setText(
-                self._kv_link_text("Standby").replace(" · ", " • ")
-                + " • Waiting for HDMI input"
+                self._kv_link_text("Standby").replace(" · ", " • ") + " • Waiting for HDMI input"
             )
         else:
             self.lbl_hero_signal.setText("Ready for Gaming")
             self.lbl_hero_meta.setText(
-                self._kv_link_text("Standby").replace(" · ", " • ")
-                + " • Waiting for HDMI input"
+                self._kv_link_text("Standby").replace(" · ", " • ") + " • Waiting for HDMI input"
             )
         if hasattr(self, "lbl_kv_color"):
             hdr_state = self._kv_hdr_text("HDR Tonemap", "SDR / Bypass")
@@ -1369,9 +1350,7 @@ class IpcLifecycleMixin:
                 "background-color: #1C192C; color: #ACA5C0; border: 1px solid #2A2540;",
             )
             self.lbl_hero_signal.setText("No HDMI Signal")
-            self.lbl_hero_meta.setText(
-                "Waiting for input signal (e.g. power on console or PC)..."
-            )
+            self.lbl_hero_meta.setText("Waiting for input signal (e.g. power on console or PC)...")
             self._update_telemetry_cards()
 
     def _release_remote_preview(self):

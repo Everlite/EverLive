@@ -322,5 +322,22 @@ class DetectPciCardsTests(unittest.TestCase):
         )
 
 
+class ManifestLockstepTests(unittest.TestCase):
+    def test_multi_card_helpers_match_manifests(self) -> None:
+        for manifest in em.CARD_MANIFESTS:
+            slug = manifest["slug"]
+            self.assertIn(slug, em.SHORT_NAMES)
+            if manifest["bus"] == "usb":
+                card = {"pci": None, "model": slug, "usb_port": "1-1"}
+            else:
+                card = {"pci": "0000:85:00.0", "model": slug}
+            spec = em.tile_manifest_info(card)
+            self.assertEqual(spec.display_name, manifest["display_name"])
+            self.assertEqual(spec.input_count, manifest["input_count"])
+            expected_nodes = tuple(manifest["preload_nodes"] or manifest["v4l2_nodes"])
+            self.assertEqual(spec.recording_nodes, expected_nodes)
+            self.assertEqual(len(spec.inputs), manifest["input_count"])
+
+
 if __name__ == "__main__":
     unittest.main()

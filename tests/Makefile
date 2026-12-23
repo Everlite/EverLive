@@ -24,7 +24,7 @@ GC570D_SRC := $(GC570D_DIR)/src
 HWS_DIR    := ../tools/openhws-userd
 HWS_SRC    := $(HWS_DIR)/src
 EVERLIVE_DIR := ../tools/everlive
-V4L2_TEST_DSOS := test_gc573-v4l2.so test_gc570d-v4l2.so
+V4L2_TEST_DSOS := test_gc573-v4l2.so test_gc570d-v4l2.so test_hwsuhd-v4l2.so
 
 INCLUDES := -I$(CORE_DIR) -I$(CORE_DIR)/osd -I$(GC570D_SRC) \
             -I$(GC570D_DIR) -I$(GC573_DIR)/src -I$(HWS_SRC)
@@ -191,10 +191,23 @@ test_gc570d-v4l2.so: $(GC570D_DIR)/src/gc570d-v4l2.c \
 		$(CORE_V4L2_DIR)/everlive_v4l2_preload.c \
 		$(CORE_LIB) -ldl -lrt -pthread
 
+test_hwsuhd-v4l2.so: $(HWS_SRC)/hwsuhd-v4l2.c \
+		$(CORE_V4L2_DIR)/everlive_v4l2_card.h \
+		$(CORE_V4L2_DIR)/everlive_v4l2_state.h \
+		$(CORE_V4L2_DIR)/everlive_v4l2_state.c \
+		$(CORE_V4L2_DIR)/everlive_v4l2_preload.c $(CORE_LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -I$(CORE_V4L2_DIR) $(DEPFLAGS) \
+		-shared -fPIC -Wl,-Bsymbolic -o $@ \
+		$(HWS_SRC)/hwsuhd-v4l2.c \
+		$(CORE_V4L2_DIR)/everlive_v4l2_state.c \
+		$(CORE_V4L2_DIR)/everlive_v4l2_preload.c \
+		$(CORE_LIB) -ldl -lrt -pthread
+
 v4l2-preload: test_v4l2_preload $(V4L2_TEST_DSOS)
 	@./run_v4l2_preload.sh ./test_v4l2_preload \
 		"$(abspath test_gc573-v4l2.so)" \
 		"$(abspath test_gc570d-v4l2.so)" \
+		"$(abspath test_hwsuhd-v4l2.so)" \
 		"$(SANITIZER_RUNTIME)"
 
 test_handoff: test_handoff.c $(CORE_LIB)
@@ -429,6 +442,7 @@ v4l2-tsan-run: test_v4l2_shim test_v4l2_preload $(V4L2_TEST_DSOS)
 	@./run_v4l2_preload.sh ./test_v4l2_preload \
 		"$(abspath test_gc573-v4l2.so)" \
 		"$(abspath test_gc570d-v4l2.so)" \
+		"$(abspath test_hwsuhd-v4l2.so)" \
 		"$(SANITIZER_RUNTIME)"
 
 # Fail loudly if the core archive was not actually instrumented by the

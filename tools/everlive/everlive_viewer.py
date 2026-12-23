@@ -154,6 +154,7 @@ from viewer_settings import (
     app_integrations,
     card_bound_state_label,
     card_display_name,
+    card_doctor_hint,
     card_profile,
     card_selection_id,
     detect_capture_cards,
@@ -244,6 +245,7 @@ if HAS_QT:
 
 
 if HAS_QT:
+
     class MainWindow(
         UiStageMixin,
         UiPanelsMixin,
@@ -973,6 +975,7 @@ if HAS_QT:
                 self.tray_icon.hide()
             event.accept()
 
+
 def _destroy_qt_objects(app, window):
     """Tear the Qt object tree down while Python still owns it.
 
@@ -1023,7 +1026,6 @@ PERF_BUDGETS: Dict[str, float] = {
     "slider_drag_frame_budget_ms": 16.67,
     "slider_drag_max_dropped_frames": 0.0,
 }
-
 
 
 def main():

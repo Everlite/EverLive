@@ -29,6 +29,7 @@ from viewer_settings import (
     _ev,
     _trusted_helper,
     card_display_name,
+    card_doctor_hint,
     card_profile,
     card_selection_id,
     detect_capture_cards,
@@ -71,9 +72,7 @@ class CardControlsMixin:
         self._set_edid_mode_text("Built-in Bridge" if bridge else "Downstream Copy")
         self._update_vdev_label()
         if not self.streamer.is_running:
-            self._set_vfio_notice(
-                "EDID Policy Saved", "Start the engine to apply it", seconds=4.0
-            )
+            self._set_vfio_notice("EDID Policy Saved", "Start the engine to apply it", seconds=4.0)
             return
         ok = self.streamer.duo_edid_policy(bridge)
         self._set_vfio_notice(
@@ -122,8 +121,7 @@ class CardControlsMixin:
         profile = self.card_profile
         hello_methods = (
             getattr(self._ipc, "hello_methods", None)
-            if getattr(self, "_ipc", None) is not None
-            and getattr(self._ipc, "connected", False)
+            if getattr(self, "_ipc", None) is not None and getattr(self._ipc, "connected", False)
             else None
         )
 
@@ -147,9 +145,7 @@ class CardControlsMixin:
         # EDID & handshake (driven by manifest ui.controls + capabilities + hello.methods).
         edid_ok, edid_tip = card_profile.ui_control_state(profile, "edid", hello_methods)
         edid_policy_ok, _ = card_profile.ui_control_state(profile, "edid_policy", hello_methods)
-        edid_presets_ok, _ = card_profile.ui_control_state(
-            profile, "edid_presets", hello_methods
-        )
+        edid_presets_ok, _ = card_profile.ui_control_state(profile, "edid_presets", hello_methods)
         self._card_edid.setVisible(edid_ok)
         if not edid_ok:
             self._card_edid.setToolTip(edid_tip)
@@ -208,9 +204,7 @@ class CardControlsMixin:
         self._card_led.setVisible(show_led)
         if not show_led:
             self._card_led.setToolTip(led_tip)
-        tap_ok, tap_tip = card_profile.ui_control_state(
-            profile, "service_audio_tap", hello_methods
-        )
+        tap_ok, tap_tip = card_profile.ui_control_state(profile, "service_audio_tap", hello_methods)
         self._toggle_rows[self.chk_service_audio_tap].setVisible(tap_ok)
         if not tap_ok:
             self.chk_service_audio_tap.setToolTip(tap_tip)
@@ -302,6 +296,7 @@ class CardControlsMixin:
             for item in mv.recording_progress():
                 mv_progress.setdefault(str(item.get("pci") or ""), []).append(item)
 
+        doctor_checks = getattr(self, "_onboarding_doctor_checks", None)
         active_tip = ""
         combo.blockSignals(True)
         for idx in range(combo.count()):
@@ -327,17 +322,24 @@ class CardControlsMixin:
                 if not err_text and sess is not None and sess.last_error:
                     err_text = sess.last_error
 
+            hint_text = card_doctor_hint(
+                card,
+                error=err_text,
+                doctor_checks=doctor_checks,
+            )
             text, tip = format_card_switcher_item(
                 card,
                 is_active=is_active,
                 recording_text=rec_text,
                 error=err_text,
+                doctor_hint=hint_text,
+                doctor_checks=doctor_checks,
             )
             combo.setItemText(idx, text)
             combo.setItemData(idx, tip, Qt.ToolTipRole)
             if err_text or rec_text:
                 combo.setItemData(idx, QColor(ui_theme.DANGER), Qt.ForegroundRole)
-            elif card.get("mode") == "unknown":
+            elif card.get("mode") == "unknown" or bool(hint_text):
                 combo.setItemData(idx, QColor(ui_theme.WARN), Qt.ForegroundRole)
             else:
                 combo.setItemData(idx, QColor(ui_theme.TEXT), Qt.ForegroundRole)
@@ -347,7 +349,7 @@ class CardControlsMixin:
 
         view = combo.view()
         if view is not None:
-            view.setMinimumWidth(360)
+            view.setMinimumWidth(440)
 
         base_tip = (
             "Capture card used by the Console Hub. Inspector and bottom-bar "
@@ -671,9 +673,7 @@ class CardControlsMixin:
         if not hasattr(self, "combo_osd_pos"):
             return
         clean_feed = self.chk_streamer.isChecked()
-        quicknav_on = bool(
-            getattr(self, "chk_quicknav", None) and self.chk_quicknav.isChecked()
-        )
+        quicknav_on = bool(getattr(self, "chk_quicknav", None) and self.chk_quicknav.isChecked())
         allowed = (
             (self.chk_osd.isChecked() or quicknav_on)
             and not clean_feed
@@ -685,9 +685,7 @@ class CardControlsMixin:
         if hasattr(self, "chk_quicknav"):
             self.chk_quicknav.setEnabled(not clean_feed)
         if hasattr(self, "chk_quicknav_fs"):
-            qn_active = bool(
-                getattr(self, "chk_quicknav", None) and self.chk_quicknav.isChecked()
-            )
+            qn_active = bool(getattr(self, "chk_quicknav", None) and self.chk_quicknav.isChecked())
             self.chk_quicknav_fs.setEnabled(qn_active and not clean_feed)
 
     def on_quicknav_changed(self, enabled: bool):
@@ -912,9 +910,7 @@ class CardControlsMixin:
         if layer_found and dll_found:
             name = os.path.basename(dll_path) if dll_path else "lsfg-vk.dll"
             self.lbl_fg_ready.setText("✓ Ready")
-            self.lbl_fg_ready.setStyleSheet(
-                "color: #5ED4B2; font-size: 11px; font-weight: 700;"
-            )
+            self.lbl_fg_ready.setStyleSheet("color: #5ED4B2; font-size: 11px; font-weight: 700;")
             self.lbl_fg_ready.setToolTip(f"LSFG-VK Ready · {name} found\n{dll_path}")
             return
 
@@ -928,9 +924,7 @@ class CardControlsMixin:
                 except Exception:
                     legacy_dll_found = False
             if legacy_dll_found:
-                message = (
-                    "Select 'lsfg-vk' Beta in Steam (Lossless Scaling -> Properties -> Betas)"
-                )
+                message = "Select 'lsfg-vk' Beta in Steam (Lossless Scaling -> Properties -> Betas)"
                 short_msg = "⚠ Beta Req."
             else:
                 message = "Missing Lossless Scaling in Steam (enable 'lsfg-vk' Beta)"

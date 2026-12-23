@@ -35,6 +35,7 @@ from viewer_preview import TaskRunner
 
 
 if HAS_QT:
+
     class VeyraPerfOrb(QWidget):
         """Veyra-style circular ring gauge (ProPerfOrb) with neon glow."""
 
@@ -332,7 +333,6 @@ if HAS_QT:
             )
 
 
-
 class TelemetryMixin:
     """Telemetry sampling and GC553G2 USB control methods for MainWindow."""
 
@@ -431,20 +431,14 @@ class TelemetryMixin:
         dev_dir = self._find_drm_gpu_device()
         if dev_dir:
             try:
-                with open(
-                    os.path.join(dev_dir, "gpu_busy_percent"), "r", encoding="utf-8"
-                ) as gf:
+                with open(os.path.join(dev_dir, "gpu_busy_percent"), "r", encoding="utf-8") as gf:
                     gpu_pct = int(gf.read().strip())
             except Exception:
                 gpu_pct = None
             try:
                 with (
-                    open(
-                        os.path.join(dev_dir, "mem_info_vram_used"), "r", encoding="utf-8"
-                    ) as uf,
-                    open(
-                        os.path.join(dev_dir, "mem_info_vram_total"), "r", encoding="utf-8"
-                    ) as tf,
+                    open(os.path.join(dev_dir, "mem_info_vram_used"), "r", encoding="utf-8") as uf,
+                    open(os.path.join(dev_dir, "mem_info_vram_total"), "r", encoding="utf-8") as tf,
                 ):
                     u_bytes = int(uf.read().strip())
                     t_bytes = int(tf.read().strip())
@@ -502,9 +496,7 @@ class TelemetryMixin:
             self.lbl_kv_pclk.setText("USB capture")
             self.lbl_kv_audio.setText(live.get("audio", "No Audio"))
 
-        self.lbl_fps_hero.setText(
-            f"≈{game_fps:g}" if game_fps else f"{fps:.1f}" if fps else "—"
-        )
+        self.lbl_fps_hero.setText(f"≈{game_fps:g}" if game_fps else f"{fps:.1f}" if fps else "—")
         self.lbl_fps_unit.setText(
             "game fps"
             if game_fps
@@ -522,9 +514,7 @@ class TelemetryMixin:
             )
         else:
             self.fps_sparkline.clear_samples()
-        self.lbl_drops_counter.setText(
-            f"{drops} player drops" if drops is not None else "Drops: —"
-        )
+        self.lbl_drops_counter.setText(f"{drops} player drops" if drops is not None else "Drops: —")
 
         speed = self._gc553_settings.get("speed_mbps")
         self.bar_dma.set_metric(
@@ -608,9 +598,7 @@ class TelemetryMixin:
         vram_total = host.get("vram_total_gb")
 
         gpu_str = f"{gpu_pct}%" if isinstance(gpu_pct, int) else "—"
-        eng_str = (
-            f" (Engine {eng_cpu_pct:.1f}%)" if isinstance(eng_cpu_pct, (int, float)) else ""
-        )
+        eng_str = f" (Engine {eng_cpu_pct:.1f}%)" if isinstance(eng_cpu_pct, (int, float)) else ""
 
         m = getattr(self.streamer, "_vfio_metrics", {}) or {}
         video = (status or {}).get("video") if isinstance(status, dict) else None
@@ -709,9 +697,7 @@ class TelemetryMixin:
             want_v4l2 = hasattr(self, "chk_v4l2") and self.chk_v4l2.isChecked()
             want_tap = hasattr(self, "chk_audio_tap") and self.chk_audio_tap.isChecked()
             route_txt = (
-                f"V4L2 ({V4L2_DEFAULT_DEVICE})"
-                if want_v4l2
-                else f"SHM ({self._preload_node()})"
+                f"V4L2 ({V4L2_DEFAULT_DEVICE})" if want_v4l2 else f"SHM ({self._preload_node()})"
             )
             if want_tap:
                 route_txt += " · Tap"
@@ -774,11 +760,7 @@ class TelemetryMixin:
             )
 
         if hasattr(self, "bar_vram"):
-            if (
-                isinstance(vram_used, float)
-                and isinstance(vram_total, float)
-                and vram_total > 0
-            ):
+            if isinstance(vram_used, float) and isinstance(vram_total, float) and vram_total > 0:
                 self.bar_vram.set_metric(
                     vram_used / vram_total,
                     f"{vram_used:.1f} / {vram_total:.1f} GB",
@@ -916,16 +898,12 @@ class TelemetryMixin:
                 else:
                     light_parts.append("Zero-Copy Active")
                 lvl = (
-                    "warn"
-                    if (drops > 0 or underruns > 0)
-                    else ("accent" if fg_fps_badge else "ok")
+                    "warn" if (drops > 0 or underruns > 0) else ("accent" if fg_fps_badge else "ok")
                 )
                 self.status_light.set_status(lvl, " · ".join(light_parts))
             else:
                 idle_txt = (
-                    f"Standby · {fg_summary}"
-                    if fg_summary
-                    else "Standby · Waiting for HDMI input"
+                    f"Standby · {fg_summary}" if fg_summary else "Standby · Waiting for HDMI input"
                 )
                 self.status_light.set_status("idle", idle_txt)
 
@@ -974,9 +952,7 @@ class TelemetryMixin:
             for fps in mode["fps"]:
                 label = f"{width}x{height} @ {fps:g} FPS"
                 if label not in presets or mode["format"] == ("MJPG" if fps > 60 else "YUYV"):
-                    presets[label] = dict(
-                        width=width, height=height, fps=fps, fmt=mode["format"]
-                    )
+                    presets[label] = dict(width=width, height=height, fps=fps, fmt=mode["format"])
         self.streamer.uvc_presets = presets
         self.combo_presets.clear()
         self.combo_presets.addItem("Auto (HDMI Signal)")
@@ -1067,9 +1043,7 @@ class TelemetryMixin:
                     self._set_gc553_busy(False),
                     self.lbl_gc553_status.setText(f"GC553G2 query error: {exc}"),
                 ),
-                on_cancel=lambda: self._set_gc553_busy(
-                    False, "GC553G2 status refresh cancelled."
-                ),
+                on_cancel=lambda: self._set_gc553_busy(False, "GC553G2 status refresh cancelled."),
             )
             return
 

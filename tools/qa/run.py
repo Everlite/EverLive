@@ -52,12 +52,10 @@ STATUS_PASS = "pass"  # nosec B105
 STATUS_FAIL = "fail"
 STATUS_SKIP = "skip"
 
-# v4l2loopback nodes published by the engines.  The LD_PRELOAD virtual camera
-# nodes are discovered from the card profile and used as fallbacks.
+# v4l2loopback nodes published by the engines (manifest-driven).  The LD_PRELOAD
+# virtual camera nodes are discovered from the card profile and used as fallbacks.
 LOOPBACK_NODES = {
-    "gc573": ("/dev/video10",),
-    "gc570d": ("/dev/video10", "/dev/video11"),
-    "hwsuhd": ("/dev/video10",),
+    m["slug"]: tuple(m["v4l2_nodes"]) for m in card_profile.CARD_MANIFESTS if m.get("v4l2_nodes")
 }
 
 DEFAULT_JSON = "qa-report.json"
@@ -80,6 +78,8 @@ class QAConfig:
     json_path: str = DEFAULT_JSON
     output_dir: str = DEFAULT_OUTPUT_DIR
     dry_run: bool = False
+    coload: bool = False
+    peer_card: str = "auto"
     startup_timeout: float = 15.0
     heartbeat_timeout: float = 10.0
 
@@ -259,6 +259,17 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="print the planned commands without touching hardware",
     )
+    parser.add_argument(
+        "--coload",
+        action="store_true",
+        help="run two-card co-load verification (GC570D + one other PCIe card)",
+    )
+    parser.add_argument(
+        "--peer-card",
+        choices=("auto", "gc573", "hwsuhd"),
+        default="auto",
+        help="second PCIe card to co-load with GC570D when --coload is set (default: auto)",
+    )
     return parser
 
 
@@ -277,6 +288,8 @@ def config_from_args(args: argparse.Namespace) -> QAConfig:
         json_path=args.json_path,
         output_dir=os.path.abspath(os.path.expanduser(args.output_dir)),
         dry_run=bool(args.dry_run),
+        coload=bool(getattr(args, "coload", False)),
+        peer_card=str(getattr(args, "peer_card", "auto") or "auto"),
     )
 
 
@@ -309,6 +322,7 @@ class Harness:
         self.engine_log: Optional[str] = None
         self._engine_proc: Optional[subprocess.Popen] = None
         self._engine_command: List[str] = []
+        self.coload_cards: List[Dict[str, Any]] = []
         self._started_at = time.monotonic()
 
         os.makedirs(config.output_dir, exist_ok=True)
@@ -376,17 +390,19 @@ class Harness:
             return [sudo, "-n", "--", *argv]
         return argv
 
-    def _status(self, timeout: float = 0.5) -> Optional[dict]:
+    def _status(self, timeout: float = 0.5, socket_path: Optional[str] = None) -> Optional[dict]:
         try:
+            if socket_path:
+                return everlive_client.call("status.get", path=socket_path, timeout=timeout)
             return everlive_client.call("status.get", timeout=timeout)
         except Exception:  # pragma: no cover - client never raises by contract
             return None
 
-    def _wait_for_status(self, timeout: float) -> Optional[dict]:
+    def _wait_for_status(self, timeout: float, socket_path: Optional[str] = None) -> Optional[dict]:
         deadline = time.monotonic() + max(0.0, timeout)
         latest: Optional[dict] = None
         while True:
-            latest = self._status()
+            latest = self._status(socket_path=socket_path)
             if self._status_is_live(latest):
                 return latest
             if time.monotonic() >= deadline:
@@ -416,6 +432,112 @@ class Harness:
                     return frames
         return None
 
+    def _coload_peer_want(self) -> str:
+        if self.config.peer_card != "auto":
+            return self.config.peer_card
+        if self.config.card in ("gc573", "hwsuhd"):
+            return self.config.card
+        return "auto"
+
+    def _select_coload_cards(
+        self, pci: Sequence[dict], *, allow_missing: bool = False
+    ) -> Optional[str]:
+        """Select GC570D + one other PCIe card for two-card co-load verification."""
+        gc570d = next((c for c in pci if c.get("model") == "gc570d"), None)
+        peer_want = self._coload_peer_want()
+        if peer_want != "auto":
+            peer = next(
+                (
+                    c
+                    for c in pci
+                    if c.get("model") == peer_want
+                    and (gc570d is None or c.get("pci") != gc570d.get("pci"))
+                ),
+                None,
+            )
+        else:
+            peer = next(
+                (
+                    c
+                    for c in pci
+                    if c.get("model") == "gc573"
+                    and (gc570d is None or c.get("pci") != gc570d.get("pci"))
+                ),
+                None,
+            )
+            if peer is None:
+                peer = next(
+                    (
+                        c
+                        for c in pci
+                        if c.get("model") == "hwsuhd"
+                        and (gc570d is None or c.get("pci") != gc570d.get("pci"))
+                    ),
+                    None,
+                )
+
+        if allow_missing:
+            if gc570d is None:
+                gc570d = {
+                    "pci": "0000:03:00.0",
+                    "model": "gc570d",
+                    "driver": "vfio-pci",
+                    "mode": "vfio",
+                }
+            if peer is None:
+                fallback_model = peer_want if peer_want != "auto" else "gc573"
+                peer = {
+                    "pci": "0000:85:00.0",
+                    "model": fallback_model,
+                    "driver": "vfio-pci",
+                    "mode": "vfio",
+                }
+
+        if gc570d is None:
+            return "co-load requires a GC570D PCIe card alongside one other PCIe card"
+        if peer is None:
+            need = peer_want if peer_want != "auto" else "gc573 or hwsuhd"
+            return f"co-load requires a second PCIe card ({need}) alongside GC570D"
+
+        entries: List[Dict[str, Any]] = []
+        for card in (gc570d, peer):
+            model = str(card.get("model") or "")
+            bdf = str(card.get("pci") or "")
+            inputs = list(self.config.inputs) if model == "gc570d" else [1]
+            entries.append(
+                {
+                    "model": model,
+                    "bdf": bdf,
+                    "tier": _card_tier(model),
+                    "socket": everlive_multi.session_socket_path(model, bdf),
+                    "shm_name": everlive_multi.session_shm_name(model, bdf),
+                    "audio_tap": everlive_multi.audio_tap_name(model, bdf),
+                    "audio_nodes": list(everlive_multi.audio_node_names(model, bdf)),
+                    "preload_nodes": list(card_profile.card_recording_nodes(model)),
+                    "inputs": inputs,
+                    "nodes": {},
+                    "log_path": os.path.join(
+                        self.logs_dir,
+                        f"engine-{model}-{everlive_multi.pci_slug(bdf)}.log",
+                    ),
+                    "proc": None,
+                    "status": None,
+                    "command": [],
+                }
+            )
+
+        if len({e["socket"] for e in entries}) != 2:
+            return "co-load cards failed socket isolation check"
+        if len({e["shm_name"] for e in entries}) != 2:
+            return "co-load cards failed SHM isolation check"
+        if set(entries[0]["preload_nodes"]) & set(entries[1]["preload_nodes"]):
+            return "co-load cards have colliding preload V4L2 nodes"
+
+        self.coload_cards = entries
+        self.card = "+".join(e["model"] for e in entries)
+        self.bdf = ",".join(e["bdf"] for e in entries)
+        return None
+
     # -- pipeline steps ----------------------------------------------------
 
     def step_detect(self) -> StepResult:
@@ -429,6 +551,26 @@ class Harness:
         if self.config.dry_run:
             pci = card_profile.detect_pci_cards()
             usb = detect_gc553g2_usb()
+            if self.config.coload:
+                self._select_coload_cards(pci, allow_missing=True)
+                return StepResult(
+                    "detect",
+                    details={
+                        "planned": planned,
+                        "coload": True,
+                        "pci_cards": pci,
+                        "cards": [
+                            {
+                                "model": e["model"],
+                                "bdf": e["bdf"],
+                                "socket": e["socket"],
+                                "shm_name": e["shm_name"],
+                            }
+                            for e in self.coload_cards
+                        ],
+                        "selected": self.card,
+                    },
+                )
             self._select_card(pci, usb, allow_missing=True)
             return StepResult(
                 "detect",
@@ -443,6 +585,36 @@ class Harness:
 
         pci = card_profile.detect_pci_cards()
         usb = detect_gc553g2_usb()
+        if self.config.coload:
+            err = self._select_coload_cards(pci, allow_missing=False)
+            if err:
+                return StepResult(
+                    "detect",
+                    status=STATUS_FAIL,
+                    details={"coload": True, "pci_cards": pci},
+                    error=err,
+                )
+            return StepResult(
+                "detect",
+                details={
+                    "coload": True,
+                    "selected": self.card,
+                    "bdf": self.bdf,
+                    "cards": [
+                        {
+                            "model": e["model"],
+                            "bdf": e["bdf"],
+                            "socket": e["socket"],
+                            "shm_name": e["shm_name"],
+                            "audio_tap": e["audio_tap"],
+                            "audio_nodes": e["audio_nodes"],
+                            "preload_nodes": e["preload_nodes"],
+                        }
+                        for e in self.coload_cards
+                    ],
+                    "detect_output": _tail(self.detect_output, 4000),
+                },
+            )
         if self.config.bdf:
             pci = [card for card in pci if card.get("pci") == self.config.bdf]
         if not self._select_card(pci, usb):
@@ -551,6 +723,52 @@ class Harness:
         return StepResult("doctor", details=details)
 
     def step_bind(self) -> StepResult:
+        if self.config.coload:
+            binary = self._vfio_binary()
+            if self.config.dry_run:
+                planned = [
+                    [binary, "--card", e["model"], "--status", "--bdf", e["bdf"]]
+                    for e in self.coload_cards
+                ]
+                return StepResult("bind", details={"coload": True, "planned_status": planned})
+            if not binary:
+                return StepResult("bind", status=STATUS_FAIL, error="everlive-vfio-bind not found")
+            cards_details: List[Dict[str, Any]] = []
+            for entry in self.coload_cards:
+                status_cmd = [binary, "--card", entry["model"], "--status", "--bdf", entry["bdf"]]
+                res = self._run(status_cmd, timeout=10)
+                driver = _field_value(res.stdout, "Driver")
+                if res.returncode == 0 and driver == "vfio-pci":
+                    cards_details.append(
+                        {"model": entry["model"], "bdf": entry["bdf"], "driver": driver}
+                    )
+                    continue
+                bind_cmd = self._privileged(
+                    [binary, "--card", entry["model"], "--bind", "--bdf", entry["bdf"]]
+                )
+                bind = self._run(bind_cmd, timeout=30)
+                check = self._run(status_cmd, timeout=10)
+                driver = _field_value(check.stdout, "Driver")
+                cards_details.append(
+                    {
+                        "model": entry["model"],
+                        "bdf": entry["bdf"],
+                        "driver_after": driver,
+                        "bind_output": _tail((bind.stdout or "") + (bind.stderr or "")),
+                    }
+                )
+                if check.returncode != 0 or driver != "vfio-pci":
+                    return StepResult(
+                        "bind",
+                        status=STATUS_FAIL,
+                        details={"coload": True, "cards": cards_details},
+                        error=(
+                            f"{entry['model']} ({entry['bdf']}) is not bound to vfio-pci "
+                            f"(driver: {driver or 'unknown'})"
+                        ),
+                    )
+            return StepResult("bind", details={"coload": True, "cards": cards_details})
+
         if self.card == "gc553g2":
             return StepResult(
                 "bind", status=STATUS_SKIP, details={"reason": "USB/UVC needs no VFIO"}
@@ -593,6 +811,133 @@ class Harness:
         )
 
     def step_start_engine(self) -> StepResult:
+        if self.config.coload:
+            planned_cmds: List[Dict[str, Any]] = []
+            for entry in self.coload_cards:
+                binary = everlive_multi.find_engine_binary(entry["model"])
+                if binary:
+                    cmd, env = everlive_multi.build_engine_command(
+                        {"model": entry["model"], "pci": entry["bdf"]},
+                        binary,
+                        socket=entry["socket"],
+                        shm_name=entry["shm_name"],
+                        headless=True,
+                    )
+                else:
+                    cmd, env = [], {}
+                planned_cmds.append(
+                    {
+                        "model": entry["model"],
+                        "bdf": entry["bdf"],
+                        "planned": cmd,
+                        "env": env,
+                    }
+                )
+            if self.config.dry_run:
+                return StepResult("start_engine", details={"coload": True, "cards": planned_cmds})
+
+            started_details: List[Dict[str, Any]] = []
+            for entry, plan_info in zip(self.coload_cards, planned_cmds, strict=True):
+                try:
+                    hello = everlive_client.probe(path=entry["socket"])
+                except Exception:
+                    hello = None
+                if hello:
+                    started_details.append(
+                        {
+                            "model": entry["model"],
+                            "bdf": entry["bdf"],
+                            "state": "already-running",
+                            "pid": hello.get("pid"),
+                            "socket": entry["socket"],
+                        }
+                    )
+                    continue
+                cmd = plan_info["planned"]
+                env = plan_info["env"]
+                if not cmd:
+                    return StepResult(
+                        "start_engine",
+                        status=STATUS_FAIL,
+                        details={"coload": True, "cards": started_details},
+                        error=f"no {entry['model']} engine binary found (run make / make hwsuhd)",
+                    )
+                full_env = os.environ.copy()
+                full_env.update(env)
+                try:
+                    log_file = open(entry["log_path"], "w", encoding="utf-8")
+                except OSError:
+                    log_file = None
+                try:
+                    proc = subprocess.Popen(
+                        cmd,
+                        env=full_env,
+                        stdin=subprocess.DEVNULL,
+                        stdout=log_file if log_file is not None else subprocess.DEVNULL,
+                        stderr=subprocess.STDOUT,
+                        start_new_session=True,
+                    )  # nosec B603
+                except OSError as exc:
+                    return StepResult(
+                        "start_engine",
+                        status=STATUS_FAIL,
+                        details={"coload": True, "cards": started_details},
+                        error=f"failed to launch {entry['model']} engine: {exc}",
+                    )
+                finally:
+                    if log_file is not None:
+                        log_file.close()
+                entry["proc"] = proc
+                entry["command"] = cmd
+                deadline = time.monotonic() + self.config.startup_timeout
+                ready = False
+                while time.monotonic() < deadline:
+                    if proc.poll() is not None:
+                        return StepResult(
+                            "start_engine",
+                            status=STATUS_FAIL,
+                            details={
+                                "coload": True,
+                                "model": entry["model"],
+                                "pid": proc.pid,
+                                "log": entry["log_path"],
+                            },
+                            error=(
+                                f"{entry['model']} engine exited during startup "
+                                f"(code {proc.returncode})"
+                            ),
+                        )
+                    if everlive_client.probe(path=entry["socket"]) is not None:
+                        ready = True
+                        break
+                    time.sleep(0.2)
+                if not ready:
+                    return StepResult(
+                        "start_engine",
+                        status=STATUS_FAIL,
+                        details={
+                            "coload": True,
+                            "model": entry["model"],
+                            "pid": proc.pid,
+                            "log": entry["log_path"],
+                        },
+                        error=(
+                            f"{entry['model']} control socket {entry['socket']} "
+                            f"did not appear within {self.config.startup_timeout:.0f}s"
+                        ),
+                    )
+                started_details.append(
+                    {
+                        "model": entry["model"],
+                        "bdf": entry["bdf"],
+                        "state": "started",
+                        "pid": proc.pid,
+                        "socket": entry["socket"],
+                        "command": cmd,
+                    }
+                )
+            return StepResult("start_engine", details={"coload": True, "cards": started_details})
+
         if self.card == "gc553g2":
             return StepResult(
                 "start_engine", status=STATUS_SKIP, details={"reason": "kernel uvcvideo driver"}
@@ -685,6 +1030,33 @@ class Harness:
         )
 
     def step_shm_heartbeat(self) -> StepResult:
+        if self.config.coload:
+            if self.config.dry_run:
+                return StepResult(
+                    "shm_heartbeat",
+                    details={
+                        "coload": True,
+                        "planned": [e["socket"] for e in self.coload_cards],
+                    },
+                )
+            cards_hb: List[Dict[str, Any]] = []
+            for entry in self.coload_cards:
+                st = self._wait_for_status(
+                    self.config.heartbeat_timeout, socket_path=entry["socket"]
+                )
+                if not self._status_is_live(st):
+                    return StepResult(
+                        "shm_heartbeat",
+                        status=STATUS_FAIL,
+                        details={"coload": True, "model": entry["model"], "status": st},
+                        error=f"{entry['model']} engine did not report a live signal/frame heartbeat",
+                    )
+                entry["status"] = st
+                cards_hb.append(
+                    {"model": entry["model"], "bdf": entry["bdf"], **_status_summary(st)}
+                )
+            return StepResult("shm_heartbeat", details={"coload": True, "cards": cards_hb})
+
         if self.card == "gc553g2":
             return StepResult(
                 "shm_heartbeat", status=STATUS_SKIP, details={"reason": "UVC has no SHM heartbeat"}
@@ -728,6 +1100,60 @@ class Harness:
         return os.path.exists(path)
 
     def step_verify_node(self) -> StepResult:
+        if self.config.coload:
+            if self.config.dry_run:
+                planned = {
+                    f"{e['model']}:{e['bdf']}": {
+                        str(idx): [e["preload_nodes"][idx - 1]]
+                        for idx in e["inputs"]
+                        if 1 <= idx <= len(e["preload_nodes"])
+                    }
+                    for e in self.coload_cards
+                }
+                return StepResult("verify_node", details={"coload": True, "planned": planned})
+            v4l2_ctl = shutil.which("v4l2-ctl")
+            checks: Dict[str, Any] = {}
+            missing: List[str] = []
+            for entry in self.coload_cards:
+                preload_nodes = entry["preload_nodes"]
+                entry_nodes: Dict[int, str] = {}
+                for idx in entry["inputs"]:
+                    if 1 <= idx <= len(preload_nodes):
+                        node = preload_nodes[idx - 1]
+                        if self._node_available(node):
+                            entry_nodes[idx] = node
+                        else:
+                            missing.append(node)
+                    else:
+                        missing.append(f"{entry['model']} input {idx}")
+                entry["nodes"] = entry_nodes
+                for idx, node in entry_nodes.items():
+                    key = f"{entry['model']}:input{idx}"
+                    if not v4l2_ctl:
+                        checks[key] = {"node": node, "v4l2_ctl": "not installed"}
+                        continue
+                    res = self._run([v4l2_ctl, "-d", node, "--info"], timeout=10)
+                    checks[key] = {
+                        "node": node,
+                        "returncode": res.returncode,
+                        "output": _tail(res.stdout or res.stderr, 600),
+                    }
+                    if res.returncode != 0:
+                        return StepResult(
+                            "verify_node",
+                            status=STATUS_FAIL,
+                            details={"coload": True, "inputs": checks},
+                            error=f"v4l2-ctl rejected {node}",
+                        )
+            if missing:
+                return StepResult(
+                    "verify_node",
+                    status=STATUS_FAIL,
+                    details={"coload": True, "missing": missing, "inputs": checks},
+                    error="no V4L2 preload node for one or more co-load inputs",
+                )
+            return StepResult("verify_node", details={"coload": True, "inputs": checks})
+
         if self.config.dry_run:
             planned = {str(index): self._node_candidates(index) for index in self.config.inputs}
             return StepResult("verify_node", details={"planned": planned})
@@ -773,6 +1199,71 @@ class Harness:
         return StepResult("verify_node", details={"inputs": checks})
 
     def step_capture(self) -> StepResult:
+        if self.config.coload:
+            if self.config.dry_run:
+                return StepResult(
+                    "capture",
+                    details={"coload": True, "planned": "concurrent multi-card status polling"},
+                )
+            first_map: Dict[str, Optional[dict]] = {}
+            latest_map: Dict[str, Optional[dict]] = {}
+            for entry in self.coload_cards:
+                st = self._status(socket_path=entry["socket"]) or entry.get("status")
+                if st is None:
+                    return StepResult(
+                        "capture",
+                        status=STATUS_FAIL,
+                        error=f"no status.get response while capturing on {entry['model']}",
+                    )
+                first_map[entry["socket"]] = st
+                latest_map[entry["socket"]] = st
+
+            deadline = time.monotonic() + max(0.0, self.config.duration)
+            while time.monotonic() < deadline:
+                time.sleep(min(0.5, max(0.0, deadline - time.monotonic())))
+                for entry in self.coload_cards:
+                    st = self._status(socket_path=entry["socket"])
+                    if st is not None:
+                        latest_map[entry["socket"]] = st
+
+            cards_cap: List[Dict[str, Any]] = []
+            for entry in self.coload_cards:
+                sock = entry["socket"]
+                first = first_map[sock]
+                latest = latest_map[sock]
+                entry["status"] = latest
+                start_frames = self._frame_count(first)
+                end_frames = self._frame_count(latest)
+                signal = latest.get("signal") if isinstance(latest.get("signal"), dict) else {}
+                streaming = bool(latest.get("streaming"))
+                det = {
+                    "model": entry["model"],
+                    "bdf": entry["bdf"],
+                    **_status_summary(latest),
+                    "frames_start": start_frames,
+                    "frames_end": end_frames,
+                }
+                cards_cap.append(det)
+                if not signal.get("locked") and not streaming:
+                    return StepResult(
+                        "capture",
+                        status=STATUS_FAIL,
+                        details={"coload": True, "cards": cards_cap},
+                        error=f"no locked HDMI signal and {entry['model']} is not streaming",
+                    )
+                if (
+                    start_frames is not None
+                    and end_frames is not None
+                    and end_frames <= start_frames
+                ):
+                    return StepResult(
+                        "capture",
+                        status=STATUS_FAIL,
+                        details={"coload": True, "cards": cards_cap},
+                        error=f"frame counter did not advance during capture on {entry['model']}",
+                    )
+            return StepResult("capture", details={"coload": True, "cards": cards_cap})
+
         if self.config.dry_run:
             return StepResult("capture", details={"planned": "v4l2/status frame progression"})
         if self.card == "gc553g2":
@@ -876,6 +1367,85 @@ class Harness:
         ffmpeg = shutil.which("ffmpeg")
         if not ffmpeg:
             return StepResult("record", status=STATUS_FAIL, error="ffmpeg not found")
+        if self.config.coload:
+            encoder = everlive_recorder.resolve_encoder("auto")
+            stamp = everlive_multi.take_stamp()
+            files: List[str] = []
+            details: Dict[str, Any] = {
+                "coload": True,
+                "take_stamp": stamp,
+                "encoder": encoder,
+                "files": files,
+            }
+            for entry in self.coload_cards:
+                model = entry["model"]
+                bdf = entry["bdf"]
+                profile = card_profile.static_profile(model)
+                preload = find_preload_library(profile)
+                st = entry.get("status") or self._status(socket_path=entry["socket"])
+                width, height, source_fps, _locked = everlive_multi.signal_geometry(st)
+                if profile.input_count > 1:
+                    width, height, source_fps = everlive_multi.FALLBACK_GEOMETRY
+                nodes_map = entry.get("nodes") or {}
+                if not nodes_map:
+                    return StepResult(
+                        "record",
+                        status=STATUS_FAIL,
+                        details=details,
+                        error=f"no verified V4L2 node to record for {model}",
+                    )
+                for index, node in sorted(nodes_map.items()):
+                    rec_fps = everlive_recorder.resolve_recording_fps("auto", source_fps=source_fps)
+                    filename = everlive_multi.take_filename_for(
+                        model, bdf, index - 1, stamp, rec_fps, "mkv"
+                    )
+                    audio_source = (
+                        card_profile.card_audio_source(model, bdf, input_index=index - 1)
+                        if self.config.audio
+                        else None
+                    )
+                    plan = everlive_recorder.build_recording_plan(
+                        output_dir=self.config.output_dir,
+                        model=model,
+                        duo_input=index - 1,
+                        vfio_mode=True,
+                        v4l2_device=node,
+                        preload_library=preload,
+                        shm_name=entry["shm_name"],
+                        width=width,
+                        height=height,
+                        source_fps=source_fps,
+                        fps_setting="60",
+                        source_setting="shm",
+                        encoder_setting="auto",
+                        quality_setting="high",
+                        container_format="mkv",
+                        audio_source=audio_source,
+                        resolved_encoder=encoder,
+                        filename=filename,
+                        ffmpeg_bin=ffmpeg,
+                    )
+                    plan.cmd[-1:-1] = ["-t", f"{self.config.duration:.3f}"]
+                    res = self._run(
+                        plan.cmd,
+                        timeout=max(30.0, self.config.duration + 60.0),
+                        env={**os.environ, **plan.env},
+                    )
+                    if res.returncode != 0:
+                        details["stderr"] = _tail(res.stderr)
+                        details["command"] = plan.cmd
+                        return StepResult(
+                            "record",
+                            status=STATUS_FAIL,
+                            details=details,
+                            error=f"ffmpeg failed for {model} input {index} with code {res.returncode}",
+                        )
+                    files.append(plan.output_path)
+            self.recorded_files = files
+            self.artifacts.extend(files)
+            details["files"] = files
+            return StepResult("record", details=details)
+
         if not self.input_nodes:
             return StepResult("record", status=STATUS_FAIL, error="no verified V4L2 node to record")
         if self.status is None:
@@ -1008,7 +1578,8 @@ class Harness:
                 commands.append(cmd)
                 res = self._run(cmd, timeout=5)
                 for line in (res.stdout or "").splitlines():
-                    if "everlive" in line.lower():
+                    low = line.lower()
+                    if "everlive" in low or "gc570d" in low:
                         matches.append(line.strip())
         if not matches:
             pw_dump = shutil.which("pw-dump")
@@ -1169,8 +1740,7 @@ class Harness:
             )
         return StepResult("unplug", details=details)
 
-    def _stop_owned_engine(self) -> Optional[int]:
-        proc = self._engine_proc
+    def _stop_proc(self, proc: Optional[subprocess.Popen]) -> Optional[int]:
         if proc is None:
             return None
         if proc.poll() is not None:
@@ -1202,7 +1772,30 @@ class Harness:
                     pass
         return proc.returncode
 
+    def _stop_owned_engine(self) -> Optional[int]:
+        return self._stop_proc(self._engine_proc)
+
     def step_shutdown(self) -> StepResult:
+        if self.config.coload:
+            stopped: List[Dict[str, Any]] = []
+            for entry in self.coload_cards:
+                proc = entry.get("proc")
+                if proc is None:
+                    continue
+                if proc.poll() is not None:
+                    stopped.append(
+                        {"model": entry["model"], "pid": proc.pid, "already_exited": True}
+                    )
+                else:
+                    rc = self._stop_proc(proc)
+                    stopped.append({"model": entry["model"], "pid": proc.pid, "returncode": rc})
+                entry["proc"] = None
+            if not stopped:
+                return StepResult(
+                    "shutdown", status=STATUS_SKIP, details={"reason": "no harness-owned engine"}
+                )
+            return StepResult("shutdown", details={"coload": True, "engines": stopped})
+
         proc = self._engine_proc
         if proc is None:
             return StepResult(
@@ -1245,6 +1838,10 @@ class Harness:
                     pass
         if self.engine_log and os.path.isfile(self.engine_log):
             collected.append(self.engine_log)
+        for entry in self.coload_cards:
+            lp = entry.get("log_path")
+            if lp and os.path.isfile(lp) and lp not in collected:
+                collected.append(lp)
         self.artifacts.extend(collected)
         return StepResult(
             "collect_logs",
@@ -1309,7 +1906,7 @@ class Harness:
         counts = {STATUS_PASS: 0, STATUS_FAIL: 0, STATUS_SKIP: 0}
         for result in self.results:
             counts[result.status] = counts.get(result.status, 0) + 1
-        return {
+        report = {
             "schema_version": SCHEMA_VERSION,
             "timestamp_utc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "git_rev": _git_rev(),
@@ -1324,6 +1921,7 @@ class Harness:
                 "model": self.card or self.config.card,
                 "bdf": self.bdf or self.config.bdf,
                 "tier": _card_tier(self.card),
+                "coload": self.config.coload,
                 "inputs": list(self.config.inputs),
                 "duration_s": self.config.duration,
                 "record": self.config.record,
@@ -1342,6 +1940,20 @@ class Harness:
                 "elapsed_s": round(time.monotonic() - self._started_at, 2),
             },
         }
+        if self.config.coload:
+            report["cards"] = [
+                {
+                    "model": e["model"],
+                    "bdf": e["bdf"],
+                    "tier": e["tier"],
+                    "socket": e["socket"],
+                    "shm_name": e["shm_name"],
+                    "audio_tap": e["audio_tap"],
+                    "audio_nodes": e["audio_nodes"],
+                }
+                for e in self.coload_cards
+            ]
+        return report
 
     def write_report(self, report: Dict[str, Any]) -> Optional[str]:
         text = json.dumps(report, indent=2, sort_keys=False) + "\n"

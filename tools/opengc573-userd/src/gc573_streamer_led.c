@@ -30,6 +30,12 @@ void handoff_request_cb(void *user)
 	__atomic_store_n(&g_running, 0, __ATOMIC_RELAXED);
 }
 
+static void handoff_sig_handler(int sig)
+{
+	(void)sig;
+	g_running = 0;
+}
+
 static void handoff_takeback_handler(int sig)
 {
 	(void)sig;
@@ -50,8 +56,8 @@ void handoff_pause(char **argv, const char *card_id, int fd,
 
 	g_handoff_takeback = 0;
 	__atomic_store_n(&g_running, 1, __ATOMIC_RELAXED);
-	signal(SIGINT, sig_handler);
-	signal(SIGTERM, sig_handler);
+	signal(SIGINT, handoff_sig_handler);
+	signal(SIGTERM, handoff_sig_handler);
 	signal(SIGUSR1, handoff_takeback_handler);
 
 	(void)everlive_handoff_state_write(card_id, holder);

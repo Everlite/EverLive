@@ -303,10 +303,6 @@ void fit_destination(SDL_Rect *dst, int win_w, int win_h,
 	}
 }
 
-void render_frame(SDL_Window *window, SDL_Renderer *renderer,
-			 SDL_Texture *texture, float src_aspect,
-			 int src_w, int src_h);
-
 /*
  * Largest whole multiple of the source that still fits.
  *
