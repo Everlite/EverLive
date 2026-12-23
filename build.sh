@@ -21,6 +21,9 @@ if [ -f "${SCRIPT_DIR}/tools/everlive/everlive_display.c" ]; then
         gcc -O3 -o "${SCRIPT_DIR}/tools/everlive/everlive_display" \
             -I"${SCRIPT_DIR}/tools/libeverlive-core" \
             "${SCRIPT_DIR}/tools/everlive/everlive_display.c" \
+            "${SCRIPT_DIR}/tools/everlive/everlive_display_capture.c" \
+            "${SCRIPT_DIR}/tools/everlive/everlive_display_audio.c" \
+            "${SCRIPT_DIR}/tools/everlive/everlive_display_gl.c" \
             "${SCRIPT_DIR}/tools/everlive/everlive_audio_probe.c" \
             "${SCRIPT_DIR}/tools/libeverlive-core/everlive_card.c" \
             "${SCRIPT_DIR}/tools/libeverlive-core/third_party/jsmn.c" \

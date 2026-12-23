@@ -1,6 +1,6 @@
 # EverLive — Linux Console Gaming Suite & Userspace Driver
 
-[![Version](https://img.shields.io/badge/version-v2.2.0-blue.svg)](https://github.com/Everlite/EverLive/releases)
+[![Version](https://img.shields.io/badge/version-v2.2.1-blue.svg)](https://github.com/Everlite/EverLive/releases)
 [![Status](https://img.shields.io/badge/GC573-verified%20(1440p120%20%2B%204K60)-brightgreen.svg)](docs/CARDS.md)
 [![Driver](https://img.shields.io/badge/driver-Userspace%20VFIO%20(Blob--Free)-2e7d32.svg)](docs/ARCHITECTURE.md)
 [![Kernel Modules](https://img.shields.io/badge/DKMS-None%20Required-success.svg)](docs/INSTALL.md)
@@ -137,7 +137,7 @@ To verify a capture card on your hardware, follow the [T2 Hardware Verification 
 | **GC553G2 USB/UVC Control** | `tools/everlive/gc553g2_control.py` | **GPL-2.0-only** | Adapted from [`accola88/GC553G2-Linux-Utility`](https://github.com/accola88/GC553G2-Linux-Utility) (MIT) |
 | **Console Hub & Scripts** | `tools/everlive/`, `play.sh`, `install.sh` | **GPL-2.0-only** | Python/Qt Hub and launcher scripts |
 | **Bundled Fonts** | `tools/everlive/fonts/` | **CC BY 4.0 / SIL OFL 1.1 / Apache 2.0** | Font Awesome Free 6 & Noto Sans |
-| **Legacy Kernel Module** | `legacy/open_gc573-kernel/` | **GPL-2.0-only** | **Frozen & unsupported** historical reference (superseded by Userspace VFIO; excluded from builds) |
+| **Legacy Kernel Module** | Git tag `legacy-open-gc573-kernel` | **GPL-2.0-only** | **Archived & unsupported** historical reference (removed from `dev`/`main`, superseded by Userspace VFIO; kernel 6.x may break, no security support) |
 
 *All product names and trademarks belong to their respective owners and are used strictly for compatibility identification. This project is not affiliated with or endorsed by AVerMedia Technologies, Inc., Sony, ACASIS, or AVMatrix. Register configuration and EDID operations are performed at your own risk.*
 

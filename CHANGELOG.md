@@ -11,6 +11,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.2.1] - 2026-12-24
+
+### Changed
+- **Modular architecture split (`P3b`, `#205`):** split the monolithic `everlive_viewer.py`, `gc573_user_streamer.c`, and `everlive_display.c` into focused subsystem modules (`viewer_*.py`, `gc573_streamer_*.c`, `everlive_display_*.c`) with headless Qt stubs and updated `docs/ARCHITECTURE.md` module map.
+- **Multi-card UX & onboarding polish (`P4c`, `#206`):** added `card_doctor_hint` diagnostics in the Console Hub card switcher, manifest-driven multiview tile labels/tooltips, and `GC570D` co-load T2/T3 tests.
+- **Legacy kernel module archived (`P7-6`, `#142`):** archived `legacy/open_gc573-kernel/` at Git tag `legacy-open-gc573-kernel`, removed `legacy/` from active branches, and added Userspace VFIO migration instructions to `docs/INSTALL.md`.
+
+### Documentation
+- **Post-refactor documentation sync (`P7-2`, `#204`):** updated `SECURITY.md`, `README.md`, and `docs/*` to match the post-P1/P3/P4/P6/P7 codebase (`#82`, `#142` closed).
+
+### Hardware Verification
+Contributors who submit verified Tier T2 hardware reports (`qa-report.json` + logs) recorded in [`docs/QA-MATRIX.md`](docs/QA-MATRIX.md) are recognized here in each release:
+- **`@haxman`** — AVerMedia Live Gamer 4K (`GC573`): `1440p60`, `1440p120`, and `4K60` SDR/HDR10/HLG capture and HDMI audio verification (PlayStation 5 & RetroTINK 4K Pro modelines).
+- **`@PolygonPrincess`** — AVerMedia Live Gamer DUO (`GC570D`): dual-input HDMI 1 + HDMI 2 capture, HDMI 1 3000-nit BT.2020 HDR-to-SDR LUT, and dual stereo LPCM audio verification.
+- **`@Scyllinice`** — HWS UHD (`ACASIS VS2583 / AVMatrix VC12-4K`): `4096×2160 @ 60` capture, VFIO bind with bus reset disabled, and `v4l2loopback` / `LD_PRELOAD` `/dev/video64` verification.
+- **`@accola88`** — AVerMedia Live Gamer ULTRA 2.1 (`GC553G2`): USB/UVC 60 Hz capture, AT protocol, and descriptor switching verification (FW `1.0.10.2`).
+
+---
+
 ## [2.2.0] - 2026-12-19
 
 ### Added

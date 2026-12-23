@@ -4,26 +4,32 @@
 
 ## Keyboard Shortcuts
 
-| Key / Action | Scope | Function |
-|:---|:---|:---|
-| <kbd>F</kbd> / <kbd>F11</kbd> / Double-click | All | Toggle borderless / Cinema fullscreen |
-| <kbd>Esc</kbd> / <kbd>Q</kbd> *(pop-out)* | All / Engine | Exit Cinema fullscreen (embedded: <kbd>Esc</kbd>) or close pop-out window (<kbd>Esc</kbd>/<kbd>Q</kbd>) |
-| <kbd>M</kbd> | All | Mute / unmute audio |
-| <kbd>↑</kbd> / <kbd>↓</kbd> *(pop-out)* or <kbd>+</kbd> / <kbd>-</kbd> | All | Volume up / down (5% steps) |
-| <kbd>A</kbd> | All | Cycle aspect ratio (`auto` → `16:9` → `4:3` → `stretch`) |
-| <kbd>L</kbd> / <kbd>1</kbd> *(GC573/HWS)* · <kbd>L</kbd> *(GC570D)* | All | Toggle scaling (`fit` bilinear ↔ `integer` nearest-neighbor) |
-| <kbd>I</kbd> *(Hub/All)* · <kbd>Tab</kbd> *(pop-out)* | All | Toggle the Performance Stats HUD |
-| <kbd>Alt</kbd> + <kbd>Z</kbd> | All | Toggle the Quick Navigation bar on/off (mouse wake is disabled while toggled off) |
-| <kbd>P</kbd> *(GC573/HWS)* · <kbd>C</kbd> *(GC570D)* | All | Toggle OSD position (Top / Bottom) |
-| <kbd>F1</kbd> / <kbd>?</kbd> *(Hub/GC573)* | Hub / GC573 | Open keyboard shortcuts dialog (Hub) or on-screen help overlay (pop-out) |
-| <kbd>H</kbd> | GC573 / Hub | Toggle HDR10 / HLG → SDR tonemapping |
-| <kbd>G</kbd> | GC573 / Hub | Cycle Frame Generation (`Off` → `2×` → `3×` → `4×` → `Off`) |
-| <kbd>1</kbd> / <kbd>2</kbd> | GC570D | Select HDMI IN 1 / HDMI IN 2 |
-| <kbd>P</kbd> | GC570D | Toggle Picture-in-Picture of secondary HDMI input |
-| <kbd>Ctrl</kbd> + <kbd>R</kbd> | Hub | Start / stop recording |
-| <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>A</kbd> | Hub | Toggle Simple / Advanced UI view |
-| <kbd>T</kbd> | Hub | Dock remote video |
-| <kbd>S</kbd> / <kbd>F10</kbd> | GC573 (pop-out) | Streamer Mode (hide OSD + mouse cursor; `--streamer-mode` at launch) |
+| Key / Action | Scope | Context | Function |
+|:---|:---|:---|:---|
+| <kbd>F</kbd> / <kbd>F11</kbd> / Double-click | All | Global (`F11`) / Hub Window (non-input) + Video (`F`, Double-click) | Toggle borderless / Cinema fullscreen |
+| <kbd>Esc</kbd> / <kbd>Q</kbd> *(pop-out)* | All / Engine | Hub Window (non-input) (`Esc`) / Video-only (`Q`) | Exit Cinema fullscreen (embedded: <kbd>Esc</kbd>) or close pop-out window (<kbd>Esc</kbd>/<kbd>Q</kbd>) |
+| <kbd>G</kbd> | GC573 / Hub | Hub Window (non-input) + Video | Cycle Frame Generation (`Off` → `2×` → `3×` → `4×` → `Off`) |
+| <kbd>I</kbd> *(Hub/All)* · <kbd>Tab</kbd> *(pop-out)* | All | Hub Window (non-input) (`I`) / Video-only (`I`, `Tab`) | Toggle the Performance Stats HUD |
+| <kbd>H</kbd> | GC573 / Hub | Hub Window (non-input) + Video | Toggle HDR10 / HLG → SDR tonemapping |
+| <kbd>M</kbd> | All | Hub Window (non-input) + Video | Mute / unmute audio |
+| <kbd>A</kbd> | All | Hub Window (non-input) + Video | Cycle aspect ratio (`auto` → `16:9` → `4:3` → `stretch`) |
+| <kbd>↑</kbd> / <kbd>↓</kbd> *(pop-out)* or <kbd>+</kbd> / <kbd>-</kbd> | All | Hub Window (non-input) (`+`/`=`, `-`) / Video-only (`↑`/`↓`) | Volume up / down (5% steps) |
+| <kbd>Ctrl</kbd> + <kbd>Shift</kbd> + <kbd>A</kbd> | Hub | Global (Hub) | Toggle Simple / Advanced UI view |
+| <kbd>Ctrl</kbd> + <kbd>R</kbd> | Hub | Global (Hub) | Start / stop recording |
+| <kbd>T</kbd> | Hub | Hub Window (non-input) | Dock remote video |
+| <kbd>F1</kbd> / <kbd>?</kbd> *(Hub/GC573)* | Hub / GC573 | Hub Window (non-input) + Video | Open keyboard shortcuts dialog (Hub) or on-screen help overlay (pop-out) |
+| <kbd>L</kbd> / <kbd>1</kbd> *(GC573/HWS)* · <kbd>L</kbd> *(GC570D)* | All | Hub Window (non-input) (`L`, `1`) / Video-only | Toggle scaling (`fit` bilinear ↔ `integer` nearest-neighbor) |
+| <kbd>Alt</kbd> + <kbd>Z</kbd> | All | Global (Hub) + Video | Toggle the Quick Navigation bar on/off (mouse wake is disabled while toggled off) |
+| <kbd>P</kbd> *(GC573/HWS)* · <kbd>C</kbd> *(GC570D)* | All | Hub Window (non-input) (`P`) / Video-only (`P`, `C`) | Toggle OSD position (Top / Bottom) |
+| <kbd>1</kbd> / <kbd>2</kbd> | GC570D | Video-only (Engine) | Select HDMI IN 1 / HDMI IN 2 |
+| <kbd>P</kbd> | GC570D | Video-only (Engine) | Toggle Picture-in-Picture of secondary HDMI input |
+| <kbd>S</kbd> / <kbd>F10</kbd> | GC573 / HWS (pop-out) | Video-only (Engine) | Streamer Mode (hide OSD + mouse cursor; `--streamer-mode` at launch) |
+
+### Shortcut Contexts
+
+- **Global (`ApplicationShortcut`):** Active anywhere inside the Console Hub window, regardless of which widget has focus (`F11`, `Ctrl+R`, `Ctrl+Shift+A`, `Alt+Z`).
+- **Hub Window (non-input) (`WindowShortcut`):** Active in the Console Hub when focus is not inside a text field, spinbox, editable combo box, or modal dialog (`F`, `Esc`, `M`, `+`/`=`/`-`, `A`, `L`/`1`, `I`, `P`, `F1`/`?`, `H`, `G`, `T`).
+- **Video-only (Engine):** Handled directly by the SDL2 capture engine window (`Q`, `↑`/`↓`, `Tab`, `1`/`2`, `C`, `P`, `S`/`F10`). `Tab` is intentionally unbound in the Console Hub so keyboard focus traversal works across all controls and dialogs.
 
 *VSync is a launch option (`--vsync` / `--no-vsync` / Hub checkbox) for OpenGL pass-through and cannot be toggled while streaming; the Vulkan / LSFG-VK frame-generation path always uses FIFO VSync presentation.*
 

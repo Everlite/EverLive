@@ -88,6 +88,9 @@ jobs:
           gcc -O2 -Wall -Wextra -Werror -o /tmp/everlive_display \
             -Itools/libeverlive-core \
             tools/everlive/everlive_display.c \
+            tools/everlive/everlive_display_capture.c \
+            tools/everlive/everlive_display_audio.c \
+            tools/everlive/everlive_display_gl.c \
             tools/everlive/everlive_audio_probe.c \
             tools/libeverlive-core/everlive_card.c \
             tools/libeverlive-core/third_party/jsmn.c \
@@ -96,7 +99,7 @@ jobs:
       - name: Verify no shell execution in the display audio path
         run: |
           if grep -nE 'popen[[:space:]]*\(|system[[:space:]]*\(|/bin/sh|python3' \
-               tools/everlive/everlive_display.c; then
+               tools/everlive/everlive_display*.c; then
             echo "ERROR: shell execution is not allowed in the display audio path" >&2
             exit 1
           fi
@@ -126,7 +129,7 @@ jobs:
           test -x "$RUNNER_TEMP/stage/usr/bin/everlive-ctl"
           test -x "$RUNNER_TEMP/stage/usr/lib/everlive/tools/opengc573-userd/gc573_user_streamer"
           test -x "$RUNNER_TEMP/stage/usr/lib/everlive/tools/opengc570d-userd/opengc570d-userd"
-          for module in everlive_client.py card_profile.py card_profile_data.py service_manager.py app_integrations.py everlive_recorder.py gc553g2_control.py ui_theme.py ui_widgets.py fa_icons.py everlive_multi.py everlive_cam.py; do
+          for module in everlive_client.py card_profile.py card_profile_data.py service_manager.py app_integrations.py everlive_recorder.py gc553g2_control.py ui_theme.py ui_widgets.py fa_icons.py everlive_multi.py everlive_cam.py everlive_onboarding.py viewer_settings.py viewer_audio.py viewer_engine_launch.py viewer_engine.py viewer_ipc.py viewer_preview.py viewer_recorder.py viewer_card_ui.py viewer_telemetry.py viewer_ui_stage.py viewer_ui_panels.py viewer_dialogs.py; do
             test -f "$RUNNER_TEMP/stage/usr/lib/everlive/tools/everlive/$module"
           done
           test -x "$RUNNER_TEMP/stage/usr/libexec/everlive-card-env"
@@ -182,6 +185,9 @@ jobs:
           clang -O2 -Wall -Wextra -Werror -o /tmp/everlive_display_clang \
             -Itools/libeverlive-core \
             tools/everlive/everlive_display.c \
+            tools/everlive/everlive_display_capture.c \
+            tools/everlive/everlive_display_audio.c \
+            tools/everlive/everlive_display_gl.c \
             tools/everlive/everlive_audio_probe.c \
             tools/libeverlive-core/everlive_card.c \
             tools/libeverlive-core/third_party/jsmn.c \
@@ -199,6 +205,9 @@ jobs:
       - name: Verify Python syntax
         run: |
           python3 -m py_compile tools/everlive/everlive_viewer.py
+          for mod in tools/everlive/viewer_*.py; do
+            python3 -m py_compile "$mod"
+          done
           python3 -m py_compile tools/everlive/everlive_client.py
           python3 -m py_compile tools/everlive/card_profile.py
           python3 -m py_compile tools/everlive/service_manager.py
