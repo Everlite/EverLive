@@ -176,3 +176,53 @@ All PCIe userspace engines (`gc573_user_streamer`, `opengc570d-userd`, `hws_user
 - **Build Hardening & CI Gate:**
   - Optimized builds enable `-U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3` (automatically omitted for `-O0` and sanitizer builds) and link with `-Wl,-z,relro,-z,now` (full RELRO + `BIND_NOW`).
   - `make abi-check` (`tools/check_abi.py`) verifies exact symbol parity against `abi/*.syms` and `GNU_RELRO` + `BIND_NOW` across all DSOs and binaries in CI.
+
+## Module Map
+
+### `gc573_user_streamer` (`tools/opengc573-userd/src/`)
+
+| Module | Responsibility |
+|---|---|
+| `gc573_user_streamer.c` | CLI parsing, signal setup, subsystem startup/teardown wiring, and main event loop |
+| `gc573_streamer_internal.h` | Shared types, atomic/timing helpers, and inter-module declarations |
+| `gc573_streamer_capture.c` | Memlock budget, RX EQ tuning, signal watch, DMA preview ring, teardown trace, and S3 resume recovery |
+| `gc573_streamer_output.c` | V4L2 loopback sink configuration, async pump thread, and idle-reader throttling |
+| `gc573_streamer_audio.c` | HDMI LPCM / IEC-61937 bitstream capture, decode, drift compensation, and SDL audio playback |
+| `gc573_streamer_osd.c` | QuickNav bar, OSD card/stats/popup overlays, help card, and toasts |
+| `gc573_streamer_sdl.c` | SDL2 presentation window, integer/aspect scaling, active frame present, and X11 embedding |
+| `gc573_streamer_ipc.c` | JSON-RPC stats publishing, HDR tone-map updates, and remote command dispatch |
+| `gc573_streamer_framegen.c` | Frame generation (`lsfg-vk`) mode cycling, Vulkan presentation rebuild, and pacer sync |
+| `gc573_streamer_led.c` | RGB LED worker/daemon handoff, cross-user card handoff pause/claim, and standby card |
+
+### Console Hub (`tools/everlive/`)
+
+| Module | Responsibility |
+|---|---|
+| `everlive_viewer.py` | App shell, `MainWindow` composition, window/app shortcuts, system tray, signal handling, and `main()` |
+| `viewer_settings.py` | Persistent settings, card discovery/selection, engine paths, and Qt import shims |
+| `viewer_audio.py` | V4L2/PipeWire node discovery, LED hardware helpers, and audio volume/mute workers |
+| `viewer_engine.py` | `GameStreamer` process controller, signal/format state, and IPC/DUO commands |
+| `viewer_engine_launch.py` | `_GameStreamerLaunchMixin` (`_start_vfio`, `_start_vfio_duo`, `start`) |
+| `viewer_ipc.py` | `IpcLifecycleMixin` (remote attach, handoff, dock/undock/takeover, status polling) |
+| `viewer_preview.py` | `PreviewMixin`, `PipPreview`, `MultiviewTile`, `NoSignalCanvas`, and `TaskRunner` |
+| `viewer_recorder.py` | `RecorderMixin` (recording & webcam PiP controls) and `CameraLauncherDialog` |
+| `viewer_card_ui.py` | `CardControlsMixin` (card switcher, VFIO bind, display/HDR/FrameGen/EDID/LED/volume) |
+| `viewer_telemetry.py` | `TelemetryMixin`, `Veyra*` gauges, `MainThreadWatchdog`, and GC553G2 USB controls |
+| `viewer_ui_stage.py` | `UiStageMixin` (header bar, video stage, telemetry deck, and Video & Audio tab) |
+| `viewer_ui_panels.py` | `UiPanelsMixin` (Capture/Recording, OBS/Apps, Advanced/Service tabs, and bottom bar) |
+| `viewer_dialogs.py` | `DialogsMixin` (service controls, integrations, shortcuts, onboarding, doctor, error recovery) |
+
+### Direct Display (`tools/everlive/`)
+
+| Module | Responsibility |
+|---|---|
+| `everlive_display.c` | CLI parsing, signal handlers, SDL event loop, and `main()` wiring |
+| `everlive_display_internal.h` | Shared `stream_ctx`, atomics, and inter-module declarations |
+| `everlive_display_capture.c` | V4L2 device discovery, stream start/stop/reset, source-change handling, and frame dequeue |
+| `everlive_display_audio.c` | PipeWire / ALSA audio supervisor thread and `posix_spawnp` pipeline management |
+| `everlive_display_gl.c` | SDL2/OpenGL window setup, HDR shader pipeline, frame upload/render, and HUD/OSD |
+
+## Code Placement Policy (No New Logic in `main`)
+
+- **Size budgets:** Every C translation unit and header must stay strictly `< 2,000` lines; every Python viewer module must stay strictly `< 1,500` lines.
+- **Keep `main` as wiring only:** Adding new feature logic, hardware/protocol handling, or UI/business logic to `main()` or the top-level entrypoints (`gc573_user_streamer.c`, `everlive_viewer.py`, `everlive_display.c`) is forbidden. Entrypoints are strictly for CLI parsing, lifecycle wiring, and top-level event dispatch; new code must be placed in its owning subsystem module (or a new module if a file approaches its line budget).

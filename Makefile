@@ -60,6 +60,9 @@ CPPCHECK_INCLUDES := -I tools/libeverlive-core -I tools/libeverlive-core/osd \
 CPPCHECK_PATHS := tools/libeverlive-core tools/opengc573-userd/src \
 	tools/opengc570d-userd/src tools/openhws-userd/src \
 	tools/everlive-cam/src tools/everlive/everlive_display.c \
+	tools/everlive/everlive_display_capture.c \
+	tools/everlive/everlive_display_audio.c \
+	tools/everlive/everlive_display_gl.c \
 	tools/everlive/everlive_audio_probe.c tests \
 	-i tools/libeverlive-core/third_party
 
@@ -80,7 +83,11 @@ ICON_SIZES  := 16 32 48 64 128 256 512
 VIEWER_PY := everlive_client.py card_profile.py card_profile_data.py \
              service_manager.py app_integrations.py everlive_recorder.py \
              gc553g2_control.py ui_theme.py ui_widgets.py fa_icons.py \
-             everlive_multi.py everlive_cam.py everlive_onboarding.py
+             everlive_multi.py everlive_cam.py everlive_onboarding.py \
+             viewer_settings.py viewer_audio.py viewer_engine_launch.py \
+             viewer_engine.py viewer_ipc.py viewer_preview.py \
+             viewer_recorder.py viewer_card_ui.py viewer_telemetry.py \
+             viewer_ui_stage.py viewer_ui_panels.py viewer_dialogs.py
 VIEWER_ASSETS := fonts/fa-solid-900.ttf fonts/fa-brands-400.ttf \
                  fonts/LICENSE.txt fonts/chevron-down.png \
                  fonts/NotoSans-Regular.ttf fonts/NotoSans-SemiBold.ttf \
