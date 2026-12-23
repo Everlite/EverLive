@@ -11,6 +11,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [2.2.1] - 2026-12-24
+
+### Changed
+- **Modular architecture split (`P3b`, `#205`):** split the monolithic `everlive_viewer.py`, `gc573_user_streamer.c`, and `everlive_display.c` into focused subsystem modules (`viewer_*.py`, `gc573_streamer_*.c`, `everlive_display_*.c`) with headless Qt stubs and updated `docs/ARCHITECTURE.md` module map.
+- **Multi-card UX & onboarding polish (`P4c`, `#206`):** added `card_doctor_hint` diagnostics in the Console Hub card switcher, manifest-driven multiview tile labels/tooltips, and `GC570D` co-load T2/T3 tests.
+- **Legacy kernel module archived (`P7-6`, `#142`):** archived `legacy/open_gc573-kernel/` at Git tag `legacy-open-gc573-kernel`, removed `legacy/` from active branches, and added Userspace VFIO migration instructions to `docs/INSTALL.md`.
+
+### Documentation
+- **Post-refactor documentation sync (`P7-2`, `#204`):** updated `SECURITY.md`, `README.md`, and `docs/*` to match the post-P1/P3/P4/P6/P7 codebase (`#82`, `#142` closed).
+
+---
+
 ## [2.2.0] - 2026-12-19
 
 ### Added
