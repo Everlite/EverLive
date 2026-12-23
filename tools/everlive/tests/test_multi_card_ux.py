@@ -81,9 +81,7 @@ class PureMultiCardHelperTests(unittest.TestCase):
         self.assertIn("everlive-ctl doctor", unbound_hint)
         self.assertIn("0000:84:00.0", unbound_hint)
 
-        perm_hint = ev.card_doctor_hint(
-            GC573, error="open(/dev/vfio/12) failed: Permission denied"
-        )
+        perm_hint = ev.card_doctor_hint(GC573, error="open(/dev/vfio/12) failed: Permission denied")
         self.assertIn("usermod -aG video", perm_hint)
 
         checks = [

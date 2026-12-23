@@ -703,17 +703,11 @@ def card_doctor_hint(
             "ipc.runtime_dir",
             "ipc.framestore_shm",
         }
-        failing = [
-            chk for chk in doctor_checks if str(chk.get("status") or "").lower() == "fail"
-        ]
+        failing = [chk for chk in doctor_checks if str(chk.get("status") or "").lower() == "fail"]
         for chk in failing:
-            hay = " ".join(
-                str(chk.get(k) or "") for k in ("detail", "summary", "fix")
-            ).lower()
+            hay = " ".join(str(chk.get(k) or "") for k in ("detail", "summary", "fix")).lower()
             if (pci and pci in hay) or (short_pci and short_pci in hay):
-                return str(
-                    chk.get("fix") or chk.get("detail") or chk.get("summary") or ""
-                ).strip()
+                return str(chk.get("fix") or chk.get("detail") or chk.get("summary") or "").strip()
         if is_pci:
             for chk in failing:
                 if str(chk.get("id") or "") in host_ids:

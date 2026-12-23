@@ -55,9 +55,7 @@ STATUS_SKIP = "skip"
 # v4l2loopback nodes published by the engines (manifest-driven).  The LD_PRELOAD
 # virtual camera nodes are discovered from the card profile and used as fallbacks.
 LOOPBACK_NODES = {
-    m["slug"]: tuple(m["v4l2_nodes"])
-    for m in card_profile.CARD_MANIFESTS
-    if m.get("v4l2_nodes")
+    m["slug"]: tuple(m["v4l2_nodes"]) for m in card_profile.CARD_MANIFESTS if m.get("v4l2_nodes")
 }
 
 DEFAULT_JSON = "qa-report.json"
@@ -392,9 +390,7 @@ class Harness:
             return [sudo, "-n", "--", *argv]
         return argv
 
-    def _status(
-        self, timeout: float = 0.5, socket_path: Optional[str] = None
-    ) -> Optional[dict]:
+    def _status(self, timeout: float = 0.5, socket_path: Optional[str] = None) -> Optional[dict]:
         try:
             if socket_path:
                 return everlive_client.call("status.get", path=socket_path, timeout=timeout)
@@ -402,9 +398,7 @@ class Harness:
         except Exception:  # pragma: no cover - client never raises by contract
             return None
 
-    def _wait_for_status(
-        self, timeout: float, socket_path: Optional[str] = None
-    ) -> Optional[dict]:
+    def _wait_for_status(self, timeout: float, socket_path: Optional[str] = None) -> Optional[dict]:
         deadline = time.monotonic() + max(0.0, timeout)
         latest: Optional[dict] = None
         while True:
@@ -1047,7 +1041,9 @@ class Harness:
                 )
             cards_hb: List[Dict[str, Any]] = []
             for entry in self.coload_cards:
-                st = self._wait_for_status(self.config.heartbeat_timeout, socket_path=entry["socket"])
+                st = self._wait_for_status(
+                    self.config.heartbeat_timeout, socket_path=entry["socket"]
+                )
                 if not self._status_is_live(st):
                     return StepResult(
                         "shm_heartbeat",
@@ -1255,7 +1251,11 @@ class Harness:
                         details={"coload": True, "cards": cards_cap},
                         error=f"no locked HDMI signal and {entry['model']} is not streaming",
                     )
-                if start_frames is not None and end_frames is not None and end_frames <= start_frames:
+                if (
+                    start_frames is not None
+                    and end_frames is not None
+                    and end_frames <= start_frames
+                ):
                     return StepResult(
                         "capture",
                         status=STATUS_FAIL,
