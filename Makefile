@@ -192,7 +192,7 @@ lint-tidy:
 # Tracked shell scripts plus the extensionless packaging/libexec helpers.
 lint-shell:
 	@set -e; \
-	files=$$(git ls-files '*.sh' ':!legacy/open_gc573-kernel/**'; \
+	files=$$(git ls-files '*.sh'; \
 		ls packaging/libexec/*); \
 	$(SHELLCHECK) -x -S warning -f gcc $$files
 
