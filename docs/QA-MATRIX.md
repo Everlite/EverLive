@@ -85,6 +85,7 @@ not record a date; it is not a claim of recency.
 | GC553G2 | HID LampArray RGB | Experimental | Untested | — | — | `python3 tools/everlive/gc553g2_control.py rgb '#38BDF8'` plus a visual check. |
 | GC553G2 | Hub UI end-to-end | Experimental | Untested | — | — | Explicitly pending in `docs/CARDS.md`. |
 | Multi-card | Isolated sockets and per-card audio sinks (`play.sh --all`) | Stable | Untested | — | — | `./play.sh --all --record --headless --duration 60`; attach the report bundle. |
+| Multi-card | Two-card co-load (`GC570D` + `GC573` / `HWS UHD`) | Stable | Untested | — | — | `python3 tools/qa/run.py --coload --record --audio --json qa-report-coload.json` |
 | Multi-card | Synchronized multi-file recording | Stable | Untested | — | — | Verify one take per card/input with matching timestamps. |
 
 ## Accessibility Checklist (P6-2)

@@ -53,10 +53,12 @@ python3 tools/qa/run.py --card auto --record --audio --json qa-report.json
 | **GC570D** (PCIe, dual input) | `python3 tools/qa/run.py --card gc570d --inputs 1,2 --record --audio --json qa-report.json` |
 | **HWS UHD** (PCIe) | `python3 tools/qa/run.py --card hwsuhd --record --audio --json qa-report.json` |
 | **GC553G2** (USB/UVC) | `python3 tools/qa/run.py --card gc553g2 --record --audio --json qa-report.json` |
+| **Two-card co-load** (GC570D + GC573 / HWS UHD) | `python3 tools/qa/run.py --coload --record --audio --json qa-report-coload.json` |
 
 ### 4. Optional & destructive flags
 
 - `--bdf 0000:xx:yy.z` — target a specific PCI slot when multiple cards are installed.
+- `--coload` — run two-card co-load verification pairing `gc570d` with one other PCIe card (`--peer-card auto|gc573|hwsuhd`, `--coload --dry-run` to preview).
 - `--duration 30` — extend capture/recording duration in seconds (default: `5`).
 - `--no-record` — run live capture checks without recording an `.mkv` clip.
 - `--suspend` — opt in to an S3 suspend/resume cycle (`rtcwake` / `systemctl suspend`) and post-resume heartbeat check.

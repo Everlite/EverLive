@@ -28,14 +28,19 @@
 
 #define TEST_GC573_NODE "/dev/video63"
 #define TEST_GC570D_NODE "/dev/video60"
+#define TEST_GC570D_NODE2 "/dev/video61"
+#define TEST_HWSUHD_NODE "/dev/video64"
 #define TEST_GC573_BASE 0x50000000U
 #define TEST_GC570D_BASE 0x51000000U
+#define TEST_HWSUHD_BASE 0x58000000U
 #define TEST_SHARED_COOKIE 0x52000000U
 
 #define TEST_GC573_SHM "/gc573_v4l2_shm"
 #define TEST_GC570D_SHM "/gc570d_v4l2_shm"
+#define TEST_HWSUHD_SHM "/hwsuhd_v4l2_shm"
 #define TEST_GC573_BDF "0000:0a:00.0"
 #define TEST_GC570D_BDF "0000:0b:00.0"
+#define TEST_HWSUHD_BDF "0000:0c:00.0"
 #define TEST_FRAME_W 640U
 #define TEST_FRAME_H 360U
 #define TEST_FRAME_BYTES (TEST_FRAME_W * TEST_FRAME_H * 2U)
@@ -285,8 +290,13 @@ static int check_driver(int fd, const char *driver)
 	return 0;
 }
 
-static int run_coload(void)
+static int run_coload(const char *peer)
 {
+	const bool use_hwsuhd = peer != NULL && strcmp(peer, "hwsuhd") == 0;
+	const char *peer_node = use_hwsuhd ? TEST_HWSUHD_NODE : TEST_GC573_NODE;
+	const char *peer_driver = use_hwsuhd ? "hwsuhd-user" : "gc573-user";
+	const uint32_t peer_base =
+		use_hwsuhd ? TEST_HWSUHD_BASE : TEST_GC573_BASE;
 	const uint8_t pattern_a = 0xa5;
 	const uint8_t pattern_b = 0x5a;
 	uint32_t cookie_a;
@@ -297,31 +307,42 @@ static int run_coload(void)
 	uint8_t *map_b;
 	int fd_a;
 	int fd_b;
+	int fd_b2;
 
-	fd_a = g_v4l2_open(TEST_GC573_NODE, O_RDWR);
+	fd_a = g_v4l2_open(peer_node, O_RDWR);
 	fd_b = g_v4l2_open(TEST_GC570D_NODE, O_RDWR);
-	CHECK(fd_a >= 0 && fd_b >= 0 && fd_a != fd_b);
-	CHECK(check_driver(fd_a, "gc573-user") == 0);
+	fd_b2 = g_v4l2_open(TEST_GC570D_NODE2, O_RDWR);
+	CHECK(fd_a >= 0 && fd_b >= 0 && fd_b2 >= 0);
+	CHECK(fd_a != fd_b && fd_a != fd_b2 && fd_b != fd_b2);
+	CHECK(check_driver(fd_a, peer_driver) == 0);
 	CHECK(check_driver(fd_b, "gc570d-user") == 0);
+	CHECK(check_driver(fd_b2, "gc570d-user") == 0);
 	CHECK(set_format(fd_a, 640, 360) == 0);
 	CHECK(set_format(fd_b, 640, 360) == 0);
+	CHECK(set_format(fd_b2, 640, 360) == 0);
 	CHECK(request_buffers(fd_a, 3) == 0);
 	CHECK(request_buffers(fd_b, 3) == 0);
+	CHECK(request_buffers(fd_b2, 2) == 0);
 
 	CHECK(query_cookie(fd_a, 0, &cookie_a, &len_a) == 0);
-	CHECK(cookie_a == TEST_GC573_BASE);
+	CHECK(cookie_a == peer_base);
 	CHECK(query_cookie(fd_b, 0, &cookie_b, &len_b) == 0);
 	CHECK(cookie_b == TEST_GC570D_BASE);
 
-	/* GC573 1 and GC570D 2 deliberately share the same numeric cookie. */
-	CHECK(query_cookie(fd_a, 1, &cookie_a, &len_a) == 0);
-	CHECK(query_cookie(fd_b, 2, &cookie_b, &len_b) == 0);
-	CHECK(cookie_a == TEST_SHARED_COOKIE);
-	CHECK(cookie_b == TEST_SHARED_COOKIE);
+	if (!use_hwsuhd) {
+		/* GC573 1 and GC570D 2 deliberately share the same numeric cookie. */
+		CHECK(query_cookie(fd_a, 1, &cookie_a, &len_a) == 0);
+		CHECK(query_cookie(fd_b, 2, &cookie_b, &len_b) == 0);
+		CHECK(cookie_a == TEST_SHARED_COOKIE);
+		CHECK(cookie_b == TEST_SHARED_COOKIE);
+	} else {
+		CHECK(query_cookie(fd_a, 1, &cookie_a, &len_a) == 0);
+		CHECK(query_cookie(fd_b, 1, &cookie_b, &len_b) == 0);
+	}
 
 	errno = 0;
 	CHECK(g_v4l2_mmap(NULL, len_a, PROT_READ | PROT_WRITE, MAP_SHARED,
-			  fd_a, (int64_t)TEST_GC573_BASE + 1) == MAP_FAILED);
+			  fd_a, (int64_t)peer_base + 1) == MAP_FAILED);
 	CHECK(errno == EINVAL);
 
 	map_a = g_v4l2_mmap(NULL, len_a, PROT_READ | PROT_WRITE, MAP_SHARED,
@@ -345,6 +366,7 @@ static int run_coload(void)
 	CHECK(query_cookie(fd_b, 0, &cookie_b, &len_b) == 0);
 	CHECK(cookie_b == TEST_GC570D_BASE);
 	CHECK(g_v4l2_munmap(map_b, len_b) == 0);
+	CHECK(g_v4l2_close(fd_b2) == 0);
 	CHECK(g_v4l2_close(fd_b) == 0);
 	return 0;
 }
@@ -393,8 +415,22 @@ static int run_dup(void)
 
 static struct everlive_framestore *g_fs_gc573;
 static struct everlive_framestore *g_fs_gc570d;
+static struct everlive_framestore *g_fs_hwsuhd;
+static const char *g_shm_gc573 = TEST_GC573_SHM;
+static const char *g_shm_gc570d = TEST_GC570D_SHM;
+static const char *g_shm_hwsuhd = TEST_HWSUHD_SHM;
 static volatile sig_atomic_t g_created_gc573;
 static volatile sig_atomic_t g_created_gc570d;
+static volatile sig_atomic_t g_created_hwsuhd;
+
+static const char *resolve_test_shm(const char *env_key, const char *fallback)
+{
+	const char *val = getenv(env_key);
+
+	if (val && val[0] == '/' && strlen(val) >= 2 && strchr(val + 1, '/') == NULL)
+		return val;
+	return fallback;
+}
 
 static void framestore_cleanup(void)
 {
@@ -406,13 +442,21 @@ static void framestore_cleanup(void)
 		everlive_framestore_destroy(g_fs_gc570d);
 		g_fs_gc570d = NULL;
 	}
+	if (g_fs_hwsuhd) {
+		everlive_framestore_destroy(g_fs_hwsuhd);
+		g_fs_hwsuhd = NULL;
+	}
 	if (g_created_gc573) {
-		shm_unlink(TEST_GC573_SHM);
+		shm_unlink(g_shm_gc573);
 		g_created_gc573 = 0;
 	}
 	if (g_created_gc570d) {
-		shm_unlink(TEST_GC570D_SHM);
+		shm_unlink(g_shm_gc570d);
 		g_created_gc570d = 0;
+	}
+	if (g_created_hwsuhd) {
+		shm_unlink(g_shm_hwsuhd);
+		g_created_hwsuhd = 0;
 	}
 }
 
@@ -427,9 +471,11 @@ static void framestore_alarm(int sig)
 
 	(void)sig;
 	if (g_created_gc573)
-		shm_unlink(TEST_GC573_SHM); // NOLINT(bugprone-signal-handler, cert-msc54-cpp, cert-sig30-c) -- P2-3 / #103: timeout path, best-effort.
+		shm_unlink(g_shm_gc573); // NOLINT(bugprone-signal-handler, cert-msc54-cpp, cert-sig30-c) -- P2-3 / #103: timeout path, best-effort.
 	if (g_created_gc570d)
-		shm_unlink(TEST_GC570D_SHM); // NOLINT(bugprone-signal-handler, cert-msc54-cpp, cert-sig30-c) -- P2-3 / #103: timeout path, best-effort.
+		shm_unlink(g_shm_gc570d); // NOLINT(bugprone-signal-handler, cert-msc54-cpp, cert-sig30-c) -- P2-3 / #103: timeout path, best-effort.
+	if (g_created_hwsuhd)
+		shm_unlink(g_shm_hwsuhd); // NOLINT(bugprone-signal-handler, cert-msc54-cpp, cert-sig30-c) -- P2-3 / #103: timeout path, best-effort.
 	if (write(STDERR_FILENO, msg, sizeof(msg) - 1) < 0) {
 		/* Best-effort timeout diagnostic before _exit(124). */
 	}
@@ -551,15 +597,65 @@ static int run_live_node(const char *node, const char *expected_bdf)
 	return 0;
 }
 
+static int run_concurrent_live_pair(const char *node_a, const char *bdf_a,
+				    const char *node_b, const char *bdf_b)
+{
+	struct v4l2_buffer buf;
+	int type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+	int fd_a;
+	int fd_b;
+
+	fd_a = g_v4l2_open(node_a, O_RDWR | O_NONBLOCK);
+	fd_b = g_v4l2_open(node_b, O_RDWR | O_NONBLOCK);
+	CHECK(fd_a >= 0 && fd_b >= 0 && fd_a != fd_b);
+
+	CHECK(check_querycap_bdf(fd_a, bdf_a) == 0);
+	CHECK(check_querycap_bdf(fd_b, bdf_b) == 0);
+	CHECK(set_format(fd_a, TEST_FRAME_W, TEST_FRAME_H) == 0);
+	CHECK(set_format(fd_b, TEST_FRAME_W, TEST_FRAME_H) == 0);
+	CHECK(set_pacing(fd_a) == 0);
+	CHECK(set_pacing(fd_b) == 0);
+	CHECK(request_buffers(fd_a, 2) == 0);
+	CHECK(request_buffers(fd_b, 2) == 0);
+	CHECK(queue_buffer(fd_a, 0) == 0);
+	CHECK(queue_buffer(fd_b, 0) == 0);
+	CHECK(g_v4l2_ioctl(fd_a, VIDIOC_STREAMON, &type) == 0);
+	CHECK(g_v4l2_ioctl(fd_b, VIDIOC_STREAMON, &type) == 0);
+
+	usleep(30000);
+
+	memset(&buf, 0, sizeof(buf));
+	buf.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+	buf.memory = V4L2_MEMORY_MMAP;
+	CHECK(g_v4l2_ioctl(fd_a, VIDIOC_DQBUF, &buf) == 0);
+
+	memset(&buf, 0, sizeof(buf));
+	buf.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+	buf.memory = V4L2_MEMORY_MMAP;
+	CHECK(g_v4l2_ioctl(fd_b, VIDIOC_DQBUF, &buf) == 0);
+
+	CHECK(g_v4l2_ioctl(fd_a, VIDIOC_STREAMOFF, &type) == 0);
+	CHECK(g_v4l2_ioctl(fd_b, VIDIOC_STREAMOFF, &type) == 0);
+	CHECK(g_v4l2_close(fd_a) == 0);
+	CHECK(g_v4l2_close(fd_b) == 0);
+	return 0;
+}
+
 static int run_framestore(const char *target)
 {
 	bool want_gc573;
 	bool want_gc570d;
+	bool want_hwsuhd;
 
 	CHECK(target != NULL);
 	want_gc573 = strstr(target, "gc573") != NULL;
 	want_gc570d = strstr(target, "gc570d") != NULL;
-	CHECK(want_gc573 || want_gc570d);
+	want_hwsuhd = strstr(target, "hwsuhd") != NULL;
+	CHECK(want_gc573 || want_gc570d || want_hwsuhd);
+
+	g_shm_gc573 = resolve_test_shm("EVERLIVE_SHM_GC573", TEST_GC573_SHM);
+	g_shm_gc570d = resolve_test_shm("EVERLIVE_SHM_GC570D", TEST_GC570D_SHM);
+	g_shm_hwsuhd = resolve_test_shm("EVERLIVE_SHM_HWSUHD", TEST_HWSUHD_SHM);
 
 	/* Register cleanup before anything can fail so /dev/shm stays clean. */
 	CHECK(atexit(framestore_cleanup) == 0);
@@ -568,13 +664,18 @@ static int run_framestore(const char *target)
 
 	if (want_gc573) {
 		g_created_gc573 = 1;
-		CHECK(create_test_store(TEST_GC573_SHM, TEST_GC573_BDF,
+		CHECK(create_test_store(g_shm_gc573, TEST_GC573_BDF,
 					&g_fs_gc573) == 0);
 	}
 	if (want_gc570d) {
 		g_created_gc570d = 1;
-		CHECK(create_test_store(TEST_GC570D_SHM, TEST_GC570D_BDF,
+		CHECK(create_test_store(g_shm_gc570d, TEST_GC570D_BDF,
 					&g_fs_gc570d) == 0);
+	}
+	if (want_hwsuhd) {
+		g_created_hwsuhd = 1;
+		CHECK(create_test_store(g_shm_hwsuhd, TEST_HWSUHD_BDF,
+					&g_fs_hwsuhd) == 0);
 	}
 
 	if (want_gc573) {
@@ -584,6 +685,22 @@ static int run_framestore(const char *target)
 	if (want_gc570d) {
 		CHECK(run_live_node(TEST_GC570D_NODE,
 				    "PCI:" TEST_GC570D_BDF "-hdmi1") == 0);
+		CHECK(run_live_node(TEST_GC570D_NODE2,
+				    "PCI:" TEST_GC570D_BDF "-hdmi2") == 0);
+	}
+	if (want_hwsuhd) {
+		CHECK(run_live_node(TEST_HWSUHD_NODE,
+				    "PCI:" TEST_HWSUHD_BDF) == 0);
+	}
+	if (want_gc570d && want_gc573) {
+		CHECK(run_concurrent_live_pair(
+			      TEST_GC570D_NODE, "PCI:" TEST_GC570D_BDF "-hdmi1",
+			      TEST_GC573_NODE, "PCI:" TEST_GC573_BDF) == 0);
+	}
+	if (want_gc570d && want_hwsuhd) {
+		CHECK(run_concurrent_live_pair(
+			      TEST_GC570D_NODE, "PCI:" TEST_GC570D_BDF "-hdmi1",
+			      TEST_HWSUHD_NODE, "PCI:" TEST_HWSUHD_BDF) == 0);
 	}
 
 	alarm(0);
@@ -601,7 +718,8 @@ int main(int argc, char **argv)
 	if (strcmp(mode, "dirent") == 0)
 		return run_dirent() == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 	if (strcmp(mode, "coload") == 0)
-		return run_coload() == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+		return run_coload(argc > 2 ? argv[2] : "gc573") == 0 ?
+		       EXIT_SUCCESS : EXIT_FAILURE;
 	if (strcmp(mode, "dup") == 0)
 		return run_dup() == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 	if (strcmp(mode, "framestore") == 0)
@@ -609,7 +727,7 @@ int main(int argc, char **argv)
 		       EXIT_SUCCESS : EXIT_FAILURE;
 
 	fprintf(stderr,
-		"usage: %s init|dirent|coload|dup|framestore [gc573|gc570d|gc573:gc570d]\n",
+		"usage: %s init|dirent|coload|dup|framestore [gc573|gc570d|hwsuhd|gc573:gc570d|gc570d:hwsuhd]\n",
 		argv[0]);
 	return EXIT_FAILURE;
 }
