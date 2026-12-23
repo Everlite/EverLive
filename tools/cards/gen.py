@@ -796,7 +796,9 @@ def render_docs_md(manifests: list[dict]) -> str:
         ]
     )
     for card in manifests:
-        eng_dir = f"`tools/{card['engine_dir']}/`" if card["engine_dir"] else "*(native `uvcvideo`)*"
+        eng_dir = (
+            f"`tools/{card['engine_dir']}/`" if card["engine_dir"] else "*(native `uvcvideo`)*"
+        )
         eng_bin = f"`{card['engine_bin']}`" if card["engine_bin"] else "—"
         preload_lib = f"`{card['preload_library']}`" if card["preload_library"] else "—"
         ui = card.get("ui", {})
