@@ -181,3 +181,13 @@ AM5 boards have a few common PCIe/IOMMU pitfalls:
 ### Installer (`install.sh`) vs. Distribution Package (`make install` / AUR)
 - **Use a distro package** (e.g. AUR `everlive` / `everlive-git`, or `make install DESTDIR="$pkgdir" PREFIX=/usr`) when your distro manages upgrades, file ownership, and `/usr/lib/` udev/modprobe/systemd assets.
 - **Use `sudo ./install.sh`** when installing directly from a git checkout: it installs into `/usr/local`, handles host dependency checks, configures optional `v4l2loopback` / `lsfg-vk` / `LD_PRELOAD` launchers, applies `cap_ipc_lock=+ep`, and triggers `udevadm` + `usermod -aG video,audio`. For staged or CI container builds, pass `--non-interactive --no-deps --prefix=/usr` with `DESTDIR=...`.
+
+### Migrating from the Legacy `open_gc573` Kernel Module
+The out-of-tree `open_gc573.ko` kernel module is **unsupported** (no kernel 6.x compatibility or security support) and has been archived at the `legacy-open-gc573-kernel` Git tag. To migrate an existing host to Userspace VFIO:
+
+```bash
+sudo modprobe -r open_gc573 || true
+sudo ./install.sh
+```
+
+`install.sh` blacklists `open_gc573`, sets up scoped `vfio-pci` binding via `everlive-vfio-bind`, and configures the Ring-3 capture engine.
