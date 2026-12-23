@@ -616,6 +616,15 @@ else:
     class TaskRunner:  # type: ignore[no-redef]
         """Headless stub when Qt is unavailable."""
 
+    class NoSignalCanvas:  # type: ignore[no-redef]
+        """Headless stub when Qt is unavailable."""
+
+    class PipPreview:  # type: ignore[no-redef]
+        """Headless stub when Qt is unavailable."""
+
+    class MultiviewTile:  # type: ignore[no-redef]
+        """Headless stub when Qt is unavailable."""
+
 
 class PreviewMixin:
     """Cinema fullscreen, stage overlay, and Multiview methods for MainWindow."""

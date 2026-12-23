@@ -283,6 +283,12 @@ if HAS_QT:
                     pass
 
 
+else:
+
+    class CameraLauncherDialog:  # type: ignore[no-redef]
+        """Headless stub when Qt is unavailable."""
+
+
 class RecorderMixin:
     """Recording and webcam PiP methods for MainWindow."""
 

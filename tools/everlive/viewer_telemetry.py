@@ -333,6 +333,21 @@ if HAS_QT:
             )
 
 
+else:
+
+    class VeyraStatusLight:  # type: ignore[no-redef]
+        """Headless stub when Qt is unavailable."""
+
+    class VeyraPerfOrb:  # type: ignore[no-redef]
+        """Headless stub when Qt is unavailable."""
+
+    class VeyraSparkline:  # type: ignore[no-redef]
+        """Headless stub when Qt is unavailable."""
+
+    class VeyraMetricBar:  # type: ignore[no-redef]
+        """Headless stub when Qt is unavailable."""
+
+
 class TelemetryMixin:
     """Telemetry sampling and GC553G2 USB control methods for MainWindow."""
 
