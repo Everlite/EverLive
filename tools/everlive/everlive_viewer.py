@@ -658,11 +658,9 @@ def card_selection_id(card: Dict[str, Optional[str]]) -> Optional[str]:
 
 def card_display_name(card: Dict[str, Optional[str]]) -> str:
     """Short selector label, e.g. "GC573 · 85:00.0"."""
+    short = card_profile.card_short_name(card.get("model"))
     if card.get("usb_port"):
-        return f"GC553G2 · USB {card['usb_port']}"
-    short = {MODEL_GC573: "GC573", MODEL_GC570D: "GC570D", MODEL_HWSUHD: "HWS UHD"}.get(
-        card.get("model") or "", "Card"
-    )
+        return f"{short} · USB {card['usb_port']}"
     pci = card.get("pci") or ""
     if pci.startswith("0000:"):
         pci = pci[5:]
@@ -684,12 +682,63 @@ def card_bound_state_label(card: Dict[str, Optional[str]]) -> Tuple[str, str]:
     return "Unbound", "no driver"
 
 
+def card_doctor_hint(
+    card: Dict[str, Optional[str]],
+    *,
+    error: str = "",
+    doctor_checks: Optional[Sequence[Dict[str, str]]] = None,
+) -> str:
+    """Return an actionable ``everlive-ctl doctor`` hint for a card, or ``""``."""
+    pci = str(card.get("pci") or "").strip().lower()
+    short_pci = pci[5:] if pci.startswith("0000:") else pci
+    mode = str(card.get("mode") or "unknown").lower()
+    is_pci = bool(pci) and mode != "uvc"
+
+    if doctor_checks:
+        host_ids = {
+            "kernel.iommu",
+            "kernel.vfio_pci",
+            "user.video_group",
+            "user.memlock",
+            "ipc.runtime_dir",
+            "ipc.framestore_shm",
+        }
+        failing = [chk for chk in doctor_checks if str(chk.get("status") or "").lower() == "fail"]
+        for chk in failing:
+            hay = " ".join(str(chk.get(k) or "") for k in ("detail", "summary", "fix")).lower()
+            if (pci and pci in hay) or (short_pci and short_pci in hay):
+                return str(chk.get("fix") or chk.get("detail") or chk.get("summary") or "").strip()
+        if is_pci:
+            for chk in failing:
+                if str(chk.get("id") or "") in host_ids:
+                    return str(
+                        chk.get("fix") or chk.get("detail") or chk.get("summary") or ""
+                    ).strip()
+
+    err_clean = str(error or "").strip()
+    if err_clean:
+        perm = everlive_onboarding.classify_permission_failure(err_clean)
+        if perm is not None and perm.fix_command:
+            return f"Run 'everlive-ctl doctor' ({perm.fix_command})"
+        return "Run 'everlive-ctl doctor' for diagnostics"
+
+    if is_pci and mode != "vfio":
+        cmd = everlive_onboarding.bind_command_for_card(card)
+        if cmd:
+            return f"Run 'everlive-ctl doctor' or: sudo {' '.join(cmd)}"
+        return "Run 'everlive-ctl doctor' to check VFIO binding"
+
+    return ""
+
+
 def format_card_switcher_item(
     card: Dict[str, Optional[str]],
     *,
     is_active: bool = False,
     recording_text: str = "",
     error: str = "",
+    doctor_hint: Optional[str] = None,
+    doctor_checks: Optional[Sequence[Dict[str, str]]] = None,
 ) -> Tuple[str, str]:
     """Return ``(item_text, tooltip_text)`` for a card-switcher entry."""
     base = card_display_name(card)
@@ -697,11 +746,19 @@ def format_card_switcher_item(
     parts = [base, f"{bound} ({driver})"]
     rec_clean = str(recording_text or "").strip()
     err_clean = str(error or "").strip()
+    hint_clean = (
+        card_doctor_hint(card, error=err_clean, doctor_checks=doctor_checks)
+        if doctor_hint is None
+        else str(doctor_hint or "").strip()
+    )
     if rec_clean:
         parts.append(f"● {rec_clean}")
     if err_clean:
         short_err = err_clean if len(err_clean) <= 36 else f"{err_clean[:35]}…"
         parts.append(f"⚠ {short_err}")
+    if hint_clean:
+        short_hint = hint_clean if len(hint_clean) <= 44 else f"{hint_clean[:43]}…"
+        parts.append(f"Doctor: {short_hint}")
 
     model_slug = str(card.get("model") or "")
     full_name = card_profile.static_profile(model_slug).display_name if model_slug else base
@@ -712,6 +769,12 @@ def format_card_switcher_item(
         tip_lines.append(f"Recording: {rec_clean}")
     if err_clean:
         tip_lines.append(f"Error: {err_clean}")
+    if hint_clean:
+        tip_lines.append(f"Doctor hint: {hint_clean}")
+    elif doctor_checks is not None:
+        tip_lines.append("Doctor hint: OK (everlive-ctl doctor)")
+    else:
+        tip_lines.append("Doctor hint: Run 'everlive-ctl doctor' for diagnostics")
     return " · ".join(parts), "\n".join(tip_lines)
 
 
@@ -4496,9 +4559,21 @@ if HAS_QT:
             super().__init__(parent)
             self.card = dict(card)
             self.pci = str(card.get("pci") or "")
-            self._display_name = card_display_name(card)
+            self.tile_spec = everlive_multi.tile_manifest_info(card)
+            self._display_name = self.tile_spec.short_name
+            self.manifest_display_name = self.tile_spec.display_name
+            self.inputs = self.tile_spec.inputs
+            self.input_count = self.tile_spec.input_count
+            self.recording_nodes = self.tile_spec.recording_nodes
+            self.recording_node = self.tile_spec.recording_node
             self._error_text = ""
             self.setObjectName("multiviewTile")
+            self.setAccessibleName(self._display_name)
+            nodes_str = ", ".join(self.recording_nodes) or "none"
+            inputs_str = ", ".join(self.inputs)
+            self.setAccessibleDescription(
+                f"{self.manifest_display_name} · Inputs: {inputs_str} · Recording node: {nodes_str}"
+            )
             self._apply_border_style(has_error=False)
             lay = QVBoxLayout(self)
             lay.setContentsMargins(1, 1, 1, 1)
@@ -4519,15 +4594,10 @@ if HAS_QT:
                 " letter-spacing: 0.4px; border: none;"
             )
             bound, driver = card_bound_state_label(card)
-            model_slug = str(card.get("model") or "")
-            full_name = (
-                card_profile.static_profile(model_slug).display_name
-                if model_slug
-                else self._display_name
-            )
             self.lbl_name.setToolTip(
-                f"{full_name} ({self.pci or card.get('usb_port') or ''})\n"
-                f"Bound: {bound} · Driver: {driver}"
+                f"{self.manifest_display_name} ({self.pci or card.get('usb_port') or ''})\n"
+                f"Bound: {bound} · Driver: {driver}\n"
+                f"Inputs: {inputs_str} · Recording node: {nodes_str}"
             )
             bar_lay.addWidget(self.lbl_name)
 
@@ -4536,6 +4606,7 @@ if HAS_QT:
             self.lbl_input.setStyleSheet(
                 f"color: {ui_theme.TEXT_MUTED}; font-size: 11px; border: none;"
             )
+            self.lbl_input.setToolTip(f"Inputs: {inputs_str} · Recording node: {nodes_str}")
             self.lbl_state = self.lbl_input
             bar_lay.addWidget(self.lbl_input, 1)
 
@@ -4550,6 +4621,7 @@ if HAS_QT:
             self.lbl_rec.setStyleSheet(
                 f"color: {ui_theme.DANGER}; font-size: 11px; font-weight: 700; border: none;"
             )
+            self.lbl_rec.setToolTip(f"Recording node: {nodes_str}")
             self.lbl_rec.setVisible(False)
             bar_lay.addWidget(self.lbl_rec)
 
@@ -10688,7 +10760,16 @@ if HAS_QT:
                     "QFrame#primaryTileFrame { background: transparent; border: none; }"
                 )
 
-            self.lbl_primary_tile_name.setText(card_display_name(hw))
+            spec = everlive_multi.tile_manifest_info(hw)
+            nodes_str = ", ".join(spec.recording_nodes) or "none"
+            inputs_str = ", ".join(spec.inputs)
+            bound, driver = card_bound_state_label(hw)
+            self.lbl_primary_tile_name.setText(spec.short_name)
+            self.lbl_primary_tile_name.setToolTip(
+                f"{spec.display_name} ({hw.get('pci') or hw.get('usb_port') or ''})\n"
+                f"Bound: {bound} · Driver: {driver}\n"
+                f"Inputs: {inputs_str} · Recording node: {nodes_str}"
+            )
 
             duo_inp = None
             if getattr(self, "duo_mode", False) and hasattr(self, "combo_duo_input"):
@@ -10729,6 +10810,7 @@ if HAS_QT:
             )
 
             rec_active = bool(getattr(self, "recorder", None) and self.recorder.is_recording)
+            self.lbl_primary_tile_rec.setToolTip(f"Recording node: {nodes_str}")
             if rec_active:
                 rec_txt = f"● REC {self.recorder.format_elapsed()} · {self.recorder.format_size()}"
                 self.lbl_primary_tile_rec.setText(rec_txt)
@@ -12054,6 +12136,7 @@ if HAS_QT:
                 for item in mv.recording_progress():
                     mv_progress.setdefault(str(item.get("pci") or ""), []).append(item)
 
+            doctor_checks = getattr(self, "_onboarding_doctor_checks", None)
             active_tip = ""
             combo.blockSignals(True)
             for idx in range(combo.count()):
@@ -12079,17 +12162,24 @@ if HAS_QT:
                     if not err_text and sess is not None and sess.last_error:
                         err_text = sess.last_error
 
+                hint_text = card_doctor_hint(
+                    card,
+                    error=err_text,
+                    doctor_checks=doctor_checks,
+                )
                 text, tip = format_card_switcher_item(
                     card,
                     is_active=is_active,
                     recording_text=rec_text,
                     error=err_text,
+                    doctor_hint=hint_text,
+                    doctor_checks=doctor_checks,
                 )
                 combo.setItemText(idx, text)
                 combo.setItemData(idx, tip, Qt.ToolTipRole)
                 if err_text or rec_text:
                     combo.setItemData(idx, QColor(ui_theme.DANGER), Qt.ForegroundRole)
-                elif card.get("mode") == "unknown":
+                elif card.get("mode") == "unknown" or bool(hint_text):
                     combo.setItemData(idx, QColor(ui_theme.WARN), Qt.ForegroundRole)
                 else:
                     combo.setItemData(idx, QColor(ui_theme.TEXT), Qt.ForegroundRole)
@@ -12099,7 +12189,7 @@ if HAS_QT:
 
             view = combo.view()
             if view is not None:
-                view.setMinimumWidth(360)
+                view.setMinimumWidth(440)
 
             base_tip = (
                 "Capture card used by the Console Hub. Inspector and bottom-bar "

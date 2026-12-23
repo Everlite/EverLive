@@ -87,6 +87,7 @@ class CardProfile:
     v4l2_nodes: Tuple[str, ...]
     preload_nodes: Tuple[str, ...]
     preload_library: str
+    bus: str = "pci"
     source: str = "static"
     short_label: str = ""
     engine_dir: str = ""
@@ -141,6 +142,7 @@ def _profile(
     v4l2_nodes: Tuple[str, ...],
     preload_nodes: Tuple[str, ...],
     preload_library: str,
+    bus: str = "pci",
     source: str = "static",
     short_label: str = "",
     engine_dir: str = "",
@@ -164,6 +166,7 @@ def _profile(
         v4l2_nodes=v4l2_nodes,
         preload_nodes=preload_nodes,
         preload_library=preload_library,
+        bus=bus,
         source=source,
         short_label=short_label or display_name,
         engine_dir=engine_dir,
@@ -190,6 +193,7 @@ _STATIC_PROFILES: Dict[str, CardProfile] = {
         tuple(m["v4l2_nodes"]),
         tuple(m["preload_nodes"]),
         m["preload_library"],
+        bus=m.get("bus", "pci"),
         short_label=m.get("short_label", m["display_name"]),
         engine_dir=m.get("engine_dir", ""),
         engine_bin=m.get("engine_bin", ""),
@@ -386,6 +390,43 @@ def static_profile(model: str) -> CardProfile:
     return _STATIC_PROFILES.get(str(model or "").lower(), GC573_PROFILE)
 
 
+def card_manifest_profile(model: Optional[str]) -> Optional[CardProfile]:
+    """Return the manifest-backed ``CardProfile`` for ``model``, or ``None``."""
+    return _STATIC_PROFILES.get(str(model or "").strip().lower())
+
+
+def card_short_name(model: Optional[str]) -> str:
+    """Return the short display prefix from the card manifest (e.g. ``GC573``)."""
+    prof = card_manifest_profile(model)
+    if prof is None:
+        return "Card"
+    if "·" in prof.display_name:
+        return prof.display_name.split("·", 1)[0].strip() or prof.short_label or prof.display_name
+    return prof.short_label or prof.display_name
+
+
+def card_input_labels(
+    model: Optional[str],
+    *,
+    usb_port: Optional[str] = None,
+) -> Tuple[str, ...]:
+    """Return manifest-derived physical input labels for ``model``."""
+    prof = card_manifest_profile(model)
+    if prof is not None and prof.input_count > 1:
+        return tuple(f"HDMI {i}" for i in range(1, prof.input_count + 1))
+    if usb_port or (prof is not None and prof.bus == "usb"):
+        return ("USB · HDMI",)
+    return ("HDMI",)
+
+
+def card_recording_nodes(model: Optional[str]) -> Tuple[str, ...]:
+    """Return manifest-derived recording V4L2/preload nodes for ``model``."""
+    prof = card_manifest_profile(model)
+    if prof is None:
+        return ()
+    return prof.preload_nodes if prof.preload_nodes else prof.v4l2_nodes
+
+
 def _detect_usb_from_sysfs(base: str = "/sys/bus/usb/devices") -> Optional[str]:
     try:
         entries = os.listdir(base)
@@ -434,6 +475,7 @@ def _profile_from_json_card(card: dict) -> Optional[CardProfile]:
         v4l2_nodes=base.v4l2_nodes,
         preload_nodes=base.preload_nodes,
         preload_library=base.preload_library,
+        bus=base.bus,
         source="everlive-ctl",
         short_label=base.short_label,
         engine_dir=base.engine_dir,

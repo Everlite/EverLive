@@ -363,5 +363,165 @@ class DryRunTests(unittest.TestCase):
             self.assertEqual(report["summary"]["overall_status"], "pass")
 
 
+class CoLoadPipelineTests(unittest.TestCase):
+    GC570D_CARD = {
+        "pci": "0000:03:00.0",
+        "model": "gc570d",
+        "driver": "vfio-pci",
+        "mode": "vfio",
+        "subsystem": "0x5700",
+    }
+    HWS_CARD = {
+        "pci": "0000:84:00.0",
+        "model": "hwsuhd",
+        "driver": "vfio-pci",
+        "mode": "vfio",
+        "subsystem": "0x0007",
+    }
+
+    def test_coload_flags_parsed(self) -> None:
+        args = qa.build_parser().parse_args(["--coload", "--peer-card", "hwsuhd"])
+        cfg = qa.config_from_args(args)
+        self.assertTrue(cfg.coload)
+        self.assertEqual(cfg.peer_card, "hwsuhd")
+
+    def _run_coload_happy(self, cards, peer_card="auto"):
+        with tempfile.TemporaryDirectory() as tmp:
+            runner = FakeRunner(
+                ffprobe_payload={
+                    "format": {"duration": "3.000000"},
+                    "streams": [
+                        {
+                            "codec_type": "video",
+                            "codec_name": "h264",
+                            "width": 1920,
+                            "height": 1080,
+                            "r_frame_rate": "60/1",
+                        },
+                        {
+                            "codec_type": "audio",
+                            "codec_name": "pcm_s16le",
+                            "channels": 2,
+                            "sample_rate": "48000",
+                        },
+                    ],
+                }
+            )
+            cfg = _config(
+                tmp,
+                card="auto",
+                bdf="",
+                inputs=(1, 2),
+                audio=True,
+                coload=True,
+                peer_card=peer_card,
+            )
+            harness = qa.Harness(cfg, runner=runner)
+            counter = {"frames": 0}
+
+            def fake_probe(path=None, timeout=0.5):
+                return {"card": "coload", "pid": 100, "socket": path}
+
+            def fake_call(method, path=None, timeout=0.5):
+                counter["frames"] += 5
+                return _status(counter["frames"])
+
+            with (
+                mock.patch.object(qa.card_profile, "detect_pci_cards", return_value=cards),
+                mock.patch.object(qa, "detect_gc553g2_usb", return_value=None),
+                mock.patch.object(qa.everlive_client, "probe", side_effect=fake_probe),
+                mock.patch.object(qa.everlive_client, "call", side_effect=fake_call),
+                mock.patch.object(qa.Harness, "_node_available", return_value=True),
+                mock.patch.object(qa.Harness, "_ctl_binary", return_value="/fake/everlive-ctl"),
+                mock.patch.object(
+                    qa.Harness, "_vfio_binary", return_value="/fake/everlive-vfio-bind"
+                ),
+                mock.patch.object(qa.everlive_recorder, "resolve_encoder", return_value="libx264"),
+                mock.patch.object(
+                    qa.everlive_recorder, "_supports_input_thread_queue", return_value=False
+                ),
+                mock.patch.object(qa.shutil, "which", side_effect=lambda name: f"/fake/bin/{name}"),
+            ):
+                report = harness.run()
+            return harness, runner, report
+
+    def test_coload_gc570d_and_gc573_happy_path(self) -> None:
+        harness, runner, report = self._run_coload_happy([self.GC570D_CARD, GC573_CARD])
+        self.assertEqual(report["summary"]["overall_status"], "pass")
+        self.assertTrue(report["card"]["coload"])
+        self.assertEqual(report["card"]["model"], "gc570d+gc573")
+        self.assertEqual(len(report["cards"]), 2)
+        self.assertNotEqual(report["cards"][0]["socket"], report["cards"][1]["socket"])
+        self.assertNotEqual(report["cards"][0]["shm_name"], report["cards"][1]["shm_name"])
+        steps = {step["name"]: step for step in report["steps"]}
+        self.assertEqual(steps["detect"]["status"], "pass")
+        self.assertEqual(steps["bind"]["status"], "pass")
+        self.assertEqual(steps["shm_heartbeat"]["status"], "pass")
+        self.assertEqual(steps["verify_node"]["status"], "pass")
+        self.assertIn("gc570d:input1", steps["verify_node"]["details"]["inputs"])
+        self.assertIn("gc570d:input2", steps["verify_node"]["details"]["inputs"])
+        self.assertIn("gc573:input1", steps["verify_node"]["details"]["inputs"])
+        self.assertEqual(steps["capture"]["status"], "pass")
+        self.assertEqual(steps["record"]["status"], "pass")
+        self.assertEqual(len(harness.recorded_files), 3)
+        self.assertEqual(steps["verify_file"]["status"], "pass")
+        self.assertEqual(steps["audio_route"]["status"], "pass")
+        self.assertTrue(any("--bdf" in c and "0000:03:00.0" in c for c in runner.calls))
+        self.assertTrue(any("--bdf" in c and "0000:84:00.0" in c for c in runner.calls))
+
+    def test_coload_gc570d_and_hwsuhd_happy_path(self) -> None:
+        harness, _runner, report = self._run_coload_happy(
+            [self.GC570D_CARD, self.HWS_CARD], peer_card="hwsuhd"
+        )
+        self.assertEqual(report["summary"]["overall_status"], "pass")
+        self.assertEqual(report["card"]["model"], "gc570d+hwsuhd")
+        steps = {step["name"]: step for step in report["steps"]}
+        self.assertEqual(
+            steps["verify_node"]["details"]["inputs"]["gc570d:input1"]["node"], "/dev/video60"
+        )
+        self.assertEqual(
+            steps["verify_node"]["details"]["inputs"]["hwsuhd:input1"]["node"], "/dev/video64"
+        )
+        self.assertEqual(len(harness.recorded_files), 3)
+
+    def test_coload_dry_run_without_hardware(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            harness = qa.Harness(
+                _config(tmp, card="auto", bdf="", coload=True, dry_run=True),
+                runner=FakeRunner(),
+            )
+            with (
+                mock.patch.object(qa.card_profile, "detect_pci_cards", return_value=[]),
+                mock.patch.object(qa, "detect_gc553g2_usb", return_value=None),
+            ):
+                report = harness.run()
+        self.assertEqual(report["summary"]["overall_status"], "pass")
+        self.assertTrue(report["card"]["coload"])
+        self.assertEqual(len(report["cards"]), 2)
+
+    def test_coload_missing_peer_fails_detect(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            harness = qa.Harness(
+                _config(tmp, card="auto", bdf="", coload=True),
+                runner=FakeRunner(),
+            )
+            with (
+                mock.patch.object(
+                    qa.card_profile, "detect_pci_cards", return_value=[self.GC570D_CARD]
+                ),
+                mock.patch.object(qa, "detect_gc553g2_usb", return_value=None),
+                mock.patch.object(qa.Harness, "_ctl_binary", return_value="/fake/everlive-ctl"),
+                mock.patch.object(
+                    qa.Harness, "_vfio_binary", return_value="/fake/everlive-vfio-bind"
+                ),
+                mock.patch.object(qa.shutil, "which", side_effect=lambda name: f"/fake/bin/{name}"),
+            ):
+                report = harness.run()
+        steps = {step["name"]: step for step in report["steps"]}
+        self.assertEqual(steps["detect"]["status"], "fail")
+        self.assertIn("second PCIe card", steps["detect"]["error"])
+        self.assertEqual(report["summary"]["overall_status"], "fail")
+
+
 if __name__ == "__main__":
     unittest.main()
