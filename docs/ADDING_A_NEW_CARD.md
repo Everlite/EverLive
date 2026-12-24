@@ -155,7 +155,7 @@ Canonical `status.get` response example:
   "id": 1,
   "result": {
     "proto": 1,
-    "version": "2.2.0",
+    "version": "2.2.1",
     "pid": 21080,
     "headless": false,
     "streaming": true,
