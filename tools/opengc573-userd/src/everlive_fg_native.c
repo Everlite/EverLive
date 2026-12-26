@@ -1531,8 +1531,8 @@ static bool ensure_swapchain_targets(struct fg_dev *d, uint32_t w, uint32_t h, u
 	if (d->flow_w < 64) d->flow_w = 64;
 	if (d->flow_h < 64) d->flow_h = 64;
 
-	float rfs = (g_cfg_source_hz > 90.0) ? 0.18f :
-		    ((g_cfg_perf || g_cfg_flow_scale <= 0.65f) ? 0.25f : 0.28f);
+	float rfs = (g_cfg_source_hz > 90.0) ? 0.10f :
+		    ((g_cfg_perf || g_cfg_flow_scale <= 0.65f) ? 0.23f : 0.25f);
 	if (g_cfg_source_hz > 90.0 && d->rife_lite) {
 		uint32_t rw = ((uint32_t)((float)w * rfs) / 32U) * 32U;
 		uint32_t rh = ((uint32_t)((float)h * rfs) / 32U) * 32U;
@@ -1825,9 +1825,10 @@ static VkResult hooked_queue_present_locked(struct fg_dev *d, void *queue, const
 	d->frames[s].layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 
 	/* At >90 Hz (120->240), use fast distilled RIFE-Lite; at <=90 Hz, use fine-tuned
-	 * RIFE v4.25-lite unless auto_perf_step==1 stepped down to RIFE-Lite (2 = GLSL fallback). */
+	 * RIFE v4.25-lite unless auto_perf_step==1 stepped down to RIFE-Lite. Never fall back
+	 * to the GLSL luma shader when a RIFE model is loaded. */
 	struct fg_rife_ctx *rife_ctx = ((high_hz || d->auto_perf_step == 1) && d->rife_lite) ? d->rife_lite : d->rife;
-	bool use_rife = (mult >= 2 && rife_ctx != NULL && d->auto_perf_step < 2);
+	bool use_rife = (mult >= 2 && rife_ctx != NULL);
 	if (mult >= 2 && use_rife) {
 		/* Downsample current frame into host-visible RGBA buffer for RIFE ncnn */
 		d->cmd_bind_pipe(d->cmd_prep, VK_PIPELINE_BIND_POINT_COMPUTE, d->pipe_rgb_down);
@@ -1933,8 +1934,9 @@ static VkResult hooked_queue_present_locked(struct fg_dev *d, void *queue, const
 		double rife_limit_ms = high_hz ? 7.5 : 16.0;
 		if (d->rife_warmup < 8) {
 			d->rife_warmup++;
-		} else if (rife_ms <= rife_limit_ms * 2.5) {
-			d->ema_rife_ms = (d->ema_rife_ms < 0.01) ? rife_ms : (d->ema_rife_ms * 0.85 + rife_ms * 0.15);
+		} else {
+			double sample_ms = (rife_ms > rife_limit_ms * 2.5) ? (rife_limit_ms * 2.5) : rife_ms;
+			d->ema_rife_ms = (d->ema_rife_ms < 0.01) ? sample_ms : (d->ema_rife_ms * 0.85 + sample_ms * 0.15);
 			if (d->rife_warmup == 8) {
 				d->rife_warmup++;
 				fprintf(stderr,
@@ -1953,11 +1955,6 @@ static VkResult hooked_queue_present_locked(struct fg_dev *d, void *queue, const
 						fprintf(stderr,
 							"[EVERLIVE-FG-NATIVE] RIFE v4.25-lite exceeded budget (ema=%.2f ms), stepping down to RIFE-Lite\n",
 							over_ema);
-					} else {
-						d->auto_perf_step = 2;
-						fprintf(stderr,
-							"[EVERLIVE-FG-NATIVE] RIFE budget exceeded (ema=%.2f ms > %.1f ms), switching to GLSL flow fallback\n",
-							over_ema, rife_limit_ms);
 					}
 				}
 			} else {
