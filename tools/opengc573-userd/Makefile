@@ -94,7 +94,7 @@ NCNN_CXXFLAGS :=
 NCNN_LIBS := -lstdc++
 RIFE_OBJS := src/everlive_fg_rife.o
 endif
-SHADER_SRCS := src/shaders/fg_luma_down.comp src/shaders/fg_flow.comp src/shaders/fg_flow_smooth.comp src/shaders/fg_warp_blend.comp src/shaders/fg_rgb_down.comp src/shaders/fg_warp_rife.comp
+SHADER_SRCS := src/shaders/fg_luma_down.comp src/shaders/fg_flow.comp src/shaders/fg_flow_smooth.comp src/shaders/fg_warp_blend.comp src/shaders/fg_rgb_down.comp src/shaders/fg_warp_rife.comp src/shaders/fg_ui_mask.comp
 SHADER_HDRS := $(SHADER_SRCS:.comp=.spv.h)
 RIFE_WARP_HDRS := src/rife/warp.comp.hex.h src/rife/warp_pack4.comp.hex.h src/rife/warp_pack8.comp.hex.h
 

@@ -29,6 +29,7 @@
 #include "shaders/fg_warp_blend.spv.h"
 #include "shaders/fg_rgb_down.spv.h"
 #include "shaders/fg_warp_rife.spv.h"
+#include "shaders/fg_ui_mask.spv.h"
 #include "everlive_fg_rife.h"
 
 #define FG_PYR_LEVELS 3
@@ -105,6 +106,7 @@ typedef uint64_t VkFence;
 #define LAYER_NEGOTIATE_INTERFACE_STRUCT 1
 
 #define VK_FORMAT_R8G8B8A8_UNORM 37
+#define VK_FORMAT_R8_UNORM 9
 #define VK_FORMAT_B8G8R8A8_UNORM 44
 #define VK_FORMAT_B8G8R8A8_SRGB 50
 #define VK_FORMAT_R8G8B8A8_SRGB 43
@@ -673,7 +675,9 @@ struct fg_warp_push {
 	float alpha;
 	uint32_t isBgra;
 	uint32_t flags;
-	uint32_t pad[3];
+	uint32_t rifeW;
+	uint32_t rifeH;
+	uint32_t pad2;
 	float boxes[4][4];
 };
 
@@ -721,13 +725,16 @@ static void poll_live_ext_config(void)
 }
 
 static void build_warp_push(struct fg_warp_push *pc, uint32_t w, uint32_t h,
-			    float alpha, bool is_bgra, int hud_preset)
+			    float alpha, bool is_bgra, int hud_preset,
+			    uint32_t rife_w, uint32_t rife_h)
 {
 	memset(pc, 0, sizeof(*pc));
 	pc->outW = w;
 	pc->outH = h;
 	pc->alpha = alpha;
 	pc->isBgra = is_bgra ? 1U : 0U;
+	pc->rifeW = rife_w;
+	pc->rifeH = rife_h;
 	if (hud_preset == 1 || hud_preset == 4)
 		pc->flags |= 1U; /* crosshair guard */
 	if (hud_preset == 2) {
@@ -843,18 +850,21 @@ struct fg_dev {
 	VkDescriptorSetLayout dsl_warp;
 	VkDescriptorSetLayout dsl_rgb_down;
 	VkDescriptorSetLayout dsl_warp_rife;
+	VkDescriptorSetLayout dsl_ui_mask;
 	VkPipelineLayout pl_luma;
 	VkPipelineLayout pl_flow;
 	VkPipelineLayout pl_smooth;
 	VkPipelineLayout pl_warp;
 	VkPipelineLayout pl_rgb_down;
 	VkPipelineLayout pl_warp_rife;
+	VkPipelineLayout pl_ui_mask;
 	VkPipeline pipe_luma;
 	VkPipeline pipe_flow;
 	VkPipeline pipe_smooth;
 	VkPipeline pipe_warp;
 	VkPipeline pipe_rgb_down;
 	VkPipeline pipe_warp_rife;
+	VkPipeline pipe_ui_mask;
 	VkDescriptorPool dp;
 	VkDescriptorSet ds_luma[2][FG_PYR_LEVELS];
 	VkDescriptorSet ds_flow[2][FG_PYR_LEVELS];
@@ -862,6 +872,7 @@ struct fg_dev {
 	VkDescriptorSet ds_warp[2];
 	VkDescriptorSet ds_rgb_down[2];
 	VkDescriptorSet ds_warp_rife[2];
+	VkDescriptorSet ds_ui_mask[2];
 	VkCommandPool cmd_pool;
 	void *cmd_prep;
 	void *cmd_gen[FG_MAX_MULT];
@@ -885,6 +896,9 @@ struct fg_dev {
 	uint32_t flow_h;
 	uint32_t rife_w;
 	uint32_t rife_h;
+	uint32_t ui_w;
+	uint32_t ui_h;
+	uint32_t ui_ready;
 	uint32_t pyr_w[FG_PYR_LEVELS];
 	uint32_t pyr_h[FG_PYR_LEVELS];
 	struct fg_tex frames[2];
@@ -893,6 +907,7 @@ struct fg_dev {
 	struct fg_tex flow_smooth_tex;
 	struct fg_tex flow_rife_tex;
 	struct fg_tex mask_rife_tex;
+	struct fg_tex ui_mask[2];
 	struct fg_buf rgb_buf[2];
 	struct fg_buf flow_stage_buf;
 	struct fg_buf mask_stage_buf;
@@ -1141,6 +1156,9 @@ static void destroy_swapchain_targets(struct fg_dev *d)
 	destroy_tex(d, &d->flow_smooth_tex);
 	destroy_tex(d, &d->flow_rife_tex);
 	destroy_tex(d, &d->mask_rife_tex);
+	destroy_tex(d, &d->ui_mask[0]);
+	destroy_tex(d, &d->ui_mask[1]);
+	d->ui_ready = 0;
 	destroy_buf(d, &d->flow_stage_buf);
 	destroy_buf(d, &d->mask_stage_buf);
 	destroy_tex(d, &d->out_tex);
@@ -1238,16 +1256,28 @@ static bool init_compute_pipelines(struct fg_dev *d)
 	if (d->create_dsl(d->device, &dsl_ci, NULL, &d->dsl_rgb_down) != VK_SUCCESS)
 		return false;
 
-	VkDescriptorSetLayoutBinding warp_rife_b[5] = {
+	VkDescriptorSetLayoutBinding warp_rife_b[6] = {
 		{ 0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL },
 		{ 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL },
 		{ 2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL },
 		{ 3, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL },
 		{ 4, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL },
+		{ 5, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL },
 	};
-	dsl_ci.bindingCount = 5;
+	dsl_ci.bindingCount = 6;
 	dsl_ci.pBindings = warp_rife_b;
 	if (d->create_dsl(d->device, &dsl_ci, NULL, &d->dsl_warp_rife) != VK_SUCCESS)
+		return false;
+
+	VkDescriptorSetLayoutBinding ui_mask_b[4] = {
+		{ 0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL },
+		{ 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL },
+		{ 2, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL },
+		{ 3, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL },
+	};
+	dsl_ci.bindingCount = 4;
+	dsl_ci.pBindings = ui_mask_b;
+	if (d->create_dsl(d->device, &dsl_ci, NULL, &d->dsl_ui_mask) != VK_SUCCESS)
 		return false;
 
 	/* Pipeline layouts */
@@ -1291,25 +1321,34 @@ static bool init_compute_pipelines(struct fg_dev *d)
 	if (d->create_pl(d->device, &pl_ci, NULL, &d->pl_warp_rife) != VK_SUCCESS)
 		return false;
 
+	pl_ci.pSetLayouts = &d->dsl_ui_mask;
+	pl_ci.pPushConstantRanges = &pc_luma;
+	if (d->create_pl(d->device, &pl_ci, NULL, &d->pl_ui_mask) != VK_SUCCESS)
+		return false;
+
 	/* Shader modules & compute pipelines */
-	const void *codes[6] = {
+	const void *codes[7] = {
 		fg_luma_down_spv, fg_flow_spv, fg_flow_smooth_spv,
-		fg_warp_blend_spv, fg_rgb_down_spv, fg_warp_rife_spv
+		fg_warp_blend_spv, fg_rgb_down_spv, fg_warp_rife_spv,
+		fg_ui_mask_spv
 	};
-	size_t sizes[6] = {
+	size_t sizes[7] = {
 		fg_luma_down_spv_len, fg_flow_spv_len, fg_flow_smooth_spv_len,
-		fg_warp_blend_spv_len, fg_rgb_down_spv_len, fg_warp_rife_spv_len
+		fg_warp_blend_spv_len, fg_rgb_down_spv_len, fg_warp_rife_spv_len,
+		fg_ui_mask_spv_len
 	};
-	VkPipelineLayout pls[6] = {
+	VkPipelineLayout pls[7] = {
 		d->pl_luma, d->pl_flow, d->pl_smooth,
-		d->pl_warp, d->pl_rgb_down, d->pl_warp_rife
+		d->pl_warp, d->pl_rgb_down, d->pl_warp_rife,
+		d->pl_ui_mask
 	};
-	VkPipeline *out_pipes[6] = {
+	VkPipeline *out_pipes[7] = {
 		&d->pipe_luma, &d->pipe_flow, &d->pipe_smooth,
-		&d->pipe_warp, &d->pipe_rgb_down, &d->pipe_warp_rife
+		&d->pipe_warp, &d->pipe_rgb_down, &d->pipe_warp_rife,
+		&d->pipe_ui_mask
 	};
 
-	for (int i = 0; i < 6; i++) {
+	for (int i = 0; i < 7; i++) {
 		VkShaderModule sm = 0;
 		VkShaderModuleCreateInfo sm_ci = {
 			.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
@@ -1334,22 +1373,22 @@ static bool init_compute_pipelines(struct fg_dev *d)
 			return false;
 	}
 
-	/* Descriptor pool & 20 sets */
+	/* Descriptor pool & 22 sets */
 	VkDescriptorPoolSize pool_sz[3] = {
-		{ VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 52 },
-		{ VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 24 },
+		{ VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 60 },
+		{ VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, 26 },
 		{ VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 4 },
 	};
 	VkDescriptorPoolCreateInfo dp_ci = {
 		.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO,
-		.maxSets = 20,
+		.maxSets = 22,
 		.poolSizeCount = 3,
 		.pPoolSizes = pool_sz,
 	};
 	if (d->create_dp(d->device, &dp_ci, NULL, &d->dp) != VK_SUCCESS)
 		return false;
 
-	VkDescriptorSetLayout layouts[20] = {
+	VkDescriptorSetLayout layouts[22] = {
 		d->dsl_luma, d->dsl_luma, d->dsl_luma,
 		d->dsl_luma, d->dsl_luma, d->dsl_luma,
 		d->dsl_flow, d->dsl_flow, d->dsl_flow,
@@ -1358,12 +1397,13 @@ static bool init_compute_pipelines(struct fg_dev *d)
 		d->dsl_warp, d->dsl_warp,
 		d->dsl_rgb_down, d->dsl_rgb_down,
 		d->dsl_warp_rife, d->dsl_warp_rife,
+		d->dsl_ui_mask, d->dsl_ui_mask,
 	};
-	VkDescriptorSet sets[20];
+	VkDescriptorSet sets[22];
 	VkDescriptorSetAllocateInfo ds_ai = {
 		.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO,
 		.descriptorPool = d->dp,
-		.descriptorSetCount = 20,
+		.descriptorSetCount = 22,
 		.pSetLayouts = layouts,
 	};
 	if (d->alloc_ds(d->device, &ds_ai, sets) != VK_SUCCESS)
@@ -1377,6 +1417,7 @@ static bool init_compute_pipelines(struct fg_dev *d)
 		d->ds_warp[s] = sets[14 + s];
 		d->ds_rgb_down[s] = sets[16 + s];
 		d->ds_warp_rife[s] = sets[18 + s];
+		d->ds_ui_mask[s] = sets[20 + s];
 	}
 
 	/* Command pool, command buffers, sync primitives */
@@ -1489,14 +1530,26 @@ static void update_swapchain_descriptors(struct fg_dev *d)
 
 		VkDescriptorImageInfo rfl = { d->sampler, d->flow_rife_tex.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
 		VkDescriptorImageInfo rms = { d->sampler, d->mask_rife_tex.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
-		VkWriteDescriptorSet wwr[5] = {
+		VkDescriptorImageInfo uic = { d->sampler, d->ui_mask[curr].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+		VkWriteDescriptorSet wwr[6] = {
 			{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, d->ds_warp_rife[s], 0, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &wp, NULL, NULL },
 			{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, d->ds_warp_rife[s], 1, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &wc, NULL, NULL },
 			{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, d->ds_warp_rife[s], 2, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &rfl, NULL, NULL },
 			{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, d->ds_warp_rife[s], 3, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &rms, NULL, NULL },
 			{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, d->ds_warp_rife[s], 4, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &wo, NULL, NULL },
+			{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, d->ds_warp_rife[s], 5, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &uic, NULL, NULL },
 		};
-		d->update_ds(d->device, 5, wwr, 0, NULL);
+		d->update_ds(d->device, 6, wwr, 0, NULL);
+
+		VkDescriptorImageInfo uip = { d->sampler, d->ui_mask[prev].view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+		VkDescriptorImageInfo uio = { 0, d->ui_mask[curr].view, VK_IMAGE_LAYOUT_GENERAL };
+		VkWriteDescriptorSet wui[4] = {
+			{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, d->ds_ui_mask[s], 0, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &wp, NULL, NULL },
+			{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, d->ds_ui_mask[s], 1, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &wc, NULL, NULL },
+			{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, d->ds_ui_mask[s], 2, 0, 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, &uip, NULL, NULL },
+			{ VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, NULL, d->ds_ui_mask[s], 3, 0, 1, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, &uio, NULL, NULL },
+		};
+		d->update_ds(d->device, 4, wui, 0, NULL);
 	}
 }
 
@@ -1572,12 +1625,21 @@ static bool ensure_swapchain_targets(struct fg_dev *d, uint32_t w, uint32_t h, u
 	if (!create_tex(d, &d->flow_smooth_tex, d->pyr_w[0], d->pyr_h[0], VK_FORMAT_R16G16B16A16_SFLOAT,
 			VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT))
 		return false;
+	d->ui_w = (w / 2U < 64U) ? 64U : (w / 2U);
+	d->ui_h = (h / 2U < 64U) ? 64U : (h / 2U);
+	d->ui_ready = 0;
+
 	if (!create_tex(d, &d->flow_rife_tex, d->rife_w, d->rife_h, VK_FORMAT_R16G16B16A16_SFLOAT,
 			VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT))
 		return false;
 	if (!create_tex(d, &d->mask_rife_tex, d->rife_w, d->rife_h, VK_FORMAT_R16F,
 			VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT))
 		return false;
+	for (int i = 0; i < 2; i++) {
+		if (!create_tex(d, &d->ui_mask[i], d->ui_w, d->ui_h, VK_FORMAT_R8_UNORM,
+				VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT))
+			return false;
+	}
 	if (!create_buf(d, &d->flow_stage_buf, (VkDeviceSize)d->rife_w * d->rife_h * 8ULL,
 			VK_BUFFER_USAGE_TRANSFER_SRC_BIT))
 		return false;
@@ -1760,10 +1822,21 @@ static VkResult hooked_queue_present_locked(struct fg_dev *d, void *queue, const
 	double t_present_start = fg_now_ms();
 	if (d->last_present_ms > 0.0) {
 		double dt_in = t_present_start - d->last_present_ms;
-		if (dt_in > 1.0 && dt_in < 100.0)
-			d->ema_in_ms = (d->ema_in_ms < 0.01) ? dt_in : (d->ema_in_ms * 0.85 + dt_in * 0.15);
+		if (dt_in > 1.0 && dt_in < 200.0) {
+			/* Frametime reset multiplier: snap immediately on mode/cadence jumps */
+			if (d->ema_in_ms < 0.01 || dt_in > d->ema_in_ms * 1.8 || dt_in < d->ema_in_ms * 0.55)
+				d->ema_in_ms = dt_in;
+			else
+				d->ema_in_ms = d->ema_in_ms * 0.85 + dt_in * 0.15;
+		}
 	}
 	d->last_present_ms = t_present_start;
+
+	/* Base framerate threshold: below ~19 FPS (loading screens / stalls), pass through cleanly */
+	if (d->ema_in_ms > 52.0 || (g_cfg_source_hz > 1.0 && g_cfg_source_hz < 19.0)) {
+		d->have_prev = false;
+		return d->next_queue_present(queue, pPresentInfo);
+	}
 
 	bool high_hz = (g_cfg_source_hz > 90.0 || (d->ema_in_ms > 1.0 && d->ema_in_ms < 11.0));
 
@@ -1836,6 +1909,32 @@ static VkResult hooked_queue_present_locked(struct fg_dev *d, void *queue, const
 		uint32_t pc_rgbd[3] = { d->rife_w, d->rife_h, d->is_bgra ? 1U : 0U };
 		d->cmd_push(d->cmd_prep, d->pl_rgb_down, VK_SHADER_STAGE_COMPUTE_BIT, 0, 12, pc_rgbd);
 		d->cmd_dispatch(d->cmd_prep, (d->rife_w + 15) / 16, (d->rife_h + 15) / 16, 1);
+
+		/* Update persistent multi-frame UI mask */
+		if (d->have_prev) {
+			if (d->ui_mask[prev].layout == 0) {
+				transition_image(d, d->cmd_prep, d->ui_mask[prev].img,
+						 0, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+						 VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+						 0, VK_ACCESS_SHADER_READ_BIT);
+				d->ui_mask[prev].layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+			}
+			transition_image(d, d->cmd_prep, d->ui_mask[s].img,
+					 d->ui_mask[s].layout, VK_IMAGE_LAYOUT_GENERAL,
+					 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+					 0, VK_ACCESS_SHADER_WRITE_BIT);
+			d->cmd_bind_pipe(d->cmd_prep, VK_PIPELINE_BIND_POINT_COMPUTE, d->pipe_ui_mask);
+			d->cmd_bind_ds(d->cmd_prep, VK_PIPELINE_BIND_POINT_COMPUTE, d->pl_ui_mask, 0, 1, &d->ds_ui_mask[s], 0, NULL);
+			uint32_t pc_ui[3] = { d->ui_w, d->ui_h, d->ui_ready ? 0U : 1U };
+			d->cmd_push(d->cmd_prep, d->pl_ui_mask, VK_SHADER_STAGE_COMPUTE_BIT, 0, 12, pc_ui);
+			d->cmd_dispatch(d->cmd_prep, (d->ui_w + 15) / 16, (d->ui_h + 15) / 16, 1);
+			transition_image(d, d->cmd_prep, d->ui_mask[s].img,
+					 VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+					 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+					 VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
+			d->ui_mask[s].layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+			d->ui_ready = 1;
+		}
 	} else if (mult >= 2) {
 		/* Fallback: 3-level Luma pyramid + coarse-to-fine shader flow */
 		d->cmd_bind_pipe(d->cmd_prep, VK_PIPELINE_BIND_POINT_COMPUTE, d->pipe_luma);
@@ -2028,9 +2127,17 @@ static VkResult hooked_queue_present_locked(struct fg_dev *d, void *queue, const
 				d->cmd_bind_ds(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, d->pl_warp, 0, 1, &d->ds_warp[s], 0, NULL);
 			}
 			struct fg_warp_push pc_warp;
+			double vblank_ms = 1000.0 / 240.0;
+			double src_ms_a = (g_cfg_source_hz > 20.0) ? (1000.0 / g_cfg_source_hz)
+								   : (d->ema_in_ms > 2.0 ? d->ema_in_ms : 16.67);
+			double ideal_ms = src_ms_a * ((double)k / (double)mult);
+			double snapped_ms = (double)((long)(ideal_ms / vblank_ms + 0.5)) * vblank_ms;
+			float alpha = (float)(snapped_ms / src_ms_a);
+			if (alpha < 0.15f) alpha = 0.15f;
+			if (alpha > 0.85f) alpha = 0.85f;
 			build_warp_push(&pc_warp, d->sw_w, d->sw_h,
-					(float)k / (float)mult, d->is_bgra,
-					hud_preset);
+					alpha, d->is_bgra, hud_preset,
+					d->rife_w, d->rife_h);
 			d->cmd_push(cmd, use_rife ? d->pl_warp_rife : d->pl_warp,
 				    VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc_warp), &pc_warp);
 			d->cmd_dispatch(cmd, (d->sw_w + 15) / 16, (d->sw_h + 15) / 16, 1);
@@ -2370,18 +2477,21 @@ static void hooked_destroy_device(void *device, const void *pAllocator)
 			if (d->pipe_warp) d->destroy_pipe(device, d->pipe_warp, NULL);
 			if (d->pipe_rgb_down) d->destroy_pipe(device, d->pipe_rgb_down, NULL);
 			if (d->pipe_warp_rife) d->destroy_pipe(device, d->pipe_warp_rife, NULL);
+			if (d->pipe_ui_mask) d->destroy_pipe(device, d->pipe_ui_mask, NULL);
 			if (d->pl_luma) d->destroy_pl(device, d->pl_luma, NULL);
 			if (d->pl_flow) d->destroy_pl(device, d->pl_flow, NULL);
 			if (d->pl_smooth) d->destroy_pl(device, d->pl_smooth, NULL);
 			if (d->pl_warp) d->destroy_pl(device, d->pl_warp, NULL);
 			if (d->pl_rgb_down) d->destroy_pl(device, d->pl_rgb_down, NULL);
 			if (d->pl_warp_rife) d->destroy_pl(device, d->pl_warp_rife, NULL);
+			if (d->pl_ui_mask) d->destroy_pl(device, d->pl_ui_mask, NULL);
 			if (d->dsl_luma) d->destroy_dsl(device, d->dsl_luma, NULL);
 			if (d->dsl_flow) d->destroy_dsl(device, d->dsl_flow, NULL);
 			if (d->dsl_smooth) d->destroy_dsl(device, d->dsl_smooth, NULL);
 			if (d->dsl_warp) d->destroy_dsl(device, d->dsl_warp, NULL);
 			if (d->dsl_rgb_down) d->destroy_dsl(device, d->dsl_rgb_down, NULL);
 			if (d->dsl_warp_rife) d->destroy_dsl(device, d->dsl_warp_rife, NULL);
+			if (d->dsl_ui_mask) d->destroy_dsl(device, d->dsl_ui_mask, NULL);
 			if (d->sampler) d->destroy_sampler(device, d->sampler, NULL);
 		}
 		next_d = d->next_destroy;

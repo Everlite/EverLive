@@ -6,6 +6,7 @@ layout(set = 0, binding = 1) uniform sampler2D uCurrFrame;
 layout(set = 0, binding = 2) uniform sampler2D uFlowTex;
 layout(set = 0, binding = 3) uniform sampler2D uMaskTex;
 layout(set = 0, binding = 4, rgba8) writeonly uniform image2D uOutFrame;
+layout(set = 0, binding = 5) uniform sampler2D uUiMask;
 
 layout(push_constant) uniform Push {
     uint outW;
@@ -13,8 +14,8 @@ layout(push_constant) uniform Push {
     float alpha;
     uint isBgra;
     uint flags;
-    uint pad0;
-    uint pad1;
+    uint rifeW;
+    uint rifeH;
     uint pad2;
     vec4 boxes[4];
 } pc;
@@ -48,10 +49,35 @@ void main() {
     vec4 prevC = texture(uPrevFrame, uv);
     vec4 currC = texture(uCurrFrame, uv);
 
-    vec4 f = texture(uFlowTex, uv);
+    // Joint-Bilateral Edge-Aware Flow & Mask Upsample:
+    // Snap coarse RIFE flow boundaries cleanly onto full-res image edges.
+    vec4 f0 = texture(uFlowTex, uv);
+    float m0 = texture(uMaskTex, uv).r;
+    vec4 f = f0;
+    float mask = m0;
+    if (pc.rifeW > 0u && pc.rifeH > 0u) {
+        vec2 fpx = 1.0 / vec2(float(pc.rifeW), float(pc.rifeH));
+        vec2 offs[4] = vec2[4](vec2(fpx.x, 0.0), vec2(-fpx.x, 0.0), vec2(0.0, fpx.y), vec2(0.0, -fpx.y));
+        vec4 fSum = f0;
+        float mSum = m0;
+        float wSum = 1.0;
+        for (int i = 0; i < 4; i++) {
+            vec2 nuv = clamp(uv + offs[i], vec2(0.0), vec2(1.0));
+            float ep = length(texture(uPrevFrame, nuv).rgb - prevC.rgb);
+            float ec = length(texture(uCurrFrame, nuv).rgb - currC.rgb);
+            float edge = min(ep, ec);
+            float w = 0.65 * exp(-edge * edge * 55.0);
+            fSum += texture(uFlowTex, nuv) * w;
+            mSum += texture(uMaskTex, nuv).r * w;
+            wSum += w;
+        }
+        f = fSum / wSum;
+        mask = mSum / wSum;
+    }
     vec2 flow01 = f.xy; // midpoint -> prev
     vec2 flow10 = f.zw; // midpoint -> curr
-    float mask = clamp(texture(uMaskTex, uv).r, 0.0, 1.0);
+    mask = clamp(mask, 0.0, 1.0);
+    float uiMask = texture(uUiMask, uv).r;
 
     // Static HUD / stationary background / protected region guard: keep crisp text and UI unwarped.
     float flowMag = max(length(flow01 * res), length(flow10 * res));
@@ -86,13 +112,17 @@ void main() {
     vec3 nMax = max(max(wPrev.rgb, wCurr.rgb), max(max(pN1, pN2), max(cN1, cN2))) + vec3(0.015);
     warped.rgb = clamp(warped.rgb, nMin, nMax);
 
-    // Static HUD/UI protection over scrolling camera (tuned for dark-scene UI too):
-    // If the unwarped pixel is nearly identical between prev and curr (diffStatic small),
-    // but the background flow pulled a different color into wPrev/wCurr, preserve the static UI!
+    // Multi-frame persistent UI protection + scrolling-camera HUD guard:
+    // uiMask builds confidence over multiple frames of stationary pixels and decays rapidly on motion,
+    // so slow walking never triggers false HUD blending while static minimaps/action-bars stay crisp.
     float warpDisplace = max(length(wPrev.rgb - currC.rgb), length(wCurr.rgb - prevC.rgb));
-    float hudWeight = (1.0 - smoothstep(0.012, 0.032, diffStatic))
-                    * smoothstep(0.035, 0.10, warpDisplace)
-                    * smoothstep(1.2, 2.5, flowMag);
+    float instHud = (1.0 - smoothstep(0.012, 0.032, diffStatic))
+                  * smoothstep(0.035, 0.10, warpDisplace)
+                  * smoothstep(1.2, 2.5, flowMag);
+    float multiHud = smoothstep(0.55, 0.90, uiMask)
+                   * (1.0 - smoothstep(0.015, 0.035, diffStatic))
+                   * smoothstep(0.6, 1.8, flowMag);
+    float hudWeight = max(instHud, multiHud);
 
     vec4 staticBlend = mix(prevC, currC, pc.alpha);
     vec4 finalC = mix(warped, staticBlend, hudWeight);

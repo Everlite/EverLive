@@ -1,0 +1,45 @@
+#version 450
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uPrevFrame;
+layout(set = 0, binding = 1) uniform sampler2D uCurrFrame;
+layout(set = 0, binding = 2) uniform sampler2D uPrevUiMask;
+layout(set = 0, binding = 3, r8) writeonly uniform image2D uOutUiMask;
+
+layout(push_constant) uniform Push {
+    uint dstW;
+    uint dstH;
+    uint resetMask;
+} pc;
+
+void main() {
+    uint x = gl_GlobalInvocationID.x;
+    uint y = gl_GlobalInvocationID.y;
+    if (x >= pc.dstW || y >= pc.dstH) {
+        return;
+    }
+
+    vec2 px = 1.0 / vec2(float(pc.dstW), float(pc.dstH));
+    vec2 uv = (vec2(x, y) + 0.5) * px;
+
+    vec3 p = texture(uPrevFrame, uv).rgb;
+    vec3 c = texture(uCurrFrame, uv).rgb;
+    float d = length(p - c);
+
+    // 4-tap neighborhood check catches thin 1px HUD text/borders
+    float dL = length(texture(uPrevFrame, uv - vec2(px.x, 0.0)).rgb - texture(uCurrFrame, uv - vec2(px.x, 0.0)).rgb);
+    float dR = length(texture(uPrevFrame, uv + vec2(px.x, 0.0)).rgb - texture(uCurrFrame, uv + vec2(px.x, 0.0)).rgb);
+    float dU = length(texture(uPrevFrame, uv - vec2(0.0, px.y)).rgb - texture(uCurrFrame, uv - vec2(0.0, px.y)).rgb);
+    float dD = length(texture(uPrevFrame, uv + vec2(0.0, px.y)).rgb - texture(uCurrFrame, uv + vec2(0.0, px.y)).rgb);
+    float dMax = max(d, max(max(dL, dR), max(dU, dD)));
+
+    float prevConf = (pc.resetMask != 0u) ? 0.0 : texture(uPrevUiMask, uv).r;
+    float nextConf;
+    if (dMax < 0.018) {
+        nextConf = min(1.0, prevConf + 0.14);
+    } else {
+        nextConf = max(0.0, prevConf - 0.38);
+    }
+
+    imageStore(uOutUiMask, ivec2(x, y), vec4(nextConf, 0.0, 0.0, 1.0));
+}

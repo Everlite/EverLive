@@ -21,6 +21,7 @@ Module.symvers
 
 # Lokaler RE-Ordner — niemals auf GitHub
 do not push do github/
+losslessrea/
 
 # Ghidra/Reverse-Engineering Dateien (sensibel / lokal)
 AVXGC573_Register_Function_Analysis.md
