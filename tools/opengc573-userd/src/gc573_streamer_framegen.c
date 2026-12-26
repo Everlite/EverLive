@@ -212,10 +212,15 @@ int framegen_create_window(SDL_Window **window, Uint32 flags)
 
 void framegen_set_source_hz(uint32_t hz_x100)
 {
+	unsigned int prev = g_fg_source_hz_x100;
 	g_fg_source_hz_x100 = hz_x100;
+	gc573_fg_update_native_source_hz((double)hz_x100 / 100.0);
 	pthread_mutex_lock(&g_framegen_lock);
 	if (g_framegen)
 		gc573_framegen_set_source_hz(g_framegen, hz_x100);
+	if (g_fg_config.native_backend && g_fg_config.mode != GC573_FG_OFF &&
+	    ((prev > 9000) != (hz_x100 > 9000)))
+		g_present_rebuild = true;
 	pthread_mutex_unlock(&g_framegen_lock);
 }
 
@@ -247,9 +252,14 @@ void framegen_maybe_rebuild_presentation(SDL_Window **window,
 			pr_warn("Presentation rebuild failed; continuing headless");
 			g_headless = true;
 		} else {
+			bool is_native = false;
+			pthread_mutex_lock(&g_framegen_lock);
+			is_native = g_fg_config.native_backend;
+			pthread_mutex_unlock(&g_framegen_lock);
 			printf("[FRAMEGEN] Presentation: %s\n",
 			       g_present_driver == PRESENT_DRIVER_VULKAN ?
-			       "Vulkan (lsfg-vk)" : "OpenGL");
+			       (is_native ? "Vulkan (Native FG)" : "Vulkan (lsfg-vk)") :
+			       "OpenGL");
 		}
 		fflush(stdout);
 	}

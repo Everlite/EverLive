@@ -198,6 +198,14 @@ FRAMEGEN_BACKEND_OPTIONS = [
     ("EverLive Native (Vulkan Compute, Experimental)", "native"),
 ]
 
+HUD_PROTECT_OPTIONS = [
+    ("Auto Heuristic", "auto"),
+    ("Crosshair Guard", "crosshair"),
+    ("Bottom Subtitles", "subtitles"),
+    ("4 Corner Zones", "corners"),
+    ("Crosshair + Corners", "all"),
+]
+
 # Older settings files / scripts used 60to120/30to60 or shader-pipeline names.
 # Map them onto the 2x/3x/4x multiplier + dedup flag.
 FRAMEGEN_ALIASES = {
@@ -248,6 +256,7 @@ DEFAULT_SETTINGS = {
     "hdr_exposure": 0.0,
     "scale_mode": "fit",
     "audio_channels": "auto",
+    "fg_hud_preset": "auto",
     "framegen_mode": "off",
     "fg_multiplier": 2,
     "fg_backend": "lsfg",

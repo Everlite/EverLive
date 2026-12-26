@@ -378,6 +378,12 @@ class _GameStreamerLaunchMixin:
             cmd = [stdbuf, "-oL", "-eL"] + cmd
 
         env = os.environ.copy()
+        if str(fg_backend).lower() == "native":
+            saved = load_settings()
+            hud_map = {"auto": "0", "crosshair": "1", "subtitles": "2", "corners": "3", "all": "4"}
+            env["EVERLIVE_FG_HUD_PRESET"] = hud_map.get(
+                str(saved.get("fg_hud_preset", "auto")), "0"
+            )
         if embed_wid > 0:
             env["EVERLIVE_PARENT_WINID"] = str(embed_wid)
             env["SDL_VIDEODRIVER"] = "x11"

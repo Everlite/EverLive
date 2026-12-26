@@ -54,6 +54,7 @@ from viewer_settings import (
     HAS_QT,
     HEADER_COMPACT_WIDTH,
     HUB_SHORTCUTS,
+    HUD_PROTECT_OPTIONS,
     HWSUHD_PCI_IDS,
     HWSUHD_SUBSYSTEM_ID,
     IconButton,
@@ -431,6 +432,10 @@ if HAS_QT:
             self._build_ui_header_and_stage(ui_ctx)
             self._build_ui_telemetry_and_video(ui_ctx)
             self._build_ui_capture_obs_advanced(ui_ctx)
+            for _cls in (QComboBox, QSlider):
+                for _w in self.findChildren(_cls):
+                    _w.setFocusPolicy(Qt.StrongFocus)
+                    _w.installEventFilter(self)
             if hasattr(self, "lbl_vdev"):
                 self.bottom_box.setToolTip(self.lbl_vdev.text())
             self.root_layout.addWidget(self.bottom_box, 0)
@@ -582,6 +587,9 @@ if HAS_QT:
                             save_settings({"framegen_mode": ui_key})
 
         def eventFilter(self, obj, event):
+            if event.type() == QEvent.Type.Wheel and isinstance(obj, (QComboBox, QSlider)):
+                event.ignore()
+                return True
             if obj is getattr(self, "video_host", None):
                 if event.type() in (QEvent.Type.Resize, QEvent.Type.Move):
                     self._position_pip()

@@ -414,12 +414,19 @@ class IpcLifecycleMixin:
         straight back to the streamer.
         """
         gain = audio.get("gain")
-        if isinstance(gain, (int, float)) and not self.slider_vol.isSliderDown():
+        if (
+            isinstance(gain, (int, float))
+            and not self.slider_vol.isSliderDown()
+            and getattr(self, "_pending_ipc_vol", None) is None
+        ):
             pct = max(0, min(150, int(round(float(gain) * 100))))
             if pct != self.slider_vol.value():
                 self.slider_vol.blockSignals(True)
                 self.slider_vol.setValue(pct)
                 self.slider_vol.blockSignals(False)
+                vol_norm = pct / 100.0
+                self.saved_cfg["volume"] = vol_norm
+                self._schedule_settings_save({"volume": vol_norm})
             self.lbl_vol.setText(f"{pct}%")
 
         muted = bool(audio.get("muted"))

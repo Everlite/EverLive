@@ -725,7 +725,9 @@ void embed_window_sync_size(SDL_Window *window)
 	memset(&attr, 0, sizeof(attr));
 	if (XGetWindowAttributes(dpy, parent_xwin, &attr) &&
 	    attr.width > 1 && attr.height > 1 &&
-	    (attr.width != g_embed_last_w || attr.height != g_embed_last_h)) {
+	    (g_embed_last_w == 0 || g_embed_last_h == 0 ||
+	     abs(attr.width - g_embed_last_w) > 1 ||
+	     abs(attr.height - g_embed_last_h) > 1)) {
 		g_embed_last_w = attr.width;
 		g_embed_last_h = attr.height;
 		XMoveResizeWindow(dpy, sdl_xwin, 0, 0,
@@ -1065,7 +1067,7 @@ void sdl_present_active_frame(SDL_Window *window, SDL_Renderer *renderer,
 			preview_release(ph);
 		}
 
-		if (texture && (*have_frame || g_vsync)) {
+		if (texture && (*have_frame || (g_vsync && !framegen_path_wanted()))) {
 			char audio_text[64];
 			const char *audio_desc =
 				audio_osd_text(audio, audio_text,

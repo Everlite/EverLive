@@ -531,6 +531,7 @@ void gc573_fg_probe_system(struct gc573_fg_probe *out)
 
 static bool fg_resolve_layer_lib(const char *soname, char *out, size_t out_len);
 static void fg_env_append_token(const char *env_name, const char *token);
+static void fg_env_remove_token(const char *env_name, const char *token);
 static void fg_write_json_escaped(FILE *f, const char *s);
 
 static bool fg_prepare_native_layer(const struct gc573_fg_config *cfg,
@@ -624,6 +625,7 @@ bool gc573_fg_apply_env(const struct gc573_fg_config *cfg,
 
 	unsetenv("EVERLIVE_FG_NATIVE");
 	setenv("DISABLE_EVERLIVE_FG_NATIVE", "1", 1);
+	fg_env_remove_token("VK_INSTANCE_LAYERS", "VK_LAYER_EVERLIVE_fg_native");
 
 	/* Re-probe: the user may have just installed lsfg-vk or the game. */
 	gc573_fg_probe_system(out);
@@ -749,6 +751,47 @@ static void fg_env_append_token(const char *env_name, const char *token)
 	free(joined);
 }
 
+static void fg_env_remove_token(const char *env_name, const char *token)
+{
+	const char *cur;
+	size_t tlen;
+
+	if (!env_name || !token || !*token)
+		return;
+	cur = getenv(env_name);
+	if (!cur || !*cur)
+		return;
+	tlen = strlen(token);
+
+	size_t clen = strlen(cur);
+	char *out = malloc(clen + 1);
+	if (!out)
+		return;
+	size_t olen = 0;
+	const char *p = cur;
+
+	while (*p) {
+		const char *sep = strchr(p, ':');
+		size_t flen = sep ? (size_t)(sep - p) : strlen(p);
+
+		if (!(flen == tlen && strncmp(p, token, tlen) == 0) && flen > 0) {
+			if (olen > 0)
+				out[olen++] = ':';
+			memcpy(out + olen, p, flen);
+			olen += flen;
+		}
+		if (!sep)
+			break;
+		p = sep + 1;
+	}
+	out[olen] = '\0';
+	if (olen > 0)
+		setenv(env_name, out, 1);
+	else
+		unsetenv(env_name);
+	free(out);
+}
+
 static bool fg_resolve_layer_lib(const char *soname, char *out, size_t out_len)
 {
 	char exe_path[PATH_MAX];
@@ -825,18 +868,77 @@ double gc573_fg_target_output_hz(const struct gc573_fg_config *cfg,
 	return base_hz * (double)gc573_fg_clamp_multiplier(cfg->multiplier);
 }
 
+static void *fg_native_sym(const char *name)
+{
+	static void *s_handle;
+
+	if (!s_handle) {
+		char exe_path[PATH_MAX];
+		char exe_dir[PATH_MAX] = "";
+		char cand[PATH_MAX];
+		ssize_t n = readlink("/proc/self/exe", exe_path, sizeof(exe_path) - 1);
+
+		if (n > 0) {
+			exe_path[n] = '\0';
+			char *slash = strrchr(exe_path, '/');
+			if (slash) {
+				*slash = '\0';
+				fg_copy(exe_dir, sizeof(exe_dir), exe_path);
+			}
+		}
+		const char *bases[] = {
+			exe_dir[0] ? exe_dir : NULL,
+			"/usr/local/lib",
+			"/usr/lib",
+		};
+		s_handle = dlopen("libeverlive-fg-native.so", RTLD_NOLOAD | RTLD_LAZY);
+		for (size_t i = 0; !s_handle && i < sizeof(bases) / sizeof(bases[0]); i++) {
+			if (!bases[i])
+				continue;
+			fg_path(cand, sizeof(cand), bases[i], "/libeverlive-fg-native.so", NULL);
+			s_handle = dlopen(cand, RTLD_NOLOAD | RTLD_LAZY);
+		}
+	}
+	return s_handle ? dlsym(s_handle, name) : dlsym(RTLD_DEFAULT, name);
+}
+
 void gc573_fg_update_native_config(const struct gc573_fg_config *cfg)
 {
 	if (!cfg || !cfg->native_backend)
 		return;
 	void (*set_cfg)(int, float, int) =
-		(void (*)(int, float, int))dlsym(RTLD_DEFAULT, "everlive_fg_native_set_config");
+		(void (*)(int, float, int))fg_native_sym("everlive_fg_native_set_config");
 	if (set_cfg) {
 		int mult = (cfg->mode == GC573_FG_OFF)
 				   ? 1
 				   : gc573_fg_clamp_multiplier(cfg->multiplier);
 		set_cfg(mult, cfg->flow_scale, cfg->perf_mode ? 1 : 0);
 	}
+}
+
+void gc573_fg_update_native_ext(int upscale_mode, float sharpness,
+				int hud_preset, int bypass, int freeze)
+{
+	void (*set_ext)(int, float, int, int, int) =
+		(void (*)(int, float, int, int, int))fg_native_sym("everlive_fg_native_set_ext");
+	if (set_ext)
+		set_ext(upscale_mode, sharpness, hud_preset, bypass, freeze);
+}
+
+void gc573_fg_update_native_source_hz(double source_hz)
+{
+	char buf[32];
+
+	if (source_hz > 0.0) {
+		snprintf(buf, sizeof(buf), "%.2f", source_hz);
+		setenv("EVERLIVE_FG_SOURCE_HZ", buf, 1);
+	} else {
+		unsetenv("EVERLIVE_FG_SOURCE_HZ");
+	}
+	void (*set_hz)(double) =
+		(void (*)(double))fg_native_sym("everlive_fg_native_set_source_hz");
+	if (set_hz)
+		set_hz(source_hz);
 }
 
 void gc573_fg_update_pacer_hz(double target_hz)
@@ -870,6 +972,10 @@ bool gc573_fg_prepare_pacer(const struct gc573_fg_config *cfg,
 	double target_hz = gc573_fg_target_output_hz(cfg, source_hz);
 	FILE *f;
 
+	if (cfg && cfg->native_backend) {
+		gc573_fg_update_pacer_hz(0.0);
+		return false;
+	}
 	gc573_fg_update_pacer_hz(target_hz);
 	if (target_hz <= 0.0)
 		return false;

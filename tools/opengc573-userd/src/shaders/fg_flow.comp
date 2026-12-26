@@ -13,14 +13,18 @@ layout(push_constant) uniform Push {
     uint perfMode;
 } pc;
 
-// Fast 5-tap cross SAD with bilinear filtering.
+// 9-tap 3x3 SAD with bilinear filtering to suppress single-pixel noise on slow pans & text.
 float fastCrossSad(vec2 uv0, vec2 uv1, vec2 texel) {
     float s = abs(texture(uPrevLuma, uv0).r - texture(uCurrLuma, uv1).r) * 2.0;
     s += abs(texture(uPrevLuma, uv0 + vec2(texel.x, 0.0)).r - texture(uCurrLuma, uv1 + vec2(texel.x, 0.0)).r);
     s += abs(texture(uPrevLuma, uv0 - vec2(texel.x, 0.0)).r - texture(uCurrLuma, uv1 - vec2(texel.x, 0.0)).r);
     s += abs(texture(uPrevLuma, uv0 + vec2(0.0, texel.y)).r - texture(uCurrLuma, uv1 + vec2(0.0, texel.y)).r);
     s += abs(texture(uPrevLuma, uv0 - vec2(0.0, texel.y)).r - texture(uCurrLuma, uv1 - vec2(0.0, texel.y)).r);
-    return s * (1.0 / 6.0);
+    s += abs(texture(uPrevLuma, uv0 + vec2(texel.x, texel.y)).r - texture(uCurrLuma, uv1 + vec2(texel.x, texel.y)).r) * 0.75;
+    s += abs(texture(uPrevLuma, uv0 + vec2(-texel.x, texel.y)).r - texture(uCurrLuma, uv1 + vec2(-texel.x, texel.y)).r) * 0.75;
+    s += abs(texture(uPrevLuma, uv0 + vec2(texel.x, -texel.y)).r - texture(uCurrLuma, uv1 + vec2(texel.x, -texel.y)).r) * 0.75;
+    s += abs(texture(uPrevLuma, uv0 + vec2(-texel.x, -texel.y)).r - texture(uCurrLuma, uv1 + vec2(-texel.x, -texel.y)).r) * 0.75;
+    return s * (1.0 / 9.0);
 }
 
 float evalSad(vec2 uv, vec2 mv, vec2 texel) {
@@ -91,15 +95,13 @@ void main() {
                 bestMv = mv;
             }
         }
-        if (pc.perfMode == 0u) {
-            center = bestMv;
-            for (int d = 0; d < 8; d++) {
-                vec2 mv = center + dirs8[d] * texel;
-                float s = evalSad(uv, mv, texel);
-                if (s < bestSad) {
-                    bestSad = s;
-                    bestMv = mv;
-                }
+        center = bestMv;
+        for (int d = 0; d < 8; d++) {
+            vec2 mv = center + dirs8[d] * texel;
+            float s = evalSad(uv, mv, texel);
+            if (s < bestSad) {
+                bestSad = s;
+                bestMv = mv;
             }
         }
     }

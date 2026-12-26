@@ -33,9 +33,6 @@ void main() {
         ) * 0.25;
     } else {
         vec3 c = texture(uSrc, uv).rgb;
-        if (pc.mode == 1u) {
-            c = c.bgr;
-        }
         luma = dot(c, vec3(0.299, 0.587, 0.114));
     }
 

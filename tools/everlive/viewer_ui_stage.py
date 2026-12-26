@@ -12,6 +12,7 @@ from viewer_settings import (
     ElidingLabel,
     FRAMEGEN_BACKEND_OPTIONS,
     FRAMEGEN_OPTIONS,
+    HUD_PROTECT_OPTIONS,
     IconButton,
     MODEL_NAMES,
     QAbstractSpinBox,
@@ -1344,6 +1345,34 @@ class UiStageMixin:
         )
         self.chk_fg_ll.toggled.connect(self.on_fg_low_latency_toggled)
         grid_fg.addWidget(_toggle(self.chk_fg_ll), 5, 0, 1, 2)
+
+        self.lbl_fg_hz_warn = QLabel("")
+        self.lbl_fg_hz_warn.setWordWrap(True)
+        self.lbl_fg_hz_warn.setStyleSheet(
+            f"color: {ui_theme.WARN}; font-size: 11px; font-weight: 600;"
+        )
+        self.lbl_fg_hz_warn.setVisible(False)
+        grid_fg.addWidget(self.lbl_fg_hz_warn, 6, 0, 1, 2)
+
+        self.combo_fg_hud = _shrinkable(QComboBox())
+        for text, key in HUD_PROTECT_OPTIONS:
+            self.combo_fg_hud.addItem(text, key)
+        hud_idx = self.combo_fg_hud.findData(self.saved_cfg.get("fg_hud_preset", "auto"))
+        if hud_idx >= 0:
+            self.combo_fg_hud.setCurrentIndex(hud_idx)
+        self.combo_fg_hud.currentIndexChanged.connect(self.on_fg_hud_preset_changed)
+        grid_fg.addWidget(
+            _stacked_field(
+                "HUD Protection (Native)",
+                self.combo_fg_hud,
+                "Extra pinned static regions in RIFE/warp shaders (crosshair, subtitles, or 4 corners).",
+            ),
+            9,
+            0,
+            1,
+            2,
+        )
+
         self._sync_fg_backend_controls()
 
         self._refresh_idle_fg_status()

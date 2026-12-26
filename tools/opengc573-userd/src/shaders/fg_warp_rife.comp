@@ -12,7 +12,27 @@ layout(push_constant) uniform Push {
     uint outH;
     float alpha;
     uint isBgra;
+    uint flags;
+    uint pad0;
+    uint pad1;
+    uint pad2;
+    vec4 boxes[4];
 } pc;
+
+bool isProtected(vec2 uv, vec2 res, float diffStatic) {
+    if ((pc.flags & 1u) != 0u && length((uv - vec2(0.5)) * res) < 14.0 && diffStatic < 0.14) {
+        return true;
+    }
+    if ((pc.flags & 2u) != 0u) {
+        for (int i = 0; i < 4; i++) {
+            vec4 b = pc.boxes[i];
+            if (b.z > b.x && b.w > b.y && uv.x >= b.x && uv.x <= b.z && uv.y >= b.y && uv.y <= b.w) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
 
 void main() {
     uint x = gl_GlobalInvocationID.x;
@@ -22,20 +42,21 @@ void main() {
     }
 
     vec2 res = vec2(float(pc.outW), float(pc.outH));
-    vec2 uv = (vec2(x, y) + 0.5) / res;
+    vec2 px = 1.0 / res;
+    vec2 uv = (vec2(x, y) + 0.5) * px;
+
+    vec4 prevC = texture(uPrevFrame, uv);
+    vec4 currC = texture(uCurrFrame, uv);
 
     vec4 f = texture(uFlowTex, uv);
     vec2 flow01 = f.xy; // midpoint -> prev
     vec2 flow10 = f.zw; // midpoint -> curr
     float mask = clamp(texture(uMaskTex, uv).r, 0.0, 1.0);
 
-    vec4 prevC = texture(uPrevFrame, uv);
-    vec4 currC = texture(uCurrFrame, uv);
-
-    // Static HUD / stationary background guard: keep crisp text and UI unwarped.
+    // Static HUD / stationary background / protected region guard: keep crisp text and UI unwarped.
     float flowMag = max(length(flow01 * res), length(flow10 * res));
     float diffStatic = length(prevC.rgb - currC.rgb);
-    if (flowMag < 0.35 && diffStatic < 0.02) {
+    if ((flowMag < 0.15 && diffStatic < 0.012) || isProtected(uv, res, diffStatic)) {
         vec4 c = mix(prevC, currC, pc.alpha);
         c.a = 1.0;
         if (pc.isBgra != 0u) c = c.bgra;
@@ -50,23 +71,34 @@ void main() {
     vec4 wCurr = texture(uCurrFrame, uvCurr);
 
     // Combine RIFE's learned occlusion mask with temporal distance alpha.
-    float occStrength = abs(mask - 0.5) * 2.0;
+    // Attenuate mask influence when alpha != 0.5 (4x) where flow is extrapolated by 1.5x.
+    float midConf = 1.0 - abs(pc.alpha - 0.5) * 0.6;
+    float occStrength = abs(mask - 0.5) * 2.0 * midConf;
     float wP = clamp(mix(1.0 - pc.alpha, mask, occStrength), 0.0, 1.0);
     vec4 warped = mix(wCurr, wPrev, wP);
 
-    // Static HUD/UI protection over scrolling camera:
+    // Local neighborhood anti-ringing clamp (suppresses speckle/edge noise on thin lines & text)
+    vec3 pN1 = texture(uPrevFrame, clamp(uvPrev + vec2(px.x, 0.0), vec2(0.0), vec2(1.0))).rgb;
+    vec3 pN2 = texture(uPrevFrame, clamp(uvPrev - vec2(px.x, 0.0), vec2(0.0), vec2(1.0))).rgb;
+    vec3 cN1 = texture(uCurrFrame, clamp(uvCurr + vec2(0.0, px.y), vec2(0.0), vec2(1.0))).rgb;
+    vec3 cN2 = texture(uCurrFrame, clamp(uvCurr - vec2(0.0, px.y), vec2(0.0), vec2(1.0))).rgb;
+    vec3 nMin = min(min(wPrev.rgb, wCurr.rgb), min(min(pN1, pN2), min(cN1, cN2))) - vec3(0.015);
+    vec3 nMax = max(max(wPrev.rgb, wCurr.rgb), max(max(pN1, pN2), max(cN1, cN2))) + vec3(0.015);
+    warped.rgb = clamp(warped.rgb, nMin, nMax);
+
+    // Static HUD/UI protection over scrolling camera (tuned for dark-scene UI too):
     // If the unwarped pixel is nearly identical between prev and curr (diffStatic small),
     // but the background flow pulled a different color into wPrev/wCurr, preserve the static UI!
     float warpDisplace = max(length(wPrev.rgb - currC.rgb), length(wCurr.rgb - prevC.rgb));
-    float hudWeight = (1.0 - smoothstep(0.018, 0.055, diffStatic))
-                    * smoothstep(0.025, 0.085, warpDisplace)
-                    * smoothstep(0.4, 1.4, flowMag);
+    float hudWeight = (1.0 - smoothstep(0.012, 0.032, diffStatic))
+                    * smoothstep(0.035, 0.10, warpDisplace)
+                    * smoothstep(1.2, 2.5, flowMag);
 
     vec4 staticBlend = mix(prevC, currC, pc.alpha);
     vec4 finalC = mix(warped, staticBlend, hudWeight);
 
-    // Hard scene-cut protection: avoid double-exposure when both sides disagree strongly.
-    if (length(wPrev.rgb - wCurr.rgb) > 0.65 && occStrength < 0.25 && hudWeight < 0.5) {
+    // True hard scene-cut protection only (never fire on normal camera pans).
+    if (length(wPrev.rgb - wCurr.rgb) > 0.72 && occStrength < 0.20 && hudWeight < 0.5) {
         finalC = (pc.alpha < 0.5) ? prevC : currC;
     }
 

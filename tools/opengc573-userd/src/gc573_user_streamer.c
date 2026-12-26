@@ -1046,6 +1046,17 @@ int main(int argc, char *argv[])
 					printf("[OSD] Help overlay: %s\n",
 					       g_help_overlay ? "on" : "off");
 					fflush(stdout);
+				} else if (event.key.keysym.sym == SDLK_v &&
+					   !event.key.repeat) {
+					gc573_fg_update_native_ext(-1, -1.0f, -1, 1, -1);
+					toast_trigger("A/B Bypass: Original");
+				} else if (event.key.keysym.sym == SDLK_b &&
+					   !event.key.repeat) {
+					static int s_fg_freeze;
+
+					s_fg_freeze = !s_fg_freeze;
+					gc573_fg_update_native_ext(-1, -1.0f, -1, -1, s_fg_freeze);
+					toast_trigger(s_fg_freeze ? "Frame Frozen" : "Frame Live");
 				} else if (event.key.keysym.sym == SDLK_m) {
 					audio_hotkey_toggle_mute(window);
 				} else if (event.key.keysym.sym == SDLK_UP ||
@@ -1057,10 +1068,14 @@ int main(int argc, char *argv[])
 					   event.key.keysym.sym == SDLK_KP_MINUS) {
 					audio_hotkey_set_gain(-0.05f, window);
 				}
-			} else if (event.type == SDL_KEYUP && g_parent_winid != 0) {
+			} else if (event.type == SDL_KEYUP) {
+				if (event.key.keysym.sym == SDLK_v)
+					gc573_fg_update_native_ext(-1, -1.0f, -1, 0, -1);
+				if (g_parent_winid != 0) {
 #if defined(SDL_VIDEO_DRIVER_X11)
-				embed_forward_key(window, &event, NoSymbol);
+					embed_forward_key(window, &event, NoSymbol);
 #endif
+				}
 			}
 		}
 		quicknav_tick();

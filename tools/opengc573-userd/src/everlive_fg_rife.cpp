@@ -24,6 +24,12 @@ int g_gpu_refs = 0;
 
 static inline uint16_t float_to_f16(float f)
 {
+#if defined(__FLT16_MAX__)
+	_Float16 h = (_Float16)f;
+	uint16_t u;
+	std::memcpy(&u, &h, sizeof(u));
+	return u;
+#else
 	uint32_t x;
 	std::memcpy(&x, &f, sizeof(x));
 	uint32_t sign = (x >> 16) & 0x8000U;
@@ -38,6 +44,7 @@ static inline uint16_t float_to_f16(float f)
 	if (exp >= 31)
 		return (uint16_t)(sign | 0x7C00U);
 	return (uint16_t)(sign | ((uint32_t)exp << 10) | mant);
+#endif
 }
 
 static bool file_exists(const std::string& p)
@@ -52,12 +59,23 @@ static bool file_exists(const std::string& p)
 static std::string find_model_dir(const char* override_dir)
 {
 	std::vector<std::string> candidates;
-	if (override_dir && *override_dir)
-		candidates.emplace_back(override_dir);
+	if (override_dir && *override_dir) {
+		if (std::strcmp(override_dir, "rife-lite") == 0) {
+			candidates.emplace_back("/usr/local/share/everlive/models/rife-lite");
+			candidates.emplace_back("/usr/share/everlive/models/rife-lite");
+			candidates.emplace_back("tools/opengc573-userd/models/rife-lite");
+		} else {
+			candidates.emplace_back(override_dir);
+		}
+	}
 	if (const char* env = std::getenv("EVERLIVE_FG_RIFE_MODEL_DIR")) {
 		if (*env)
 			candidates.emplace_back(env);
 	}
+	candidates.emplace_back("/usr/local/share/everlive/models/rife-v4.25-lite");
+	candidates.emplace_back("/usr/share/everlive/models/rife-v4.25-lite");
+	candidates.emplace_back("tools/opengc573-userd/models/rife-v4.25-lite");
+	candidates.emplace_back("models/rife-v4.25-lite");
 	candidates.emplace_back("/usr/local/share/everlive/models/rife-v4.6");
 	candidates.emplace_back("/usr/share/everlive/models/rife-v4.6");
 	candidates.emplace_back("tools/opengc573-userd/models/rife-v4.6");
@@ -80,6 +98,7 @@ struct fg_rife_ctx {
 	uint32_t cached_w = 0;
 	uint32_t cached_h = 0;
 	ncnn::VkMat timestep_gpu;
+	bool try_out5 = true;
 };
 
 extern "C" {
@@ -97,7 +116,10 @@ struct fg_rife_ctx *everlive_fg_rife_create(const char *model_dir)
 	std::string prev_fg = std::getenv("EVERLIVE_FG_NATIVE") ? std::getenv("EVERLIVE_FG_NATIVE") : "";
 	bool had_fg = (std::getenv("EVERLIVE_FG_NATIVE") != nullptr);
 
-	setenv("VK_LOADER_LAYERS_DISABLE", "~all~", 1);
+	std::string disable_val = had_disable && !prev_disable.empty()
+		? (prev_disable + ",VK_LAYER_EVERLIVE_fg_native")
+		: std::string("VK_LAYER_EVERLIVE_fg_native");
+	setenv("VK_LOADER_LAYERS_DISABLE", disable_val.c_str(), 1);
 	unsetenv("EVERLIVE_FG_NATIVE");
 
 	{
@@ -108,7 +130,14 @@ struct fg_rife_ctx *everlive_fg_rife_create(const char *model_dir)
 	}
 
 	int gpu_count = ncnn::get_gpu_count();
-	ncnn::VulkanDevice* vkdev = (gpu_count > 0) ? ncnn::get_gpu_device(0) : nullptr;
+	int chosen_gpu = 0;
+	for (int i = 0; i < gpu_count; ++i) {
+		if (ncnn::get_gpu_info(i).type() == 0) {
+			chosen_gpu = i;
+			break;
+		}
+	}
+	ncnn::VulkanDevice* vkdev = (gpu_count > 0) ? ncnn::get_gpu_device(chosen_gpu) : nullptr;
 
 	if (had_disable)
 		setenv("VK_LOADER_LAYERS_DISABLE", prev_disable.c_str(), 1);
@@ -169,23 +198,20 @@ void everlive_fg_rife_destroy(struct fg_rife_ctx *ctx)
 }
 
 bool everlive_fg_rife_run(struct fg_rife_ctx *ctx,
-			  const uint8_t *prev_rgba,
-			  const uint8_t *curr_rgba,
+			  const float *prev_rgb_f32,
+			  const float *curr_rgb_f32,
 			  uint32_t w, uint32_t h,
 			  uint16_t *out_flow_rgba16f,
 			  uint16_t *out_mask_r16f)
 {
-	if (!ctx || !prev_rgba || !curr_rgba || !out_flow_rgba16f || !out_mask_r16f || w == 0 || h == 0)
+	if (!ctx || !prev_rgb_f32 || !curr_rgb_f32 || !out_flow_rgba16f || !out_mask_r16f || w == 0 || h == 0)
 		return false;
 
 	const int iw = (int)w;
 	const int ih = (int)h;
-	const float norm[3] = { 1.0f / 255.0f, 1.0f / 255.0f, 1.0f / 255.0f };
 
-	ncnn::Mat in0 = ncnn::Mat::from_pixels(prev_rgba, ncnn::Mat::PIXEL_RGBA2RGB, iw, ih);
-	ncnn::Mat in1 = ncnn::Mat::from_pixels(curr_rgba, ncnn::Mat::PIXEL_RGBA2RGB, iw, ih);
-	in0.substract_mean_normalize(nullptr, norm);
-	in1.substract_mean_normalize(nullptr, norm);
+	ncnn::Mat in0(iw, ih, 3, const_cast<float*>(prev_rgb_f32));
+	ncnn::Mat in1(iw, ih, 3, const_cast<float*>(curr_rgb_f32));
 
 	ncnn::Option opt = ctx->net.opt;
 	opt.blob_vkallocator = ctx->blob_alloc;
@@ -211,9 +237,19 @@ bool everlive_fg_rife_run(struct fg_rife_ctx *ctx,
 	ex.input("in1", in1);
 	ex.input("in2", ctx->timestep_gpu);
 
-	ncnn::Mat flow_cpu, mask_cpu;
-	if (ex.extract("327", flow_cpu) != 0 || ex.extract("332", mask_cpu) != 0)
-		return false;
+	ncnn::Mat out5, flow_cpu, mask_cpu;
+	if (ctx->try_out5) {
+		if (ex.extract("out5", out5) == 0 && out5.c >= 5) {
+			flow_cpu = out5.channel_range(0, 4);
+			mask_cpu = out5.channel_range(4, 1);
+		} else {
+			ctx->try_out5 = false;
+		}
+	}
+	if (!ctx->try_out5) {
+		if (ex.extract("327", flow_cpu) != 0 || ex.extract("332", mask_cpu) != 0)
+			return false;
+	}
 
 	const size_t npix = (size_t)w * (size_t)h;
 	const float inv_w = 1.0f / (float)w;
@@ -242,8 +278,8 @@ extern "C" {
 struct fg_rife_ctx *everlive_fg_rife_create(const char * /*model_dir*/) { return nullptr; }
 void everlive_fg_rife_destroy(struct fg_rife_ctx * /*ctx*/) {}
 bool everlive_fg_rife_run(struct fg_rife_ctx * /*ctx*/,
-			  const uint8_t * /*prev_rgba*/,
-			  const uint8_t * /*curr_rgba*/,
+			  const float * /*prev_rgb_f32*/,
+			  const float * /*curr_rgb_f32*/,
 			  uint32_t /*w*/, uint32_t /*h*/,
 			  uint16_t * /*out_flow_rgba16f*/,
 			  uint16_t * /*out_mask_r16f*/) { return false; }

@@ -20,6 +20,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <time.h>
 
 #include "shaders/fg_luma_down.spv.h"
 #include "shaders/fg_flow.spv.h"
@@ -651,6 +653,97 @@ static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static int g_cfg_mult = 2;
 static float g_cfg_flow_scale = 0.65f;
 static int g_cfg_perf = 0;
+static int g_cfg_hud_preset = 0;   /* 0=off, 1=crosshair, 2=subtitles, 3=corners, 4=crosshair+corners */
+static int g_cfg_bypass = 0;       /* 1 = hold-to-compare raw original */
+static int g_cfg_freeze = 0;       /* 1 = freeze current frame */
+static double g_cfg_source_hz = 0.0;
+
+static bool native_layer_disabled(void)
+{
+	const char *dis = getenv("DISABLE_EVERLIVE_FG_NATIVE");
+	if (dis && *dis && strcmp(dis, "0") != 0)
+		return true;
+	const char *en = getenv("EVERLIVE_FG_NATIVE");
+	return !en || strcmp(en, "1") != 0;
+}
+
+struct fg_warp_push {
+	uint32_t outW;
+	uint32_t outH;
+	float alpha;
+	uint32_t isBgra;
+	uint32_t flags;
+	uint32_t pad[3];
+	float boxes[4][4];
+};
+
+static double fg_now_ms(void)
+{
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (double)ts.tv_sec * 1000.0 + (double)ts.tv_nsec * 1e-6;
+}
+
+static void poll_live_ext_config(void)
+{
+	static double s_last_check_ms;
+	static time_t s_last_mtime;
+	double now = fg_now_ms();
+	if (now - s_last_check_ms < 250.0)
+		return;
+	s_last_check_ms = now;
+
+	const char *home = getenv("HOME");
+	if (!home || !*home)
+		return;
+	char path[512];
+	snprintf(path, sizeof(path), "%s/.config/everlive/native_fg_live.cfg", home);
+	struct stat st;
+	if (stat(path, &st) != 0 || st.st_mtime == s_last_mtime)
+		return;
+	s_last_mtime = st.st_mtime;
+
+	FILE *f = fopen(path, "r");
+	if (!f)
+		return;
+	int hud = -1;
+	char line[128];
+	while (fgets(line, sizeof(line), f)) {
+		int iv;
+		if (sscanf(line, "hud=%d", &iv) == 1)
+			hud = iv;
+	}
+	fclose(f);
+	pthread_mutex_lock(&g_lock);
+	if (hud >= 0 && hud <= 4)
+		g_cfg_hud_preset = hud;
+	pthread_mutex_unlock(&g_lock);
+}
+
+static void build_warp_push(struct fg_warp_push *pc, uint32_t w, uint32_t h,
+			    float alpha, bool is_bgra, int hud_preset)
+{
+	memset(pc, 0, sizeof(*pc));
+	pc->outW = w;
+	pc->outH = h;
+	pc->alpha = alpha;
+	pc->isBgra = is_bgra ? 1U : 0U;
+	if (hud_preset == 1 || hud_preset == 4)
+		pc->flags |= 1U; /* crosshair guard */
+	if (hud_preset == 2) {
+		pc->flags |= 2U;
+		/* Bottom subtitle band */
+		pc->boxes[0][0] = 0.12f; pc->boxes[0][1] = 0.78f;
+		pc->boxes[0][2] = 0.88f; pc->boxes[0][3] = 0.96f;
+	} else if (hud_preset == 3 || hud_preset == 4) {
+		pc->flags |= 2U;
+		/* 4 corner HUD zones (minimap, health, ammo, status) */
+		pc->boxes[0][0] = 0.01f; pc->boxes[0][1] = 0.01f; pc->boxes[0][2] = 0.24f; pc->boxes[0][3] = 0.24f;
+		pc->boxes[1][0] = 0.76f; pc->boxes[1][1] = 0.01f; pc->boxes[1][2] = 0.99f; pc->boxes[1][3] = 0.24f;
+		pc->boxes[2][0] = 0.01f; pc->boxes[2][1] = 0.76f; pc->boxes[2][2] = 0.26f; pc->boxes[2][3] = 0.99f;
+		pc->boxes[3][0] = 0.74f; pc->boxes[3][1] = 0.76f; pc->boxes[3][2] = 0.99f; pc->boxes[3][3] = 0.99f;
+	}
+}
 
 struct fg_tex {
 	VkImage img;
@@ -742,6 +835,7 @@ struct fg_dev {
 	/* Compute resources */
 	bool pipes_ready;
 	struct fg_rife_ctx *rife;
+	struct fg_rife_ctx *rife_lite;
 	VkSampler sampler;
 	VkDescriptorSetLayout dsl_luma;
 	VkDescriptorSetLayout dsl_flow;
@@ -775,6 +869,7 @@ struct fg_dev {
 	VkSemaphore sem_acq;
 	VkSemaphore sem_gen[FG_MAX_MULT];
 	VkFence fence_frame;
+	VkFence fence_slot[2];
 
 	/* Active swapchain state */
 	VkSwapchainKHR swapchain;
@@ -782,6 +877,7 @@ struct fg_dev {
 	uint32_t sw_h;
 	uint32_t sw_format;
 	bool is_bgra;
+	bool use_mailbox;
 	uint32_t sw_img_count;
 	VkImage sw_imgs[FG_MAX_SW_IMAGES];
 
@@ -803,6 +899,15 @@ struct fg_dev {
 	struct fg_tex out_tex;
 	int curr_slot;
 	bool have_prev;
+	double ema_rife_ms;
+	uint32_t rife_warmup;
+	uint32_t rife_slow_streak;
+	int auto_perf_step;
+	bool disabled;
+	pthread_mutex_t present_lock;
+	bool present_lock_init;
+	double last_present_ms;
+	double ema_in_ms;
 };
 
 static struct fg_inst g_insts[FG_MAX_ENTRIES];
@@ -818,9 +923,12 @@ static void read_env_config(void)
 	const char *m = getenv("EVERLIVE_FG_NATIVE_MULT");
 	const char *fs = getenv("EVERLIVE_FG_NATIVE_FLOW_SCALE");
 	const char *pf = getenv("EVERLIVE_FG_NATIVE_PERF");
+	const char *hp = getenv("EVERLIVE_FG_HUD_PRESET");
+	const char *bp = getenv("EVERLIVE_FG_BYPASS");
+	const char *shz = getenv("EVERLIVE_FG_SOURCE_HZ");
 	if (m && *m) {
 		int v = atoi(m);
-		if (v >= 2 && v <= 4)
+		if (v >= 1 && v <= 4)
 			g_cfg_mult = v;
 	}
 	if (fs && *fs) {
@@ -830,6 +938,18 @@ static void read_env_config(void)
 	}
 	if (pf && *pf)
 		g_cfg_perf = atoi(pf) ? 1 : 0;
+	if (hp && *hp) {
+		int v = atoi(hp);
+		if (v >= 0 && v <= 4)
+			g_cfg_hud_preset = v;
+	}
+	if (bp && *bp)
+		g_cfg_bypass = atoi(bp) ? 1 : 0;
+	if (shz && *shz) {
+		double hz = atof(shz);
+		if (hz >= 0.0 && hz <= 500.0)
+			g_cfg_source_hz = hz;
+	}
 }
 
 FG_EXPORT void everlive_fg_native_set_config(int mult, float flow_scale, int perf_mode)
@@ -840,6 +960,26 @@ FG_EXPORT void everlive_fg_native_set_config(int mult, float flow_scale, int per
 	if (flow_scale >= 0.25f && flow_scale <= 1.0f)
 		g_cfg_flow_scale = flow_scale;
 	g_cfg_perf = perf_mode ? 1 : 0;
+	pthread_mutex_unlock(&g_lock);
+}
+
+FG_EXPORT void everlive_fg_native_set_ext(int upscale_mode, float sharpness,
+					   int hud_preset, int bypass, int freeze)
+{
+	(void)upscale_mode;
+	(void)sharpness;
+	pthread_mutex_lock(&g_lock);
+	if (hud_preset >= 0 && hud_preset <= 4)
+		g_cfg_hud_preset = hud_preset;
+	g_cfg_bypass = bypass ? 1 : 0;
+	g_cfg_freeze = freeze ? 1 : 0;
+	pthread_mutex_unlock(&g_lock);
+}
+
+FG_EXPORT void everlive_fg_native_set_source_hz(double source_hz)
+{
+	pthread_mutex_lock(&g_lock);
+	g_cfg_source_hz = (source_hz >= 0.0 && source_hz <= 500.0) ? source_hz : 0.0;
 	pthread_mutex_unlock(&g_lock);
 }
 
@@ -874,7 +1014,7 @@ static uint32_t find_mem_type(struct fg_dev *d, uint32_t type_bits, uint32_t pro
 			return i;
 		}
 	}
-	return 0;
+	return UINT32_MAX;
 }
 
 static bool create_tex(struct fg_dev *d, struct fg_tex *t,
@@ -898,11 +1038,14 @@ static bool create_tex(struct fg_dev *d, struct fg_tex *t,
 
 	VkMemoryRequirements req;
 	d->get_img_mem_req(d->device, t->img, &req);
+	uint32_t mt = find_mem_type(d, req.memoryTypeBits,
+				    VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
+	if (mt == UINT32_MAX)
+		return false;
 	VkMemoryAllocateInfo mai = {
 		.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
 		.allocationSize = req.size,
-		.memoryTypeIndex = find_mem_type(d, req.memoryTypeBits,
-						 VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT),
+		.memoryTypeIndex = mt,
 	};
 	if (d->alloc_mem(d->device, &mai, NULL, &t->mem) != VK_SUCCESS)
 		return false;
@@ -1111,7 +1254,7 @@ static bool init_compute_pipelines(struct fg_dev *d)
 	VkPushConstantRange pc_luma = { VK_SHADER_STAGE_COMPUTE_BIT, 0, 12 };
 	VkPushConstantRange pc_flow = { VK_SHADER_STAGE_COMPUTE_BIT, 0, 16 };
 	VkPushConstantRange pc_smooth = { VK_SHADER_STAGE_COMPUTE_BIT, 0, 8 };
-	VkPushConstantRange pc_warp = { VK_SHADER_STAGE_COMPUTE_BIT, 0, 16 };
+	VkPushConstantRange pc_warp = { VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(struct fg_warp_push) };
 
 	VkPipelineLayoutCreateInfo pl_ci = {
 		.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
@@ -1273,8 +1416,13 @@ static bool init_compute_pipelines(struct fg_dev *d)
 	};
 	if (d->create_fence(d->device, &f_ci, NULL, &d->fence_frame) != VK_SUCCESS)
 		return false;
+	for (int i = 0; i < 2; i++) {
+		if (d->create_fence(d->device, &f_ci, NULL, &d->fence_slot[i]) != VK_SUCCESS)
+			return false;
+	}
 
 	d->rife = everlive_fg_rife_create(NULL);
+	d->rife_lite = everlive_fg_rife_create("rife-lite");
 	d->pipes_ready = true;
 	return true;
 }
@@ -1352,9 +1500,9 @@ static void update_swapchain_descriptors(struct fg_dev *d)
 	}
 }
 
-static uint32_t align_down_32(uint32_t v)
+static uint32_t align_down_64(uint32_t v)
 {
-	uint32_t a = (v / 32U) * 32U;
+	uint32_t a = (v / 64U) * 64U;
 	return (a < 128U) ? 128U : a;
 }
 
@@ -1362,12 +1510,18 @@ static bool ensure_swapchain_targets(struct fg_dev *d, uint32_t w, uint32_t h, u
 {
 	if (!init_compute_pipelines(d))
 		return false;
+	if (d->device_wait_idle)
+		d->device_wait_idle(d->device);
 	destroy_swapchain_targets(d);
 
 	d->sw_w = w;
 	d->sw_h = h;
 	d->sw_format = fmt;
 	d->is_bgra = (fmt == VK_FORMAT_B8G8R8A8_UNORM || fmt == VK_FORMAT_B8G8R8A8_SRGB);
+	d->rife_warmup = 0;
+	d->ema_rife_ms = 0.0;
+	d->rife_slow_streak = 0;
+	d->auto_perf_step = 0;
 
 	float fs = g_cfg_flow_scale * 0.5f;
 	if (g_cfg_perf && fs > 0.25f)
@@ -1377,9 +1531,17 @@ static bool ensure_swapchain_targets(struct fg_dev *d, uint32_t w, uint32_t h, u
 	if (d->flow_w < 64) d->flow_w = 64;
 	if (d->flow_h < 64) d->flow_h = 64;
 
-	float rfs = (g_cfg_perf || g_cfg_flow_scale <= 0.65f) ? 0.25f : 0.35f;
-	d->rife_w = align_down_32((uint32_t)((float)w * rfs));
-	d->rife_h = align_down_32((uint32_t)((float)h * rfs));
+	float rfs = (g_cfg_source_hz > 90.0) ? 0.18f :
+		    ((g_cfg_perf || g_cfg_flow_scale <= 0.65f) ? 0.25f : 0.28f);
+	if (g_cfg_source_hz > 90.0 && d->rife_lite) {
+		uint32_t rw = ((uint32_t)((float)w * rfs) / 32U) * 32U;
+		uint32_t rh = ((uint32_t)((float)h * rfs) / 32U) * 32U;
+		d->rife_w = (rw < 128U) ? 128U : rw;
+		d->rife_h = (rh < 128U) ? 128U : rh;
+	} else {
+		d->rife_w = align_down_64((uint32_t)((float)w * rfs));
+		d->rife_h = align_down_64((uint32_t)((float)h * rfs));
+	}
 
 	for (int l = 0; l < FG_PYR_LEVELS; l++) {
 		uint32_t pw = d->flow_w >> l;
@@ -1393,7 +1555,7 @@ static bool ensure_swapchain_targets(struct fg_dev *d, uint32_t w, uint32_t h, u
 		if (!create_tex(d, &d->frames[i], w, h, frame_fmt,
 				VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT))
 			return false;
-		if (!create_buf(d, &d->rgb_buf[i], (VkDeviceSize)d->rife_w * d->rife_h * 4ULL,
+		if (!create_buf(d, &d->rgb_buf[i], (VkDeviceSize)d->rife_w * d->rife_h * 3ULL * sizeof(float),
 				VK_BUFFER_USAGE_STORAGE_BUFFER_BIT))
 			return false;
 		for (int l = 0; l < FG_PYR_LEVELS; l++) {
@@ -1423,7 +1585,7 @@ static bool ensure_swapchain_targets(struct fg_dev *d, uint32_t w, uint32_t h, u
 			VK_BUFFER_USAGE_TRANSFER_SRC_BIT))
 		return false;
 	if (!create_tex(d, &d->out_tex, w, h, VK_FORMAT_R8G8B8A8_UNORM,
-			VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT))
+			VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_SAMPLED_BIT))
 		return false;
 
 	update_swapchain_descriptors(d);
@@ -1442,13 +1604,28 @@ static VkResult hooked_create_swapchain(void *device,
 	struct fg_dev *d = find_dev(device);
 	if (!d)
 		return VK_ERROR_INITIALIZATION_FAILED;
+	if (d->disabled)
+		return d->next_create_swapchain(device, pCreateInfo, pAllocator, pSwapchain);
 
 	VkSwapchainCreateInfoKHR ci = *pCreateInfo;
 	ci.imageUsage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
-	if (ci.minImageCount < (uint32_t)(g_cfg_mult + 1))
-		ci.minImageCount = (uint32_t)(g_cfg_mult + 1);
+	bool try_mailbox = (getenv("EVERLIVE_FG_MAILBOX") != NULL);
+	if (try_mailbox)
+		ci.presentMode = 1U; /* VK_PRESENT_MODE_MAILBOX_KHR */
+	uint32_t want_imgs = (uint32_t)(g_cfg_mult + 5);
+	if (want_imgs < 8)
+		want_imgs = 8;
+	if (ci.minImageCount < want_imgs)
+		ci.minImageCount = want_imgs;
 
 	VkResult res = d->next_create_swapchain(device, &ci, pAllocator, pSwapchain);
+	if (res != VK_SUCCESS) {
+		ci = *pCreateInfo;
+		ci.imageUsage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+		if (ci.minImageCount < (uint32_t)(g_cfg_mult + 1))
+			ci.minImageCount = (uint32_t)(g_cfg_mult + 1);
+		res = d->next_create_swapchain(device, &ci, pAllocator, pSwapchain);
+	}
 	if (res != VK_SUCCESS) {
 		/* Retry without bumping minImageCount in case driver caps it */
 		ci = *pCreateInfo;
@@ -1456,12 +1633,23 @@ static VkResult hooked_create_swapchain(void *device,
 		res = d->next_create_swapchain(device, &ci, pAllocator, pSwapchain);
 	}
 	if (res == VK_SUCCESS) {
+		fprintf(stderr, "[EVERLIVE-FG-NATIVE] Swapchain %ux%u fmt=%u colorspace=%u imgs=%u pm=%u\n",
+			ci.imageExtent.width, ci.imageExtent.height,
+			ci.imageFormat, ci.imageColorSpace, ci.minImageCount, (unsigned)ci.presentMode);
 		pthread_mutex_lock(&g_lock);
+		if (d->present_lock_init)
+			pthread_mutex_lock(&d->present_lock);
 		d->swapchain = *pSwapchain;
+		d->use_mailbox = (ci.presentMode == 1U);
 		d->sw_img_count = FG_MAX_SW_IMAGES;
 		if (d->next_get_swapchain_images(device, *pSwapchain, &d->sw_img_count, d->sw_imgs) != VK_SUCCESS)
 			d->sw_img_count = 0;
-		ensure_swapchain_targets(d, ci.imageExtent.width, ci.imageExtent.height, ci.imageFormat);
+		if (!ensure_swapchain_targets(d, ci.imageExtent.width, ci.imageExtent.height, ci.imageFormat)) {
+			destroy_swapchain_targets(d);
+			d->sw_img_count = 0;
+		}
+		if (d->present_lock_init)
+			pthread_mutex_unlock(&d->present_lock);
 		pthread_mutex_unlock(&g_lock);
 	}
 	return res;
@@ -1472,42 +1660,132 @@ static void hooked_destroy_swapchain(void *device, VkSwapchainKHR swapchain, con
 	struct fg_dev *d = find_dev(device);
 	if (!d)
 		return;
+	if (d->disabled) {
+		d->next_destroy_swapchain(device, swapchain, pAllocator);
+		return;
+	}
 	pthread_mutex_lock(&g_lock);
 	if (d->swapchain == swapchain) {
+		if (d->present_lock_init)
+			pthread_mutex_lock(&d->present_lock);
 		if (d->device_wait_idle)
 			d->device_wait_idle(device);
 		destroy_swapchain_targets(d);
 		d->swapchain = 0;
 		d->sw_img_count = 0;
+		if (d->present_lock_init)
+			pthread_mutex_unlock(&d->present_lock);
 	}
 	pthread_mutex_unlock(&g_lock);
 	d->next_destroy_swapchain(device, swapchain, pAllocator);
 }
 
-static VkResult hooked_queue_present(void *queue, const VkPresentInfoKHR *pPresentInfo)
+static VkResult hooked_queue_present_locked(struct fg_dev *d, void *queue, const VkPresentInfoKHR *pPresentInfo)
 {
-	struct fg_dev *d = find_dev(queue);
-	if (!d || !d->pipes_ready || !pPresentInfo || pPresentInfo->swapchainCount != 1 ||
+	if (d->disabled || native_layer_disabled() ||
+	    !d->pipes_ready || !pPresentInfo || pPresentInfo->swapchainCount != 1 ||
 	    pPresentInfo->pSwapchains[0] != d->swapchain || d->sw_img_count == 0) {
-		return d ? d->next_queue_present(queue, pPresentInfo) : VK_ERROR_INITIALIZATION_FAILED;
+		return d->next_queue_present(queue, pPresentInfo);
+	}
+
+	if (g_cfg_bypass)
+		return d->next_queue_present(queue, pPresentInfo);
+
+	if (g_cfg_freeze && d->have_prev) {
+		uint32_t frozen_idx = pPresentInfo->pImageIndices[0];
+		if (frozen_idx < d->sw_img_count) {
+			d->wait_fences(d->device, 1, &d->fence_frame, 1, 2000000000ULL);
+			d->reset_fences(d->device, 1, &d->fence_frame);
+			int last_s = 1 - d->curr_slot;
+			VkImage dst_img = d->sw_imgs[frozen_idx];
+			d->reset_cmd(d->cmd_prep, 0);
+			VkCommandBufferBeginInfo bi_f = {
+				.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
+				.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT,
+			};
+			d->begin_cmd(d->cmd_prep, &bi_f);
+			transition_image(d, d->cmd_prep, d->frames[last_s].img,
+					 d->frames[last_s].layout, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+					 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+					 0, VK_ACCESS_TRANSFER_READ_BIT);
+			transition_image(d, d->cmd_prep, dst_img,
+					 VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+					 VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+					 0, VK_ACCESS_TRANSFER_WRITE_BIT);
+			VkImageCopy cp_f = {
+				.srcSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
+				.dstSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
+				.extent = { d->sw_w, d->sw_h, 1 },
+			};
+			d->cmd_copy_image(d->cmd_prep,
+					  d->frames[last_s].img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+					  dst_img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
+					  1, &cp_f);
+			transition_image(d, d->cmd_prep, d->frames[last_s].img,
+					 VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+					 VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+					 VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_SHADER_READ_BIT);
+			d->frames[last_s].layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+			transition_image(d, d->cmd_prep, dst_img,
+					 VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+					 VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
+					 VK_ACCESS_TRANSFER_WRITE_BIT, 0);
+			d->end_cmd(d->cmd_prep);
+			VkFlags f_wait_stages[8];
+			uint32_t f_wc = pPresentInfo->waitSemaphoreCount;
+			if (f_wc > 8) f_wc = 8;
+			for (uint32_t i = 0; i < f_wc; i++)
+				f_wait_stages[i] = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+			VkSubmitInfo sub_f = {
+				.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
+				.waitSemaphoreCount = f_wc,
+				.pWaitSemaphores = f_wc ? pPresentInfo->pWaitSemaphores : NULL,
+				.pWaitDstStageMask = f_wc ? f_wait_stages : NULL,
+				.commandBufferCount = 1,
+				.pCommandBuffers = (const void *)&d->cmd_prep,
+				.signalSemaphoreCount = 1,
+				.pSignalSemaphores = &d->sem_prep,
+			};
+			d->queue_submit(queue, 1, &sub_f, d->fence_frame);
+			VkPresentInfoKHR pi_f = *pPresentInfo;
+			pi_f.waitSemaphoreCount = 1;
+			pi_f.pWaitSemaphores = &d->sem_prep;
+			return d->next_queue_present(queue, &pi_f);
+		}
 	}
 
 	int mult = g_cfg_mult;
-	if (mult < 2 || d->sw_img_count < 3)
-		return d->next_queue_present(queue, pPresentInfo);
+	int hud_preset = g_cfg_hud_preset;
+
+	double t_present_start = fg_now_ms();
+	if (d->last_present_ms > 0.0) {
+		double dt_in = t_present_start - d->last_present_ms;
+		if (dt_in > 1.0 && dt_in < 100.0)
+			d->ema_in_ms = (d->ema_in_ms < 0.01) ? dt_in : (d->ema_in_ms * 0.85 + dt_in * 0.15);
+	}
+	d->last_present_ms = t_present_start;
+
+	bool high_hz = (g_cfg_source_hz > 90.0 || (d->ema_in_ms > 1.0 && d->ema_in_ms < 11.0));
+
+	if (mult < 1)
+		mult = 1;
 	if (mult > FG_MAX_MULT)
 		mult = FG_MAX_MULT;
+	if (mult < 2)
+		return d->next_queue_present(queue, pPresentInfo);
+	if (d->sw_img_count < 3)
+		return d->next_queue_present(queue, pPresentInfo);
 
 	uint32_t real_idx = pPresentInfo->pImageIndices[0];
 	if (real_idx >= d->sw_img_count)
 		return d->next_queue_present(queue, pPresentInfo);
 
-	d->wait_fences(d->device, 1, &d->fence_frame, 1, 2000000000ULL);
-	d->reset_fences(d->device, 1, &d->fence_frame);
-
 	int s = d->curr_slot;
 	int prev = 1 - s;
 	VkImage real_img = d->sw_imgs[real_idx];
+
+	d->wait_fences(d->device, 1, &d->fence_frame, 1, 2000000000ULL);
+	d->reset_fences(d->device, 1, &d->fence_frame);
 
 	/* 1. Copy real swapchain image -> frames[s] and compute luma + flow */
 	d->reset_cmd(d->cmd_prep, 0);
@@ -1546,15 +1824,18 @@ static VkResult hooked_queue_present(void *queue, const VkPresentInfoKHR *pPrese
 			 VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT);
 	d->frames[s].layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
 
-	bool use_rife = (d->rife != NULL);
-	if (use_rife) {
+	/* At >90 Hz (120->240), use fast distilled RIFE-Lite; at <=90 Hz, use fine-tuned
+	 * RIFE v4.25-lite unless auto_perf_step==1 stepped down to RIFE-Lite (2 = GLSL fallback). */
+	struct fg_rife_ctx *rife_ctx = ((high_hz || d->auto_perf_step == 1) && d->rife_lite) ? d->rife_lite : d->rife;
+	bool use_rife = (mult >= 2 && rife_ctx != NULL && d->auto_perf_step < 2);
+	if (mult >= 2 && use_rife) {
 		/* Downsample current frame into host-visible RGBA buffer for RIFE ncnn */
 		d->cmd_bind_pipe(d->cmd_prep, VK_PIPELINE_BIND_POINT_COMPUTE, d->pipe_rgb_down);
 		d->cmd_bind_ds(d->cmd_prep, VK_PIPELINE_BIND_POINT_COMPUTE, d->pl_rgb_down, 0, 1, &d->ds_rgb_down[s], 0, NULL);
 		uint32_t pc_rgbd[3] = { d->rife_w, d->rife_h, d->is_bgra ? 1U : 0U };
 		d->cmd_push(d->cmd_prep, d->pl_rgb_down, VK_SHADER_STAGE_COMPUTE_BIT, 0, 12, pc_rgbd);
 		d->cmd_dispatch(d->cmd_prep, (d->rife_w + 15) / 16, (d->rife_h + 15) / 16, 1);
-	} else {
+	} else if (mult >= 2) {
 		/* Fallback: 3-level Luma pyramid + coarse-to-fine shader flow */
 		d->cmd_bind_pipe(d->cmd_prep, VK_PIPELINE_BIND_POINT_COMPUTE, d->pipe_luma);
 		for (int l = 0; l < FG_PYR_LEVELS; l++) {
@@ -1620,39 +1901,84 @@ static VkResult hooked_queue_present(void *queue, const VkPresentInfoKHR *pPrese
 	for (uint32_t i = 0; i < wc; i++)
 		wait_stages[i] = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
 
+	bool need_prep_sem = (mult < 2) || !d->have_prev || !use_rife;
+	bool need_prep_fence = (mult >= 2) && use_rife && d->have_prev;
 	VkSubmitInfo sub_prep = {
 		.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
 		.waitSemaphoreCount = wc,
 		.pWaitSemaphores = wc ? pPresentInfo->pWaitSemaphores : NULL,
 		.pWaitDstStageMask = wc ? wait_stages : NULL,
 		.commandBufferCount = 1,
-		.pCommandBuffers = &d->cmd_prep,
-		.signalSemaphoreCount = (!d->have_prev || !use_rife) ? 1U : 0U,
-		.pSignalSemaphores = (!d->have_prev || !use_rife) ? &d->sem_prep : NULL,
+		.pCommandBuffers = (const void *)&d->cmd_prep,
+		.signalSemaphoreCount = need_prep_sem ? 1U : 0U,
+		.pSignalSemaphores = need_prep_sem ? &d->sem_prep : NULL,
 	};
-	d->queue_submit(queue, 1, &sub_prep, (!d->have_prev || use_rife) ? d->fence_frame : 0);
+	d->queue_submit(queue, 1, &sub_prep, need_prep_fence ? d->fence_frame : 0);
 
 	bool rife_ok = false;
-	if (use_rife && d->have_prev) {
+	bool signaled_fence = false;
+	bool prep_sem_consumed = false;
+	if (need_prep_fence) {
 		d->wait_fences(d->device, 1, &d->fence_frame, 1, 2000000000ULL);
 		d->reset_fences(d->device, 1, &d->fence_frame);
+		double t_rife0 = fg_now_ms();
 		rife_ok = everlive_fg_rife_run(
-			d->rife,
-			(const uint8_t *)d->rgb_buf[prev].ptr,
-			(const uint8_t *)d->rgb_buf[s].ptr,
+			rife_ctx,
+			(const float *)d->rgb_buf[prev].ptr,
+			(const float *)d->rgb_buf[s].ptr,
 			d->rife_w, d->rife_h,
 			(uint16_t *)d->flow_stage_buf.ptr,
 			(uint16_t *)d->mask_stage_buf.ptr);
+		double rife_ms = fg_now_ms() - t_rife0;
+		double rife_limit_ms = high_hz ? 7.5 : 16.0;
+		if (d->rife_warmup < 8) {
+			d->rife_warmup++;
+		} else if (rife_ms <= rife_limit_ms * 2.5) {
+			d->ema_rife_ms = (d->ema_rife_ms < 0.01) ? rife_ms : (d->ema_rife_ms * 0.85 + rife_ms * 0.15);
+			if (d->rife_warmup == 8) {
+				d->rife_warmup++;
+				fprintf(stderr,
+					"[EVERLIVE-FG-NATIVE] RIFE steady: %s %ux%u (%.2f ms, limit %.1f ms)\n",
+					(rife_ctx == d->rife_lite) ? "rife-lite" : "rife-v4.25-lite",
+					d->rife_w, d->rife_h, d->ema_rife_ms, rife_limit_ms);
+			}
+			if (d->ema_rife_ms > rife_limit_ms) {
+				if (++d->rife_slow_streak >= 16) {
+					double over_ema = d->ema_rife_ms;
+					d->rife_slow_streak = 0;
+					d->ema_rife_ms = 0.0;
+					if (d->auto_perf_step == 0 && rife_ctx != d->rife_lite && d->rife_lite) {
+						d->auto_perf_step = 1;
+						d->rife_warmup = 0;
+						fprintf(stderr,
+							"[EVERLIVE-FG-NATIVE] RIFE v4.25-lite exceeded budget (ema=%.2f ms), stepping down to RIFE-Lite\n",
+							over_ema);
+					} else {
+						d->auto_perf_step = 2;
+						fprintf(stderr,
+							"[EVERLIVE-FG-NATIVE] RIFE budget exceeded (ema=%.2f ms > %.1f ms), switching to GLSL flow fallback\n",
+							over_ema, rife_limit_ms);
+					}
+				}
+			} else {
+				d->rife_slow_streak = 0;
+			}
+		}
 		if (!rife_ok) {
 			VkSubmitInfo empty = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO };
 			d->queue_submit(queue, 1, &empty, d->fence_frame);
+			signaled_fence = true;
 		}
 	}
 
 	/* 2. Generate and present (mult - 1) intermediate frames */
-	if (d->have_prev && (!use_rife || rife_ok)) {
-		bool signaled_fence = false;
+	if (mult >= 2 && d->have_prev && (!use_rife || rife_ok)) {
+		double give_way_ms = (d->ema_in_ms > 4.0) ? (d->ema_in_ms * 0.85) : 14.5;
 		for (int k = 1; k < mult; k++) {
+			/* "Made frames give way": never delay the next real capture frame. */
+			if ((fg_now_ms() - t_present_start) > give_way_ms)
+				break;
+
 			uint32_t gen_idx = 0;
 			VkResult ar = d->next_acquire_next_image(
 				d->device, d->swapchain, 20000000ULL, d->sem_acq, 0, &gen_idx);
@@ -1704,13 +2030,12 @@ static VkResult hooked_queue_present(void *queue, const VkPresentInfoKHR *pPrese
 				d->cmd_bind_pipe(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, d->pipe_warp);
 				d->cmd_bind_ds(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, d->pl_warp, 0, 1, &d->ds_warp[s], 0, NULL);
 			}
-			struct {
-				uint32_t outW;
-				uint32_t outH;
-				float alpha;
-				uint32_t isBgra;
-			} pc_warp = { d->sw_w, d->sw_h, (float)k / (float)mult, d->is_bgra ? 1U : 0U };
-			d->cmd_push(cmd, use_rife ? d->pl_warp_rife : d->pl_warp, VK_SHADER_STAGE_COMPUTE_BIT, 0, 16, &pc_warp);
+			struct fg_warp_push pc_warp;
+			build_warp_push(&pc_warp, d->sw_w, d->sw_h,
+					(float)k / (float)mult, d->is_bgra,
+					hud_preset);
+			d->cmd_push(cmd, use_rife ? d->pl_warp_rife : d->pl_warp,
+				    VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc_warp), &pc_warp);
 			d->cmd_dispatch(cmd, (d->sw_w + 15) / 16, (d->sw_h + 15) / 16, 1);
 
 			transition_image(d, cmd, d->out_tex.img,
@@ -1738,13 +2063,15 @@ static VkResult hooked_queue_present(void *queue, const VkPresentInfoKHR *pPrese
 			VkSemaphore wait_sems[2] = { d->sem_acq, d->sem_prep };
 			VkFlags w_masks[2] = { VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT };
 			uint32_t n_wait = (!use_rife && k == 1) ? 2U : 1U;
+			if (n_wait == 2U)
+				prep_sem_consumed = true;
 			VkSubmitInfo sub_gen = {
 				.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO,
 				.waitSemaphoreCount = n_wait,
 				.pWaitSemaphores = wait_sems,
 				.pWaitDstStageMask = w_masks,
 				.commandBufferCount = 1,
-				.pCommandBuffers = &cmd,
+				.pCommandBuffers = (const void *)&cmd,
 				.signalSemaphoreCount = 1,
 				.pSignalSemaphores = &d->sem_gen[k - 1],
 			};
@@ -1762,23 +2089,54 @@ static VkResult hooked_queue_present(void *queue, const VkPresentInfoKHR *pPrese
 				.pImageIndices = &gen_idx,
 			};
 			d->next_queue_present(queue, &gen_pi);
-		}
-		if (!signaled_fence) {
-			VkSubmitInfo empty = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO };
-			d->queue_submit(queue, 1, &empty, d->fence_frame);
+			/* Pace intermediate -> next/real frame so 2x/3x on 240 Hz FIFO does not dump
+			 * both frames into consecutive VBlanks (1:3 judder). Anchor to t_present_start
+			 * and never exceed give_way_ms so the next capture frame is never delayed. */
+			double src_ms = (g_cfg_source_hz > 20.0) ? (1000.0 / g_cfg_source_hz)
+								 : (d->ema_in_ms > 2.0 ? d->ema_in_ms : 16.67);
+			double target_ms = (src_ms * (double)k / (double)mult) - 0.8;
+			double max_wait_ms = src_ms * 0.82;
+			if (target_ms > max_wait_ms)
+				target_ms = max_wait_ms;
+			double elapsed_ms = fg_now_ms() - t_present_start;
+			double wait_ms = target_ms - elapsed_ms;
+			if (wait_ms > 0.3 && wait_ms < 20.0) {
+				struct timespec ts = { 0, (long)(wait_ms * 1000000.0) };
+				nanosleep(&ts, NULL);
+			}
 		}
 	}
 
+	if (!signaled_fence) {
+		VkSubmitInfo empty = { .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO };
+		d->queue_submit(queue, 1, &empty, d->fence_frame);
+	}
+
 	/* 3. Present the real current frame */
+	bool wait_prep = need_prep_sem && !prep_sem_consumed;
 	VkPresentInfoKHR real_pi = *pPresentInfo;
-	real_pi.waitSemaphoreCount = d->have_prev ? 0U : 1U;
-	real_pi.pWaitSemaphores = d->have_prev ? NULL : &d->sem_prep;
+	real_pi.waitSemaphoreCount = wait_prep ? 1U : 0U;
+	real_pi.pWaitSemaphores = wait_prep ? &d->sem_prep : NULL;
 	VkResult pres_res = d->next_queue_present(queue, &real_pi);
 
 	(void)prev;
 	d->curr_slot = 1 - s;
 	d->have_prev = true;
 	return pres_res;
+}
+
+static VkResult hooked_queue_present(void *queue, const VkPresentInfoKHR *pPresentInfo)
+{
+	struct fg_dev *d = find_dev(queue);
+	if (!d)
+		return VK_ERROR_INITIALIZATION_FAILED;
+	if (d->disabled || !d->present_lock_init)
+		return d->next_queue_present(queue, pPresentInfo);
+	poll_live_ext_config();
+	pthread_mutex_lock(&d->present_lock);
+	VkResult res = hooked_queue_present_locked(d, queue, pPresentInfo);
+	pthread_mutex_unlock(&d->present_lock);
+	return res;
 }
 
 static VkResult hooked_create_instance(const void *pCreateInfo, const void *pAllocator, void **pInstance)
@@ -1807,7 +2165,7 @@ static VkResult hooked_create_instance(const void *pCreateInfo, const void *pAll
 		return VK_ERROR_INITIALIZATION_FAILED;
 
 	VkResult res = next_ci(pCreateInfo, pAllocator, pInstance);
-	if (res != VK_SUCCESS)
+	if (res != VK_SUCCESS || native_layer_disabled())
 		return res;
 
 	pthread_mutex_lock(&g_lock);
@@ -1843,8 +2201,6 @@ static VkResult hooked_create_device(void *physicalDevice, const VkDeviceCreateI
 				     const void *pAllocator, void **pDevice)
 {
 	struct fg_inst *in = find_inst(physicalDevice);
-	if (!in)
-		return VK_ERROR_INITIALIZATION_FAILED;
 
 	const VkBaseStruct *cur = (const VkBaseStruct *)pCreateInfo;
 	VkLayerDeviceCreateInfo *layer_ci = NULL;
@@ -1865,13 +2221,38 @@ static VkResult hooked_create_device(void *physicalDevice, const VkDeviceCreateI
 	PFN_vkGetDeviceProcAddr next_gdpa = layer_ci->u.pLayerInfo->pfnNextGetDeviceProcAddr;
 	layer_ci->u.pLayerInfo = layer_ci->u.pLayerInfo->pNext;
 
-	PFN_vkCreateDevice next_cd = (PFN_vkCreateDevice)next_gipa(in->instance, "vkCreateDevice");
+	PFN_vkCreateDevice next_cd = (PFN_vkCreateDevice)next_gipa(in ? in->instance : NULL, "vkCreateDevice");
 	if (!next_cd)
 		return VK_ERROR_INITIALIZATION_FAILED;
 
 	VkResult res = next_cd(physicalDevice, pCreateInfo, pAllocator, pDevice);
 	if (res != VK_SUCCESS)
 		return res;
+
+	if (!in || native_layer_disabled()) {
+		pthread_mutex_lock(&g_lock);
+		for (int i = 0; i < FG_MAX_ENTRIES; i++) {
+			if (!g_devs[i].key) {
+				struct fg_dev *d = &g_devs[i];
+				memset(d, 0, sizeof(*d));
+				d->key = dispatch_key(*pDevice);
+				d->device = *pDevice;
+				d->next_gdpa = next_gdpa;
+				d->disabled = true;
+				void *fn_destroy = next_gdpa(*pDevice, "vkDestroyDevice");
+				void *fn_csw = next_gdpa(*pDevice, "vkCreateSwapchainKHR");
+				void *fn_dsw = next_gdpa(*pDevice, "vkDestroySwapchainKHR");
+				void *fn_qp = next_gdpa(*pDevice, "vkQueuePresentKHR");
+				memcpy((void *)&d->next_destroy, (const void *)&fn_destroy, sizeof(d->next_destroy));
+				memcpy((void *)&d->next_create_swapchain, (const void *)&fn_csw, sizeof(d->next_create_swapchain));
+				memcpy((void *)&d->next_destroy_swapchain, (const void *)&fn_dsw, sizeof(d->next_destroy_swapchain));
+				memcpy((void *)&d->next_queue_present, (const void *)&fn_qp, sizeof(d->next_queue_present));
+				break;
+			}
+		}
+		pthread_mutex_unlock(&g_lock);
+		return VK_SUCCESS;
+	}
 
 	uint32_t qf = (pCreateInfo->queueCreateInfoCount > 0 && pCreateInfo->pQueueCreateInfos)
 			      ? pCreateInfo->pQueueCreateInfos[0].queueFamilyIndex
@@ -1888,6 +2269,8 @@ static VkResult hooked_create_device(void *physicalDevice, const VkDeviceCreateI
 			d->inst = in;
 			d->queue_family = qf;
 			d->next_gdpa = next_gdpa;
+			pthread_mutex_init(&d->present_lock, NULL);
+			d->present_lock_init = true;
 
 #define LOAD_DEV(field, name) d->field = (typeof(d->field))next_gdpa(*pDevice, name)
 			LOAD_DEV(next_destroy, "vkDestroyDevice");
@@ -1959,6 +2342,8 @@ static void hooked_destroy_device(void *device, const void *pAllocator)
 	pthread_mutex_lock(&g_lock);
 	struct fg_dev *d = find_dev(device);
 	if (d) {
+		if (d->present_lock_init)
+			pthread_mutex_lock(&d->present_lock);
 		if (d->device_wait_idle)
 			d->device_wait_idle(device);
 		destroy_swapchain_targets(d);
@@ -1966,8 +2351,15 @@ static void hooked_destroy_device(void *device, const void *pAllocator)
 			everlive_fg_rife_destroy(d->rife);
 			d->rife = NULL;
 		}
+		if (d->rife_lite) {
+			everlive_fg_rife_destroy(d->rife_lite);
+			d->rife_lite = NULL;
+		}
 		if (d->pipes_ready) {
 			if (d->fence_frame) d->destroy_fence(device, d->fence_frame, NULL);
+			for (int i = 0; i < 2; i++) {
+				if (d->fence_slot[i]) d->destroy_fence(device, d->fence_slot[i], NULL);
+			}
 			if (d->sem_prep) d->destroy_sem(device, d->sem_prep, NULL);
 			if (d->sem_acq) d->destroy_sem(device, d->sem_acq, NULL);
 			for (int i = 0; i < FG_MAX_MULT; i++) {
@@ -1996,6 +2388,10 @@ static void hooked_destroy_device(void *device, const void *pAllocator)
 			if (d->sampler) d->destroy_sampler(device, d->sampler, NULL);
 		}
 		next_d = d->next_destroy;
+		if (d->present_lock_init) {
+			pthread_mutex_unlock(&d->present_lock);
+			pthread_mutex_destroy(&d->present_lock);
+		}
 		memset(d, 0, sizeof(*d));
 	}
 	pthread_mutex_unlock(&g_lock);
@@ -2019,6 +2415,7 @@ FG_EXPORT PFN_vkVoidFunction vkGetDeviceProcAddr(void *device, const char *pName
 	struct fg_dev *d = device ? find_dev(device) : NULL;
 	if (d && d->next_gdpa)
 		return d->next_gdpa(device, pName);
+	// cppcheck-suppress CastIntegerToAddressAtReturn
 	return NULL;
 }
 
@@ -2034,10 +2431,19 @@ FG_EXPORT PFN_vkVoidFunction vkGetInstanceProcAddr(void *instance, const char *p
 		return (PFN_vkVoidFunction)hooked_create_device;
 	if (strcmp(pName, "vkGetDeviceProcAddr") == 0)
 		return (PFN_vkVoidFunction)vkGetDeviceProcAddr;
+	if (strcmp(pName, "vkDestroyDevice") == 0)
+		return (PFN_vkVoidFunction)hooked_destroy_device;
+	if (strcmp(pName, "vkCreateSwapchainKHR") == 0)
+		return (PFN_vkVoidFunction)hooked_create_swapchain;
+	if (strcmp(pName, "vkDestroySwapchainKHR") == 0)
+		return (PFN_vkVoidFunction)hooked_destroy_swapchain;
+	if (strcmp(pName, "vkQueuePresentKHR") == 0)
+		return (PFN_vkVoidFunction)hooked_queue_present;
 
 	struct fg_inst *in = instance ? find_inst(instance) : NULL;
 	if (in && in->next_gipa)
 		return in->next_gipa(instance, pName);
+	// cppcheck-suppress CastIntegerToAddressAtReturn
 	return NULL;
 }
 

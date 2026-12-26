@@ -53,11 +53,12 @@ validate_canonical_path() {
 }
 
 acquire_lock() {
+    local lock_target="$1"
     if command -v flock >/dev/null 2>&1; then
-        local lock_dir="${TMPDIR:-/tmp}"
-        local uid lock_file
-        uid="$(id -u)"
-        lock_file="${lock_dir}/everlive-manifest-${uid}.lock"
+        local lock_dir lock_file
+        lock_dir="$(dirname "${lock_target}")"
+        mkdir -p "${lock_dir}"
+        lock_file="${lock_dir}/.everlive-manifest.lock"
         exec 9>"${lock_file}"
         flock -w 30 9 || die "timed out waiting for manifest lock (${lock_file})"
     fi
@@ -147,9 +148,8 @@ cmd_record() {
         destdir="${destdir%/}"
     fi
 
-    acquire_lock
-
     local full_manifest="${destdir}${manifest}"
+    acquire_lock "${full_manifest}"
     declare -A entries=()
 
     if [ -f "${full_manifest}" ]; then
@@ -284,9 +284,8 @@ cmd_remove() {
         destdir="${destdir%/}"
     fi
 
-    acquire_lock
-
     local full_manifest="${destdir}${manifest}"
+    acquire_lock "${full_manifest}"
     if [ ! -f "${full_manifest}" ]; then
         return 0
     fi

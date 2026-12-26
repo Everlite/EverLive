@@ -9,6 +9,7 @@ import threading
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
+from card_profile_data import ENGINE_SHORTCUTS, HUB_SHORTCUTS
 from viewer_settings import (
     _set_stylesheet_cached,
     AUDIO_TAP_NODE,
@@ -457,12 +458,12 @@ class DialogsMixin:
         hub_heading = QLabel("HUB")
         hub_heading.setObjectName("sectionTitle")
         lay.addWidget(hub_heading)
-        lay.addLayout(_shortcut_grid(self.SHORTCUT_ROWS))
+        lay.addLayout(_shortcut_grid(HUB_SHORTCUTS))
 
         engine_heading = QLabel("ENGINE WINDOW")
         engine_heading.setObjectName("sectionTitle")
         lay.addWidget(engine_heading)
-        lay.addLayout(_shortcut_grid(self.ENGINE_SHORTCUT_ROWS))
+        lay.addLayout(_shortcut_grid(ENGINE_SHORTCUTS))
         lay.addStretch(1)
 
         help_footer = QHBoxLayout()

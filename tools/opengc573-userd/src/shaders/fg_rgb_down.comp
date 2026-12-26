@@ -3,7 +3,7 @@ layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
 
 layout(set = 0, binding = 0) uniform sampler2D uSrc;
 layout(std430, set = 0, binding = 1) writeonly buffer OutBuf {
-    uint pixels[];
+    float rgb[];
 } uOut;
 
 layout(push_constant) uniform Push {
@@ -21,5 +21,9 @@ void main() {
 
     vec2 uv = (vec2(x, y) + 0.5) / vec2(float(pc.dstW), float(pc.dstH));
     vec3 c = texture(uSrc, uv).rgb;
-    uOut.pixels[y * pc.dstW + x] = packUnorm4x8(vec4(c, 1.0));
+    uint stride = pc.dstW * pc.dstH;
+    uint idx = y * pc.dstW + x;
+    uOut.rgb[idx] = c.r;
+    uOut.rgb[stride + idx] = c.g;
+    uOut.rgb[stride * 2u + idx] = c.b;
 }

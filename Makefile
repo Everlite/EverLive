@@ -64,7 +64,8 @@ CPPCHECK_PATHS := tools/libeverlive-core tools/opengc573-userd/src \
 	tools/everlive/everlive_display_audio.c \
 	tools/everlive/everlive_display_gl.c \
 	tools/everlive/everlive_audio_probe.c tests \
-	-i tools/libeverlive-core/third_party
+	-i tools/libeverlive-core/third_party \
+	-i tools/opengc573-userd/src/rife
 
 CORE_DIR   := tools/libeverlive-core
 GC573_DIR  := tools/opengc573-userd

@@ -18,6 +18,7 @@ from viewer_settings import (
     MODEL_NAMES,
     QColor,
     QFileDialog,
+    QGuiApplication,
     QMessageBox,
     QProcess,
     QTimer,
@@ -826,6 +827,13 @@ class CardControlsMixin:
         if backend not in ("lsfg", "native"):
             backend = "lsfg"
         dedup = self.chk_fg_dedup.isChecked() if hasattr(self, "chk_fg_dedup") else False
+        hud_preset = (
+            self.combo_fg_hud.currentData()
+            if hasattr(self, "combo_fg_hud")
+            else self.saved_cfg.get("fg_hud_preset", "auto")
+        )
+        if hud_preset not in ("auto", "crosshair", "subtitles", "corners", "all"):
+            hud_preset = "auto"
         return {
             "framegen_mode": mode,
             "fg_multiplier": max(2, min(4, mult)),
@@ -834,6 +842,7 @@ class CardControlsMixin:
             "fg_flow_scale": max(0.5, min(1.0, self.slider_flow.value() / 100.0)),
             "fg_perf_mode": self.chk_fg_perf.isChecked(),
             "fg_low_latency": self.chk_fg_ll.isChecked(),
+            "fg_hud_preset": hud_preset,
         }
 
     def _apply_framegen(self, persist: bool = True):
@@ -843,6 +852,7 @@ class CardControlsMixin:
         self.saved_cfg.update(cfg)
         if persist:
             _ev("save_settings", save_settings)(cfg)
+        self._write_native_fg_live_cfg(cfg)
         if self._ipc is not None and self._ipc.connected:
             wire_mode = (
                 "off"
@@ -862,6 +872,47 @@ class CardControlsMixin:
             self._refresh_idle_fg_status()
             if self.streamer.is_running:
                 print("[*] Frame generation saved; applies on the next start.")
+        self._refresh_fg_hz_warning(cfg)
+
+    def _write_native_fg_live_cfg(self, cfg: Dict):
+        try:
+            hud_map = {"auto": 0, "crosshair": 1, "subtitles": 2, "corners": 3, "all": 4}
+            hud_val = hud_map.get(str(cfg.get("fg_hud_preset", "auto")), 0)
+            cfg_dir = os.path.expanduser("~/.config/everlive")
+            os.makedirs(cfg_dir, exist_ok=True)
+            tmp_path = os.path.join(cfg_dir, ".native_fg_live.cfg.tmp")
+            dst_path = os.path.join(cfg_dir, "native_fg_live.cfg")
+            with open(tmp_path, "w", encoding="utf-8") as fh:
+                fh.write(f"hud={hud_val}\n")
+            os.replace(tmp_path, dst_path)
+        except OSError:
+            pass
+
+    def _refresh_fg_hz_warning(self, cfg: Optional[Dict] = None):
+        lbl = getattr(self, "lbl_fg_hz_warn", None)
+        if lbl is None:
+            return
+        cfg = cfg or self._framegen_config()
+        mode = cfg.get("framegen_mode", "off")
+        mult = int(cfg.get("fg_multiplier") or 2)
+        if mode == "off" or mult != 3:
+            lbl.setVisible(False)
+            return
+        hz = 0.0
+        try:
+            scr = QGuiApplication.primaryScreen()
+            if scr is not None:
+                hz = float(scr.refreshRate() or 0.0)
+        except Exception:
+            hz = 0.0
+        if hz > 0.0 and abs(round(hz / 90.0) * 90.0 - hz) > 2.0:
+            lbl.setText(
+                f"⚠ 3× (~90/180 FPS) does not pace evenly into your {int(round(hz))} Hz display; "
+                "use 2× or 4× for tear-free pacing."
+            )
+            lbl.setVisible(True)
+        else:
+            lbl.setVisible(False)
 
     def on_framegen_changed(self, *_):
         self._apply_framegen()
@@ -871,6 +922,18 @@ class CardControlsMixin:
             w = getattr(self, w_attr, None)
             if w is not None:
                 w.setEnabled(True)
+        backend = (
+            self.combo_fg_backend.currentData()
+            if hasattr(self, "combo_fg_backend")
+            else self.saved_cfg.get("fg_backend", "lsfg")
+        )
+        is_native = str(backend or "").lower() == "native"
+        w = getattr(self, "combo_fg_hud", None)
+        if w is not None:
+            w.setEnabled(is_native)
+
+    def on_fg_hud_preset_changed(self, *_):
+        self._apply_framegen()
 
     def on_fg_backend_changed(self, *_):
         self._sync_fg_backend_controls()

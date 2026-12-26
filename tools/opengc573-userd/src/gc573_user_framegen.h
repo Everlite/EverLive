@@ -225,6 +225,9 @@ bool gc573_fg_prepare_pacer(const struct gc573_fg_config *cfg,
  */
 void gc573_fg_update_pacer_hz(double target_hz);
 void gc573_fg_update_native_config(const struct gc573_fg_config *cfg);
+void gc573_fg_update_native_ext(int upscale_mode, float sharpness,
+				int hud_preset, int bypass, int freeze);
+void gc573_fg_update_native_source_hz(double source_hz);
 
 /* ------------------------------------------------------------------ */
 /* Phase-locked 2:1 HDMI parity deduplicator                           */
