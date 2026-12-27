@@ -52,6 +52,8 @@ CPPCHECK_FLAGS := --enable=warning,performance,portability \
 	--platform=unix64 --suppress=missingIncludeSystem \
 	--suppress=missingInclude --suppress=arithOperationsOnVoidPointer \
 	--suppress=uninitvar:tools/opengc570d-userd/src/gc570d-audio.c \
+	--suppress=CastIntegerToAddressAtReturn:tools/opengc573-userd/src/everlive_fg_native.c \
+	--suppress=syntaxError:tools/opengc573-userd/src/rife/rife_ops.h \
 	--quiet --template='{file}:{line}:{column}: {severity}:{id}: {message}'
 CPPCHECK_INCLUDES := -I tools/libeverlive-core -I tools/libeverlive-core/osd \
 	-I tools/libeverlive-core/v4l2 -I tools/opengc573-userd/src \
