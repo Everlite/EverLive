@@ -152,9 +152,11 @@ src/rife/warp.o: src/rife/warp.cpp src/rife/rife_ops.h $(RIFE_WARP_HDRS)
 src/everlive_fg_rife.o: src/everlive_fg_rife.cpp src/everlive_fg_rife.h src/rife/rife_ops.h
 	$(CXX) -O2 -g -Wall -Wextra -std=c++17 -fvisibility=hidden -fPIC $(NCNN_CXXFLAGS) -c -o $@ $<
 
-libeverlive-fg-native.so: src/everlive_fg_native.c $(RIFE_OBJS) $(SHADER_HDRS)
-	$(CC) $(BASE_CFLAGS) -fvisibility=hidden -shared -fPIC \
-		-o $@ src/everlive_fg_native.c $(RIFE_OBJS) $(LDFLAGS) $(NCNN_LIBS) -lm
+src/everlive_fg_native.o: src/everlive_fg_native.c src/everlive_fg_rife.h $(SHADER_HDRS)
+	$(CC) $(BASE_CFLAGS) -fvisibility=hidden -fPIC -c -o $@ $<
+
+libeverlive-fg-native.so: src/everlive_fg_native.o $(RIFE_OBJS)
+	$(CC) -shared -o $@ $^ $(LDFLAGS) $(NCNN_LIBS) -lm
 	@chmod 0644 $@
 
 $(CORE_LIB):
