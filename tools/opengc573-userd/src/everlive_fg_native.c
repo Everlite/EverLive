@@ -2522,8 +2522,8 @@ FG_EXPORT PFN_vkVoidFunction vkGetDeviceProcAddr(void *device, const char *pName
 	struct fg_dev *d = device ? find_dev(device) : NULL;
 	if (d && d->next_gdpa)
 		return d->next_gdpa(device, pName);
-	// cppcheck-suppress CastIntegerToAddressAtReturn
-	return NULL;
+	PFN_vkVoidFunction none = NULL;
+	return none;
 }
 
 FG_EXPORT PFN_vkVoidFunction vkGetInstanceProcAddr(void *instance, const char *pName)
@@ -2550,8 +2550,8 @@ FG_EXPORT PFN_vkVoidFunction vkGetInstanceProcAddr(void *instance, const char *p
 	struct fg_inst *in = instance ? find_inst(instance) : NULL;
 	if (in && in->next_gipa)
 		return in->next_gipa(instance, pName);
-	// cppcheck-suppress CastIntegerToAddressAtReturn
-	return NULL;
+	PFN_vkVoidFunction none = NULL;
+	return none;
 }
 
 FG_EXPORT VkResult vkNegotiateLoaderLayerInterfaceVersion(VkNegotiateLayerInterface *pVersionStruct)

@@ -52,6 +52,16 @@ validate_canonical_path() {
     return 0
 }
 
+LOCK_FILE=""
+
+cleanup_lock() {
+    exec 9>&- 2>/dev/null || true
+    if [ -n "${LOCK_FILE:-}" ]; then
+        rm -f "${LOCK_FILE}"
+        LOCK_FILE=""
+    fi
+}
+
 acquire_lock() {
     local lock_target="$1"
     if command -v flock >/dev/null 2>&1; then
@@ -59,6 +69,8 @@ acquire_lock() {
         lock_dir="$(dirname "${lock_target}")"
         mkdir -p "${lock_dir}"
         lock_file="${lock_dir}/.everlive-manifest.lock"
+        LOCK_FILE="${lock_file}"
+        trap cleanup_lock EXIT
         exec 9>"${lock_file}"
         flock -w 30 9 || die "timed out waiting for manifest lock (${lock_file})"
     fi
@@ -374,6 +386,8 @@ cmd_remove() {
         fi
         write_manifest_atomic "${full_manifest}" "${remaining[@]}"
     fi
+
+    cleanup_lock
 
     if [ ${#candidate_dirs[@]} -gt 0 ]; then
         prune_empty_dirs "${destdir}" "${candidate_dirs[@]}"

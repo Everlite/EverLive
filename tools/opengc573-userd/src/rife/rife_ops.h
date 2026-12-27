@@ -3,6 +3,8 @@
 #ifndef RIFE_OPS_H
 #define RIFE_OPS_H
 
+#ifdef __cplusplus
+
 #include <vector>
 
 // ncnn
@@ -23,5 +25,7 @@ private:
     ncnn::Pipeline* pipeline_warp_pack4;
     ncnn::Pipeline* pipeline_warp_pack8;
 };
+
+#endif /* __cplusplus */
 
 #endif // RIFE_OPS_H
