@@ -42,16 +42,16 @@ class TripletDataset(Dataset):
 
         h, w, _ = im1.shape
         if self.train and self.crop > 0 and h >= self.crop and w >= self.crop:
-            y = random.randint(0, h - self.crop)
-            x = random.randint(0, w - self.crop)
+            y = random.randint(0, h - self.crop)  # nosec B311
+            x = random.randint(0, w - self.crop)  # nosec B311
             im1 = im1[y : y + self.crop, x : x + self.crop]
             im2 = im2[y : y + self.crop, x : x + self.crop]
             im3 = im3[y : y + self.crop, x : x + self.crop]
-            if random.random() < 0.5:
+            if random.random() < 0.5:  # nosec B311
                 im1 = np.ascontiguousarray(im1[:, ::-1])
                 im2 = np.ascontiguousarray(im2[:, ::-1])
                 im3 = np.ascontiguousarray(im3[:, ::-1])
-            if random.random() < 0.5:
+            if random.random() < 0.5:  # nosec B311
                 im1, im3 = im3, im1
         else:
             # Align to multiple of 32 for validation

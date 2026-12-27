@@ -6,7 +6,7 @@ from __future__ import annotations
 import argparse
 import json
 import random
-import subprocess
+import subprocess  # nosec B404
 import sys
 from pathlib import Path
 
@@ -28,7 +28,7 @@ def probe_video(path: Path) -> tuple[float, int, int]:
         "json",
         str(path),
     ]
-    out = subprocess.check_output(cmd, text=True)
+    out = subprocess.check_output(cmd, text=True)  # nosec B603
     data = json.loads(out)
     dur = float(data["format"]["duration"])
     st = data["streams"][0]
@@ -55,9 +55,10 @@ def iter_window_frames(path: Path, start_s: float, window_s: float, out_w: int, 
         "rgb24",
         "-",
     ]
-    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE)
+    proc = subprocess.Popen(cmd, stdout=subprocess.PIPE)  # nosec B603
     frame_bytes = out_w * out_h * 3
-    assert proc.stdout is not None
+    if proc.stdout is None:
+        raise RuntimeError("ffmpeg stdout pipe is None")
     try:
         while True:
             buf = proc.stdout.read(frame_bytes)
@@ -111,7 +112,7 @@ def main() -> int:
 
     triplets_dir = args.out_dir / "triplets"
     triplets_dir.mkdir(parents=True, exist_ok=True)
-    rng = random.Random(args.seed)
+    rng = random.Random(args.seed)  # nosec B311
 
     per_video_cap = max(1, args.max_triplets // len(videos))
     skipped_dup = 0
