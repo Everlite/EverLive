@@ -740,7 +740,10 @@ class _GameStreamerLaunchMixin:
 
         if self.uvc_mode and parent_winid:
             mpv_cmd.extend(
-                [f"--wid={parent_winid}", "--gpu-context=x11vk" if uvc_fg else "--gpu-context=x11egl"]
+                [
+                    f"--wid={parent_winid}",
+                    "--gpu-context=x11vk" if uvc_fg else "--gpu-context=x11egl",
+                ]
             )
         elif fullscreen:
             mpv_cmd.append("--fullscreen")
