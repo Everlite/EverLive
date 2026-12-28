@@ -85,6 +85,7 @@ enum gc573_ipc_mode {
 	GC573_IPC_CMD_OSD_MODE,
 	GC573_IPC_CMD_RECORD_STATE,
 	GC573_IPC_CMD_QUICKNAV_TOGGLE,
+	GC573_IPC_CMD_OSD_CARDS,
 };
 
 /*
@@ -239,5 +240,7 @@ bool gc573_ipc_has_clients(void);
  * The returned pointer stays valid until the next gc573_ipc_start().
  */
 const char *gc573_ipc_socket_path(void);
+
+void gc573_ipc_copy_osd_cards(char *buf, size_t size, int *active_out);
 
 #endif /* GC573_USER_IPC_H */

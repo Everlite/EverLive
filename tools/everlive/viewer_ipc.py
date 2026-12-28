@@ -173,6 +173,7 @@ class IpcLifecycleMixin:
             print(f"[IPC] Attached to running streamer v{self._ipc.version or '?'}")
             if self._remote:
                 self._set_remote_ui(True)
+            self._last_osd_cards_payload = None
             self._sync_osd_mode()
             self._poll_remote_status()
         else:

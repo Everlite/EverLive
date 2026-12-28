@@ -12,9 +12,12 @@
 
 #include <SDL.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include "everlive_osd_theme.h"
+
+#define EVERLIVE_OSD_MAX_CARDS	8
 
 /* Font Awesome Free 6 solid codepoints. */
 #define EVERLIVE_OSD_ICON_CHEVRON	0xF078
@@ -37,6 +40,7 @@
 
 enum everlive_osd_action {
 	EVERLIVE_OSD_ACTION_NONE = 0,
+	EVERLIVE_OSD_ACTION_CARD,
 	EVERLIVE_OSD_ACTION_INPUT_1,
 	EVERLIVE_OSD_ACTION_INPUT_2,
 	EVERLIVE_OSD_ACTION_ASPECT,
@@ -53,9 +57,19 @@ enum everlive_osd_action {
 	EVERLIVE_OSD_ACTION_COUNT,
 };
 
+struct everlive_osd_card_entry {
+	char id[64];
+	char short_label[32];
+	char display_name[96];
+	char bus[32];
+};
+
 struct everlive_osd_snapshot {
 	const char *title;
 	const char *details;		/* identity hover pill */
+	const struct everlive_osd_card_entry *cards;
+	int card_count;
+	int active_card_index;
 	bool signal_live;
 	bool show_input;
 	int input_index;		/* 0/1 on DUO, -1 otherwise */
@@ -129,6 +143,7 @@ enum everlive_osd_popup_kind {
 	EVERLIVE_OSD_POPUP_NONE = 0,
 	EVERLIVE_OSD_POPUP_ASPECT,
 	EVERLIVE_OSD_POPUP_VOLUME,
+	EVERLIVE_OSD_POPUP_CARDS,
 };
 
 struct everlive_osd_popup {
@@ -138,6 +153,9 @@ struct everlive_osd_popup {
 	enum everlive_osd_popup_kind kind;
 	SDL_Rect aspect_rows[4];
 	SDL_Rect volume_track;
+	SDL_Rect volume_mute_rect;
+	SDL_Rect card_rows[EVERLIVE_OSD_MAX_CARDS];
+	int card_row_count;
 };
 
 int everlive_osd_init(void);
@@ -152,7 +170,10 @@ bool everlive_osd_build_card(SDL_Renderer *renderer,
 bool everlive_osd_build_popup(SDL_Renderer *renderer,
 			      enum everlive_osd_popup_kind kind,
 			      int selected_input, int hover_input,
-			      int volume_pct, int min_width, bool above,
+			      int volume_pct, bool muted,
+			      const struct everlive_osd_card_entry *cards,
+			      int card_count,
+			      int min_width, bool above,
 			      float scale, struct everlive_osd_popup *out);
 bool everlive_osd_build_tooltip(SDL_Renderer *renderer,
 				struct everlive_osd_card *card,
@@ -177,10 +198,40 @@ bool everlive_osd_build_toast(SDL_Renderer *renderer, const char *text,
 			      SDL_Texture **texture, int *width, int *height,
 			      int *scale_out);
 
+int everlive_osd_parse_cards(const char *spec,
+			     struct everlive_osd_card_entry *out,
+			     int max_cards);
+void everlive_osd_place_card(SDL_Rect *dst,
+			     const struct everlive_osd_card *card,
+			     bool bottom, float scale,
+			     int win_w, int win_h);
+void everlive_osd_place_popup(SDL_Rect *dst,
+			      const struct everlive_osd_popup *popup,
+			      const SDL_Rect *card_dest,
+			      const SDL_Rect *anchor_local,
+			      bool above, float scale,
+			      int win_w, int win_h);
+void everlive_osd_format_stats_header(char *buf, size_t size,
+				      const char *card_name,
+				      int input_index);
+void everlive_osd_format_stats_row1(char *buf, size_t size,
+				    bool signal_live,
+				    unsigned int in_w, unsigned int in_h,
+				    unsigned int out_w, unsigned int out_h,
+				    double fps, const char *suffix);
+void everlive_osd_format_stats_row2(char *buf, size_t size,
+				    bool signal_live,
+				    const char *pixfmt,
+				    const char *aspect,
+				    bool scale_integer,
+				    unsigned int audio_ch,
+				    bool muted, int volume_pct,
+				    const char *extra);
+
 int everlive_osd_stats_max_width(int viewport_w, int card_width,
 				 float scale);
 bool everlive_osd_build_stats(SDL_Renderer *renderer,
-			      const char *title,
+			      const char *title, bool signal_live,
 			      const char *row1, const char *row2,
 			      int max_width,
 			      enum everlive_osd_action hover_action,

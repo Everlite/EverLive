@@ -573,6 +573,8 @@ if HAS_QT:
                     self.toggle_recording()
                 elif act == "exit_fullscreen":
                     self._exit_cinema_fullscreen()
+                elif isinstance(act, tuple) and act[0] == "switch_card":
+                    self._handle_osd_switch_card(act[1])
                 elif isinstance(act, tuple) and act[0] == "fg_mult":
                     ui_key = mult_to_key.get(act[1])
                     if ui_key and hasattr(self, "combo_framegen"):

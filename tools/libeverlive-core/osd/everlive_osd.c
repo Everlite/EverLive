@@ -420,6 +420,8 @@ static bool snapshot_hover(const struct everlive_osd_snapshot *snap,
 static const char *action_label(enum everlive_osd_action action)
 {
 	switch (action) {
+	case EVERLIVE_OSD_ACTION_CARD:
+		return "Switch Card";
 	case EVERLIVE_OSD_ACTION_INPUT_1:
 		return "HDMI 1";
 	case EVERLIVE_OSD_ACTION_INPUT_2:
@@ -431,7 +433,7 @@ static const char *action_label(enum everlive_osd_action action)
 	case EVERLIVE_OSD_ACTION_PIP:
 		return "Picture-in-Picture";
 	case EVERLIVE_OSD_ACTION_VOLUME:
-		return "Volume";
+		return "Volume / Mute";
 	case EVERLIVE_OSD_ACTION_MUTE:
 		return "Mute";
 	case EVERLIVE_OSD_ACTION_FULLSCREEN:
@@ -452,6 +454,8 @@ static const char *action_label(enum everlive_osd_action action)
 static const char *action_shortcut(enum everlive_osd_action action)
 {
 	switch (action) {
+	case EVERLIVE_OSD_ACTION_CARD:
+		return NULL;
 	case EVERLIVE_OSD_ACTION_INPUT_1:
 		return "1";
 	case EVERLIVE_OSD_ACTION_INPUT_2:
@@ -463,7 +467,7 @@ static const char *action_shortcut(enum everlive_osd_action action)
 	case EVERLIVE_OSD_ACTION_PIP:
 		return "P";
 	case EVERLIVE_OSD_ACTION_VOLUME:
-		return "Up / Down";
+		return "M";
 	case EVERLIVE_OSD_ACTION_MUTE:
 		return "M";
 	case EVERLIVE_OSD_ACTION_FULLSCREEN:
@@ -786,6 +790,9 @@ void everlive_osd_destroy_popup(struct everlive_osd_popup *popup)
 	popup->width = 0;
 	popup->height = 0;
 	popup->kind = EVERLIVE_OSD_POPUP_NONE;
+	popup->card_row_count = 0;
+	memset(&popup->volume_mute_rect, 0, sizeof(popup->volume_mute_rect));
+	memset(popup->card_rows, 0, sizeof(popup->card_rows));
 }
 
 static void add_hit(struct everlive_osd_card *card, SDL_Rect rect,
@@ -856,6 +863,8 @@ bool everlive_osd_build_card(SDL_Renderer *renderer,
 	int aspect_index;
 	bool scale_integer;
 	bool signal_live;
+	bool multi_card;
+	bool audio_muted;
 	const char *title = snap && snap->title ? snap->title : "";
 	bool show_input = snap && snap->show_input;
 
@@ -870,6 +879,8 @@ bool everlive_osd_build_card(SDL_Renderer *renderer,
 		aspect_index = 0;
 	scale_integer = snap && snap->scale_integer;
 	signal_live = snap && snap->signal_live;
+	multi_card = snap && snap->card_count > 1;
+	audio_muted = snap && (snap->muted || snap->volume_pct <= 0);
 
 	snprintf(out->details_text, sizeof(out->details_text), "%s",
 		 snap && snap->details ? snap->details : "");
@@ -882,11 +893,13 @@ bool everlive_osd_build_card(SDL_Renderer *renderer,
 		hover = EVERLIVE_OSD_ACTION_NONE;
 
 	snprintf(key, sizeof(key),
-		 "%s|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%.3f|%dx%d",
+		 "%s|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%d|%.3f|%dx%d",
 		 title, input_index, aspect_index, scale_integer ? 1 : 0,
 		 signal_live ? 1 : 0, show_input, snap && snap->pip,
-		 snap && snap->muted, snap && snap->fullscreen,
+		 audio_muted ? 1 : 0, snap && snap->fullscreen,
 		 snap && snap->recording, snap && snap->stats_active,
+		 multi_card ? 1 : 0, snap ? snap->card_count : 0,
+		 snap ? snap->active_card_index : -1,
 		 hover, s, viewport_w, viewport_h);
 	if (out->texture && out->scale == s && out->viewport_w == viewport_w &&
 	    out->viewport_h == viewport_h && strcmp(out->cache_key, key) == 0)
@@ -954,10 +967,11 @@ bool everlive_osd_build_card(SDL_Renderer *renderer,
 	title_w = text_width_tracked(title, g_font_extrabold, title_size,
 				     title_tracking);
 	if (show_input) {
-		int icon_w = glyph_width(EVERLIVE_OSD_ICON_INPUT, icon_size);
-		int label_w = text_width("HDMI 1", g_font_semibold, label_size);
+		int w1 = text_width("HDMI 1", g_font_semibold, label_size);
+		int w2 = text_width("HDMI 2", g_font_semibold, label_size);
+		int label_w = w1 > w2 ? w1 : w2;
 
-		input_seg_w = control_pad * 2 + icon_w + control_gap + label_w;
+		input_seg_w = control_pad * 2 + label_w;
 		input_divider = divider_w;
 		input_group_w = input_seg_w * 2 + input_divider;
 	}
@@ -974,10 +988,13 @@ bool everlive_osd_build_card(SDL_Renderer *renderer,
 
 		scale_w = control_pad * 2 + icon_w + control_gap + label_w;
 	}
-	icon_count = 6 + (show_input ? 1 : 0);
+	icon_count = 5 + (show_input ? 1 : 0);
 	icons_w = icon_count * button + (icon_count - 1) * icon_gap;
 
-	info_w = dot_size + gap + title_w;
+	info_w = multi_card ?
+		(control_pad + dot_size + gap + title_w + control_gap +
+		 chevron_size + control_pad) :
+		(dot_size + gap + title_w);
 	content_w = info_w + info_gap +
 		    (show_input ? input_group_w + gap : 0) +
 		    aspect_w + gap +
@@ -1009,43 +1026,66 @@ bool everlive_osd_build_card(SDL_Renderer *renderer,
 	fill_rounded(surface, 1, 1, width - 2, height - 2,
 		     radius_card > 1 ? radius_card - 1 : 0, bg_color);
 
-	title_x = pad_x + dot_size + gap;
-	title_y = pad_y + (control_h - title_h) / 2;
 	chip_y = pad_y;
-	{
+	if (multi_card) {
+		bool hot = snapshot_hover(snap, EVERLIVE_OSD_ACTION_CARD);
+		int dot_x = pad_x + control_pad;
+		int cx = dot_x + dot_size / 2;
+		int cy = pad_y + control_h / 2;
+		int dot_w = glyph_width(EVERLIVE_OSD_ICON_DOT, dot_size);
+		uint32_t dot_color = signal_live ? EVERLIVE_OSD_LIVE :
+						   EVERLIVE_OSD_LIVE_OFF;
+
+		draw_chip(surface, pad_x, chip_y, info_w, control_h,
+			  radius_group,
+			  hot ? EVERLIVE_OSD_HOVER_BG : EVERLIVE_OSD_CHIP_BG,
+			  hot ? EVERLIVE_OSD_BLUE_BORDER :
+				EVERLIVE_OSD_GROUP_BORDER);
+		title_x = dot_x + dot_size + gap;
+		title_y = pad_y + (control_h - title_h) / 2;
+		draw_glyph(surface, EVERLIVE_OSD_ICON_DOT, dot_size,
+			   cx - dot_w / 2, cy - dot_size / 2,
+			   dot_color, 255);
+		draw_text_tracked(surface, title, g_font_extrabold, title_size,
+				  title_x, title_y, EVERLIVE_OSD_TITLE, 255,
+				  title_tracking, NULL);
+		draw_glyph(surface, EVERLIVE_OSD_ICON_CHEVRON, chevron_size,
+			   pad_x + info_w - control_pad - chevron_size,
+			   pad_y + (control_h - chevron_size) / 2,
+			   hot ? EVERLIVE_OSD_TITLE : EVERLIVE_OSD_TEXT_MUTED,
+			   255);
+		add_hit(out, (SDL_Rect){ pad_x, chip_y, info_w, control_h },
+			EVERLIVE_OSD_ACTION_CARD);
+	} else {
 		int cx = pad_x + dot_size / 2;
 		int cy = pad_y + control_h / 2;
 		int dot_w = glyph_width(EVERLIVE_OSD_ICON_DOT, dot_size);
 		uint32_t dot_color = signal_live ? EVERLIVE_OSD_LIVE :
 						   EVERLIVE_OSD_LIVE_OFF;
 
+		title_x = pad_x + dot_size + gap;
+		title_y = pad_y + (control_h - title_h) / 2;
 		draw_glyph(surface, EVERLIVE_OSD_ICON_DOT, dot_size,
 			   cx - dot_w / 2, cy - dot_size / 2,
 			   dot_color, 255);
+		draw_text_tracked(surface, title, g_font_extrabold, title_size,
+				  title_x, title_y, EVERLIVE_OSD_TITLE, 255,
+				  title_tracking, NULL);
+		add_hit(out, (SDL_Rect){ pad_x, chip_y, info_w, control_h },
+			EVERLIVE_OSD_ACTION_INFO);
 	}
-	draw_text_tracked(surface, title, g_font_extrabold, title_size,
-			  title_x, title_y, EVERLIVE_OSD_TITLE, 255,
-			  title_tracking, NULL);
-	add_hit(out, (SDL_Rect){ pad_x, chip_y, info_w, control_h },
-		EVERLIVE_OSD_ACTION_INFO);
 
 	x = pad_x + info_w + info_gap;
 	if (show_input) {
 		bool group_hot =
 			snapshot_hover(snap, EVERLIVE_OSD_ACTION_INPUT_1) ||
 			snapshot_hover(snap, EVERLIVE_OSD_ACTION_INPUT_2);
-		int icon_w = glyph_width(EVERLIVE_OSD_ICON_INPUT, icon_size);
 		int i;
 
-		if (group_hot) {
-			draw_chip(surface, x, chip_y, input_group_w, control_h,
-				  radius_group, EVERLIVE_OSD_SEGMENT_BG,
-				  EVERLIVE_OSD_HOVER_BORDER);
-		} else {
-			draw_chip(surface, x, chip_y, input_group_w, control_h,
-				  radius_group, EVERLIVE_OSD_SEGMENT_BG,
-				  EVERLIVE_OSD_GROUP_BORDER);
-		}
+		draw_chip(surface, x, chip_y, input_group_w, control_h,
+			  radius_group, EVERLIVE_OSD_SEGMENT_BG,
+			  group_hot ? EVERLIVE_OSD_HOVER_BORDER :
+				      EVERLIVE_OSD_CARD_BORDER);
 		for (i = 0; i < 2; i++) {
 			bool active = i == input_index;
 			bool hot = snapshot_hover(snap,
@@ -1062,16 +1102,18 @@ bool everlive_osd_build_card(SDL_Renderer *renderer,
 			int label_w = text_width(label, g_font_semibold,
 						 label_size);
 			int seg_x = x + i * (input_seg_w + input_divider);
-			int tl = i == 0 ? (radius_group > 1 ? radius_group - 1 : 0) : 0;
-			int tr = i == 0 ? 0 : (radius_group > 1 ? radius_group - 1 : 0);
-			int br = i == 0 ? 0 : (radius_group > 1 ? radius_group - 1 : 0);
-			int bl = i == 0 ? (radius_group > 1 ? radius_group - 1 : 0) : 0;
+			int inner_r = radius_group > 2 ? radius_group - 2 : 0;
+			int tl = i == 0 ? inner_r : 0;
+			int tr = i == 0 ? 0 : inner_r;
+			int br = i == 0 ? 0 : inner_r;
+			int bl = i == 0 ? inner_r : 0;
+			int fill_x = seg_x + (i == 0 ? 2 : 1);
+			int fill_w = input_seg_w - 3;
 
 			if (active || hot) {
-				fill_rounded_corners(surface, seg_x + 1,
-						     chip_y + 1,
-						     input_seg_w - 2,
-						     control_h - 2, tl, tr, br,
+				fill_rounded_corners(surface, fill_x,
+						     chip_y + 2, fill_w,
+						     control_h - 4, tl, tr, br,
 						     bl,
 						     surface_color(surface, fill,
 								   255));
@@ -1079,16 +1121,7 @@ bool everlive_osd_build_card(SDL_Renderer *renderer,
 			text_y = chip_y + (control_h -
 					   text_height(g_font_semibold,
 						       label_size)) / 2;
-			if (active) {
-				icon_x = seg_x + control_pad;
-				draw_glyph(surface, EVERLIVE_OSD_ICON_INPUT,
-					   icon_size, icon_x,
-					   chip_y + (control_h - icon_size) / 2,
-					   color, 255);
-				text_x = icon_x + icon_w + control_gap;
-			} else {
-				text_x = seg_x + (input_seg_w - label_w) / 2;
-			}
+			text_x = seg_x + (input_seg_w - label_w) / 2;
 			draw_text(surface, label, g_font_semibold, label_size,
 				  text_x, text_y, color, 255, NULL);
 			add_hit(out, (SDL_Rect){ seg_x, chip_y, input_seg_w,
@@ -1192,12 +1225,30 @@ bool everlive_osd_build_card(SDL_Renderer *renderer,
 		x += button + icon_gap;					\
 	} while (0)
 
-	DRAW_ICON_BUTTON(EVERLIVE_OSD_ACTION_RECORD,
-			 snap && snap->recording ? EVERLIVE_OSD_ICON_STOP :
-						   EVERLIVE_OSD_ICON_RECORD,
-			 snap && snap->recording,
-			 EVERLIVE_OSD_DANGER_BG, EVERLIVE_OSD_DANGER_BORDER,
-			 EVERLIVE_OSD_ON_ACCENT, EVERLIVE_OSD_DANGER);
+	{
+		bool rec_active = snap && snap->recording;
+		bool rec_hot = snapshot_hover(snap, EVERLIVE_OSD_ACTION_RECORD);
+		int rec_glyph_size = rec_active ? icon_size :
+						  (icon_size * 7) / 10;
+
+		if (rec_glyph_size < 9)
+			rec_glyph_size = 9;
+		draw_icon_button(surface, x, chip_y, button, radius_control,
+				 rec_active ? EVERLIVE_OSD_ICON_STOP :
+					      EVERLIVE_OSD_ICON_RECORD,
+				 rec_glyph_size,
+				 rec_active ? EVERLIVE_OSD_DANGER :
+					      (rec_hot ?
+					       EVERLIVE_OSD_DANGER_BORDER :
+					       EVERLIVE_OSD_DANGER_BG),
+				 EVERLIVE_OSD_DANGER_BORDER,
+				 rec_active ? EVERLIVE_OSD_ON_ACCENT :
+					      EVERLIVE_OSD_DANGER,
+				 true, rec_hot);
+		add_hit(out, (SDL_Rect){ x, chip_y, button, button },
+			EVERLIVE_OSD_ACTION_RECORD);
+		x += button + icon_gap;
+	}
 	if (show_input) {
 		DRAW_ICON_BUTTON(EVERLIVE_OSD_ACTION_PIP,
 				 EVERLIVE_OSD_ICON_PIP,
@@ -1206,13 +1257,11 @@ bool everlive_osd_build_card(SDL_Renderer *renderer,
 				 EVERLIVE_OSD_BLUE_TEXT, EVERLIVE_OSD_TEXT_MUTED);
 	}
 	DRAW_ICON_BUTTON(EVERLIVE_OSD_ACTION_VOLUME,
-			 EVERLIVE_OSD_ICON_VOLUME, false, 0, 0,
-			 EVERLIVE_OSD_TEXT_MUTED, EVERLIVE_OSD_TEXT_MUTED);
-	DRAW_ICON_BUTTON(EVERLIVE_OSD_ACTION_MUTE,
-			 EVERLIVE_OSD_ICON_MUTE,
-			 snap && snap->muted,
+			 audio_muted ? EVERLIVE_OSD_ICON_MUTE :
+				       EVERLIVE_OSD_ICON_VOLUME,
+			 audio_muted,
 			 EVERLIVE_OSD_DANGER_BG, EVERLIVE_OSD_DANGER_BORDER,
-			 EVERLIVE_OSD_ON_ACCENT, EVERLIVE_OSD_TEXT_MUTED);
+			 EVERLIVE_OSD_DANGER, EVERLIVE_OSD_TEXT_MUTED);
 	DRAW_ICON_BUTTON(EVERLIVE_OSD_ACTION_FULLSCREEN,
 			 snap && snap->fullscreen ? EVERLIVE_OSD_ICON_MINIMIZE :
 						    EVERLIVE_OSD_ICON_MAXIMIZE,
@@ -1303,14 +1352,170 @@ int everlive_osd_stats_max_width(int viewport_w, int card_width,
 	if (gap < 6)
 		gap = 6;
 	if (card_width > 0)
-		width = (viewport_w - card_width) / 2 - margin - gap;
+		width = viewport_w - margin * 2 - card_width - gap;
 	else
-		width = viewport_w / 4;
-	if (width < 120)
-		width = 120;
+		width = viewport_w / 3;
+	if (width < 160)
+		width = 160;
 	if (width > viewport_w / 2)
 		width = viewport_w / 2;
 	return width;
+}
+
+int everlive_osd_parse_cards(const char *spec,
+			     struct everlive_osd_card_entry *out,
+			     int max_cards)
+{
+	char buf[1024];
+	char *cursor;
+	char *saveptr = NULL;
+	int count = 0;
+
+	if (!spec || !*spec || !out || max_cards <= 0)
+		return 0;
+	snprintf(buf, sizeof(buf), "%s", spec);
+	for (cursor = strtok_r(buf, ";", &saveptr);
+	     cursor && count < max_cards;
+	     cursor = strtok_r(NULL, ";", &saveptr)) {
+		char *p1 = strchr(cursor, '|');
+		char *p2 = p1 ? strchr(p1 + 1, '|') : NULL;
+		char *p3 = p2 ? strchr(p2 + 1, '|') : NULL;
+		const char *id = cursor;
+		const char *short_label = "";
+		const char *display_name = "";
+		const char *bus = "";
+
+		if (p1) {
+			*p1 = '\0';
+			short_label = p1 + 1;
+		}
+		if (p2) {
+			*p2 = '\0';
+			display_name = p2 + 1;
+		}
+		if (p3) {
+			*p3 = '\0';
+			bus = p3 + 1;
+		}
+		if (!id[0])
+			continue;
+		memset(&out[count], 0, sizeof(out[count]));
+		snprintf(out[count].id, sizeof(out[count].id), "%s", id);
+		snprintf(out[count].short_label,
+			 sizeof(out[count].short_label), "%s",
+			 short_label[0] ? short_label : id);
+		snprintf(out[count].display_name,
+			 sizeof(out[count].display_name), "%s",
+			 display_name[0] ? display_name :
+					   out[count].short_label);
+		snprintf(out[count].bus, sizeof(out[count].bus), "%s", bus);
+		count++;
+	}
+	return count;
+}
+
+void everlive_osd_format_stats_header(char *buf, size_t size,
+				      const char *card_name,
+				      int input_index)
+{
+	const char *name = (card_name && *card_name) ? card_name : "EverLive";
+
+	if (!buf || size == 0)
+		return;
+	if (input_index >= 0)
+		snprintf(buf, size, "%s \xC2\xB7 HDMI %d", name,
+			 input_index + 1);
+	else
+		snprintf(buf, size, "%s", name);
+}
+
+void everlive_osd_format_stats_row1(char *buf, size_t size,
+				    bool signal_live,
+				    unsigned int in_w, unsigned int in_h,
+				    unsigned int out_w, unsigned int out_h,
+				    double fps, const char *suffix)
+{
+	char fps_str[32] = "";
+	char core[192];
+
+	if (!buf || size == 0)
+		return;
+	if (!signal_live || in_w == 0 || in_h == 0) {
+		if (suffix && *suffix)
+			snprintf(buf, size, "No Signal \xC2\xB7 %s", suffix);
+		else
+			snprintf(buf, size, "No Signal");
+		return;
+	}
+	if (fps > 0.05) {
+		double rounded = floor(fps + 0.5);
+
+		if (fabs(fps - rounded) < 0.05)
+			snprintf(fps_str, sizeof(fps_str), " @ %.0f FPS",
+				 rounded);
+		else
+			snprintf(fps_str, sizeof(fps_str), " @ %.2f FPS", fps);
+	}
+	if (out_w > 0 && out_h > 0 && (out_w != in_w || out_h != in_h)) {
+		snprintf(core, sizeof(core),
+			 "%u\xC3\x97%u \xE2\x86\x92 %u\xC3\x97%u%s",
+			 in_w, in_h, out_w, out_h, fps_str);
+	} else {
+		snprintf(core, sizeof(core), "%u\xC3\x97%u%s",
+			 in_w, in_h, fps_str);
+	}
+	if (suffix && *suffix)
+		snprintf(buf, size, "%s \xC2\xB7 %s", core, suffix);
+	else
+		snprintf(buf, size, "%s", core);
+}
+
+static void row2_append(char *buf, size_t size, const char *part)
+{
+	size_t len;
+
+	if (!part || !*part || size == 0)
+		return;
+	len = strlen(buf);
+	if (len >= size - 1)
+		return;
+	snprintf(buf + len, size - len, "%s%s", len ? " \xC2\xB7 " : "", part);
+}
+
+void everlive_osd_format_stats_row2(char *buf, size_t size,
+				    bool signal_live,
+				    const char *pixfmt,
+				    const char *aspect,
+				    bool scale_integer,
+				    unsigned int audio_ch,
+				    bool muted, int volume_pct,
+				    const char *extra)
+{
+	char ch_str[24];
+	char vol_str[24];
+
+	if (!buf || size == 0)
+		return;
+	buf[0] = '\0';
+	if (signal_live && pixfmt && *pixfmt)
+		row2_append(buf, size, pixfmt);
+	if (aspect && *aspect)
+		row2_append(buf, size, aspect);
+	row2_append(buf, size, scale_integer ? "Integer" : "Bilinear");
+	if (audio_ch > 0) {
+		snprintf(ch_str, sizeof(ch_str), "%u ch", audio_ch);
+		row2_append(buf, size, ch_str);
+	}
+	if (muted || volume_pct <= 0) {
+		snprintf(vol_str, sizeof(vol_str), "Muted");
+	} else {
+		int pct = volume_pct > 150 ? 150 : volume_pct;
+
+		snprintf(vol_str, sizeof(vol_str), "Vol %d%%", pct);
+	}
+	row2_append(buf, size, vol_str);
+	if (extra && *extra)
+		row2_append(buf, size, extra);
 }
 
 static uint32_t stats_hash_text(uint32_t hash, const char *text)
@@ -1323,7 +1528,7 @@ static uint32_t stats_hash_text(uint32_t hash, const char *text)
 }
 
 bool everlive_osd_build_stats(SDL_Renderer *renderer,
-			      const char *title,
+			      const char *title, bool signal_live,
 			      const char *row1, const char *row2,
 			      int max_width,
 			      enum everlive_osd_action hover_action,
@@ -1342,6 +1547,8 @@ bool everlive_osd_build_stats(SDL_Renderer *renderer,
 	int pad_y = uscale(14.0f, u);
 	int button = uscale(30.0f, u);
 	int icon_size = uscale(16.0f, u);
+	int dot_size = uscale(EVERLIVE_OSD_DOT_SIZE, u);
+	int dot_gap = uscale(8.0f, u);
 	int radius = uscale(12.0f, u);
 	int button_radius = uscale(8.0f, u);
 	int title_size = uscale(14.0f, u);
@@ -1382,6 +1589,10 @@ bool everlive_osd_build_stats(SDL_Renderer *renderer,
 		button = 22;
 	if (icon_size < 11)
 		icon_size = 11;
+	if (dot_size < 5)
+		dot_size = 5;
+	if (dot_gap < 5)
+		dot_gap = 5;
 	if (radius < 6)
 		radius = 6;
 	if (button_radius < 4)
@@ -1403,7 +1614,7 @@ bool everlive_osd_build_stats(SDL_Renderer *renderer,
 			     title_size);
 	row1_w = text_width(row1 ? row1 : "", g_font_semibold, row1_size);
 	row2_w = text_width(row2 ? row2 : "", g_font_mono, row2_size);
-	content_w = title_w + button + close_gap;
+	content_w = dot_size + dot_gap + title_w + button + close_gap;
 	if (row1_w > content_w)
 		content_w = row1_w;
 	if (row2_w > content_w)
@@ -1415,7 +1626,7 @@ bool everlive_osd_build_stats(SDL_Renderer *renderer,
 	text_max_w = panel_w - pad_x * 2;
 	if (text_max_w < 60)
 		text_max_w = 60;
-	title_max_w = text_max_w - button - close_gap;
+	title_max_w = text_max_w - dot_size - dot_gap - button - close_gap;
 	if (title_max_w < 40)
 		title_max_w = 40;
 
@@ -1430,8 +1641,8 @@ bool everlive_osd_build_stats(SDL_Renderer *renderer,
 	hash = stats_hash_text(hash, text1);
 	hash = stats_hash_text(hash, text2);
 
-	snprintf(key, sizeof(key), "%08x|%d|%d|%.3f|%dx%d",
-		 hash, max_width, (int)hover_action, s,
+	snprintf(key, sizeof(key), "%08x|%d|%d|%d|%.3f|%dx%d",
+		 hash, signal_live ? 1 : 0, max_width, (int)hover_action, s,
 		 viewport_w, viewport_h);
 	if (out->texture && out->scale == s &&
 	    out->viewport_w == viewport_w && out->viewport_h == viewport_h &&
@@ -1475,12 +1686,24 @@ bool everlive_osd_build_stats(SDL_Renderer *renderer,
 	out->hit_count = 1;
 
 	text_x = pad_x;
-	draw_text(surface, title_text, g_font_semibold, title_size, text_x,
+	{
+		int dot_w = glyph_width(EVERLIVE_OSD_ICON_DOT, dot_size);
+		uint32_t dot_color = signal_live ? EVERLIVE_OSD_LIVE :
+						   EVERLIVE_OSD_LIVE_OFF;
+
+		draw_glyph(surface, EVERLIVE_OSD_ICON_DOT, dot_size,
+			   text_x + (dot_size - dot_w) / 2,
+			   pad_y + (header_h - dot_size) / 2,
+			   dot_color, 255);
+	}
+	draw_text(surface, title_text, g_font_semibold, title_size,
+		  text_x + dot_size + dot_gap,
 		  pad_y + (header_h - title_h) / 2, EVERLIVE_OSD_TITLE, 255,
 		  NULL);
 	text_y = pad_y + header_h + header_gap;
 	draw_text(surface, text1, g_font_semibold, row1_size, text_x, text_y,
-		  EVERLIVE_OSD_TITLE, 255, NULL);
+		  signal_live ? EVERLIVE_OSD_TITLE : EVERLIVE_OSD_TEXT_MUTED,
+		  255, NULL);
 	text_y += row1_h + text_gap;
 	draw_text(surface, text2, g_font_mono, row2_size, text_x, text_y,
 		  EVERLIVE_OSD_TEXT_MUTED, 255, NULL);
@@ -1507,6 +1730,82 @@ bool everlive_osd_build_stats(SDL_Renderer *renderer,
 		fprintf(stderr, "[OSD] stats gen=%u scale=%.2f %dx%d hits=%d\n",
 			out->generation, s, panel_w, panel_h, out->hit_count);
 	return true;
+}
+
+void everlive_osd_place_card(SDL_Rect *dst,
+			     const struct everlive_osd_card *card,
+			     bool bottom, float scale,
+			     int win_w, int win_h)
+{
+	int margin;
+
+	if (!dst || !card || card->width <= 0 || card->height <= 0)
+		return;
+	if (win_w <= 0 || win_h <= 0)
+		return;
+	margin = uscale(34.0f, EVERLIVE_OSD_HUB_SCALE * clamp_scale(scale));
+	if (margin < 10)
+		margin = 10;
+
+	dst->w = card->width;
+	dst->h = card->height;
+	dst->x = margin;
+	dst->y = bottom ? win_h - margin - dst->h : margin;
+	if (dst->x + dst->w > win_w - 8)
+		dst->x = win_w - dst->w - 8;
+	if (dst->x < 8)
+		dst->x = 8;
+	if (dst->y < 8)
+		dst->y = 8;
+	if (dst->y + dst->h > win_h - 8)
+		dst->y = win_h - dst->h - 8;
+	if (dst->y < 8)
+		dst->y = 8;
+}
+
+void everlive_osd_place_popup(SDL_Rect *dst,
+			      const struct everlive_osd_popup *popup,
+			      const SDL_Rect *card_dest,
+			      const SDL_Rect *anchor_local,
+			      bool above, float scale,
+			      int win_w, int win_h)
+{
+	int gap;
+	int margin = 10;
+
+	if (!dst || !popup || !card_dest || !anchor_local ||
+	    popup->width <= 0 || popup->height <= 0)
+		return;
+	if (win_w <= 0 || win_h <= 0)
+		return;
+
+	gap = (popup->kind == EVERLIVE_OSD_POPUP_VOLUME) ?
+		uscale(8.0f, EVERLIVE_OSD_HUB_SCALE * clamp_scale(scale)) : 0;
+	if (popup->kind == EVERLIVE_OSD_POPUP_VOLUME && gap < 4)
+		gap = 4;
+
+	dst->w = popup->width;
+	dst->h = popup->height;
+	dst->x = card_dest->x + anchor_local->x;
+	if (above) {
+		dst->y = card_dest->y + anchor_local->y - dst->h - gap;
+		if (dst->y < margin)
+			dst->y = card_dest->y + anchor_local->y +
+				 anchor_local->h + gap;
+	} else {
+		dst->y = card_dest->y + anchor_local->y +
+			 anchor_local->h + gap;
+		if (dst->y + dst->h > win_h - margin)
+			dst->y = card_dest->y + anchor_local->y - dst->h - gap;
+	}
+	if (dst->x + dst->w > win_w - margin)
+		dst->x = win_w - dst->w - margin;
+	if (dst->x < margin)
+		dst->x = margin;
+	if (dst->y + dst->h > win_h - margin)
+		dst->y = win_h - dst->h - margin;
+	if (dst->y < margin)
+		dst->y = margin;
 }
 
 void everlive_osd_place_stats(SDL_Rect *dst,
@@ -1618,7 +1917,7 @@ bool everlive_osd_build_tooltip(SDL_Renderer *renderer,
 	label = action_label(action);
 	shortcut = action_shortcut(action);
 	detail = action_detail(card, action);
-	if (!label || !shortcut)
+	if (!label)
 		return false;
 	snprintf(key, sizeof(key), "%d|%s|%.3f", (int)action,
 		 detail ? detail : "", s);
@@ -1642,16 +1941,25 @@ bool everlive_osd_build_tooltip(SDL_Renderer *renderer,
 		detail_w = text_width(detail, g_font_regular, label_size);
 		detail_h = text_height(g_font_regular, label_size);
 	}
-	key_w = text_width(shortcut, g_font_mono, key_size);
-	key_h = text_height(g_font_mono, key_size);
-	cap_h = key_h + uscale(4.0f, u);
-	cap_w = key_w + key_pad * 2;
+	if (shortcut) {
+		key_w = text_width(shortcut, g_font_mono, key_size);
+		key_h = text_height(g_font_mono, key_size);
+		cap_h = key_h + uscale(4.0f, u);
+		cap_w = key_w + key_pad * 2;
+	} else {
+		key_w = 0;
+		key_h = 0;
+		cap_h = 0;
+		cap_w = 0;
+	}
 	content_h = label_h > cap_h ? label_h : cap_h;
 	if (detail_h > content_h)
 		content_h = detail_h;
-	width = pad * 2 + label_w + gap + cap_w;
+	width = pad * 2 + label_w;
 	if (detail)
-		width += detail_w + gap;
+		width += gap + detail_w;
+	if (shortcut)
+		width += gap + cap_w;
 	height = pad * 2 + content_h;
 	if (width < 1 || height < 1)
 		return false;
@@ -1676,13 +1984,15 @@ bool everlive_osd_build_tooltip(SDL_Renderer *renderer,
 			  detail_x, detail_y, EVERLIVE_OSD_TEXT_MUTED, 255,
 			  NULL);
 	}
-	cap_x = detail ? detail_x + detail_w + gap : pad + label_w + gap;
-	cap_y = (height - cap_h) / 2;
-	draw_chip(surface, cap_x, cap_y, cap_w, cap_h, uscale(6.0f, u),
-		  EVERLIVE_OSD_KBD_BG, EVERLIVE_OSD_GROUP_BORDER);
-	draw_text(surface, shortcut, g_font_mono, key_size,
-		  cap_x + key_pad, cap_y + (cap_h - key_h) / 2,
-		  EVERLIVE_OSD_TITLE, 255, NULL);
+	if (shortcut) {
+		cap_x = detail ? detail_x + detail_w + gap : pad + label_w + gap;
+		cap_y = (height - cap_h) / 2;
+		draw_chip(surface, cap_x, cap_y, cap_w, cap_h, uscale(6.0f, u),
+			  EVERLIVE_OSD_KBD_BG, EVERLIVE_OSD_GROUP_BORDER);
+		draw_text(surface, shortcut, g_font_mono, key_size,
+			  cap_x + key_pad, cap_y + (cap_h - key_h) / 2,
+			  EVERLIVE_OSD_TITLE, 255, NULL);
+	}
 
 	texture = SDL_CreateTextureFromSurface(renderer, surface);
 	SDL_FreeSurface(surface);
@@ -1885,7 +2195,10 @@ void everlive_osd_render_details(SDL_Renderer *renderer,
 bool everlive_osd_build_popup(SDL_Renderer *renderer,
 			      enum everlive_osd_popup_kind kind,
 			      int selected_input, int hover_input,
-			      int volume_pct, int min_width, bool above,
+			      int volume_pct, bool muted,
+			      const struct everlive_osd_card_entry *cards,
+			      int card_count,
+			      int min_width, bool above,
 			      float scale, struct everlive_osd_popup *out)
 {
 	SDL_Surface *surface;
@@ -1902,6 +2215,7 @@ bool everlive_osd_build_popup(SDL_Renderer *renderer,
 	int width;
 	int height;
 	int i;
+	int count = 0;
 
 	if (!renderer || !out || !g_available || kind == EVERLIVE_OSD_POPUP_NONE)
 		return false;
@@ -1909,6 +2223,10 @@ bool everlive_osd_build_popup(SDL_Renderer *renderer,
 		label_size = 11;
 	if (border < 1)
 		border = 1;
+
+	out->card_row_count = 0;
+	memset(&out->volume_mute_rect, 0, sizeof(out->volume_mute_rect));
+	memset(out->card_rows, 0, sizeof(out->card_rows));
 
 	if (kind == EVERLIVE_OSD_POPUP_ASPECT) {
 		static const char *const labels[] = {
@@ -1928,6 +2246,45 @@ bool everlive_osd_build_popup(SDL_Renderer *renderer,
 		if (width < min_w)
 			width = min_w;
 		height = pad * 2 + row_h * 4;
+	} else if (kind == EVERLIVE_OSD_POPUP_CARDS) {
+		int dot_size = uscale(EVERLIVE_OSD_DOT_SIZE, pu);
+		int gap = uscale(EVERLIVE_OSD_GAP, pu);
+		int bus_size = uscale(EVERLIVE_OSD_KEY_SIZE, pu);
+		int min_w = min_width > 0 ? min_width * (int)ss : 0;
+		int max_w = uscale(360.0f, pu);
+		int text_w = 0;
+
+		if (!cards || card_count <= 0)
+			return false;
+		count = card_count > EVERLIVE_OSD_MAX_CARDS ?
+			EVERLIVE_OSD_MAX_CARDS : card_count;
+		if (dot_size < 5)
+			dot_size = 5;
+		if (bus_size < 10)
+			bus_size = 10;
+		for (i = 0; i < count; i++) {
+			const char *name = cards[i].display_name[0] ?
+				cards[i].display_name :
+				(cards[i].short_label[0] ?
+				 cards[i].short_label : cards[i].id);
+			int row_w = dot_size + gap +
+				text_width(name, g_font_semibold, label_size);
+
+			if (cards[i].bus[0] &&
+			    !strstr(name, cards[i].bus)) {
+				row_w += gap +
+					text_width(cards[i].bus, g_font_mono,
+						   bus_size);
+			}
+			if (row_w > text_w)
+				text_w = row_w;
+		}
+		width = text_w + item_pad * 2;
+		if (width < min_w)
+			width = min_w;
+		if (max_w > min_w && width > max_w)
+			width = max_w;
+		height = pad * 2 + row_h * count;
 	} else {
 		int min_w = min_width > 0 ? min_width * (int)ss : 0;
 
@@ -1944,7 +2301,8 @@ bool everlive_osd_build_popup(SDL_Renderer *renderer,
 	if (!surface)
 		return false;
 	SDL_FillRect(surface, NULL, 0);
-	if (kind == EVERLIVE_OSD_POPUP_ASPECT) {
+	if (kind == EVERLIVE_OSD_POPUP_ASPECT ||
+	    kind == EVERLIVE_OSD_POPUP_CARDS) {
 		/* Attached combo dropdown: square on the edge touching the chip. */
 		int top = above ? radius : 0;
 		int bottom = above ? 0 : radius;
@@ -2008,32 +2366,124 @@ bool everlive_osd_build_popup(SDL_Renderer *renderer,
 			out->aspect_rows[i].w = (row.w + (int)ss / 2) / (int)ss;
 			out->aspect_rows[i].h = (row.h + (int)ss / 2) / (int)ss;
 		}
+	} else if (kind == EVERLIVE_OSD_POPUP_CARDS) {
+		int dot_size = uscale(EVERLIVE_OSD_DOT_SIZE, pu);
+		int gap = uscale(EVERLIVE_OSD_GAP, pu);
+		int bus_size = uscale(EVERLIVE_OSD_KEY_SIZE, pu);
+
+		if (dot_size < 5)
+			dot_size = 5;
+		if (bus_size < 10)
+			bus_size = 10;
+		out->card_row_count = count;
+		for (i = 0; i < count; i++) {
+			SDL_Rect row = { border, pad + i * row_h,
+					 width - border * 2, row_h };
+			bool selected = (i == selected_input);
+			bool hovered = (i == hover_input);
+			const char *name = cards[i].display_name[0] ?
+				cards[i].display_name :
+				(cards[i].short_label[0] ?
+				 cards[i].short_label : cards[i].id);
+			int dot_w = glyph_width(EVERLIVE_OSD_ICON_DOT,
+						dot_size);
+			int name_x = row.x + item_pad + dot_size + gap;
+			int bus_w = 0;
+			int name_max_w;
+			char name_buf[128];
+
+			if (hovered) {
+				SDL_FillRect(surface, &row,
+					     surface_color(surface,
+							   EVERLIVE_OSD_BLUE,
+							   255));
+			} else if (selected) {
+				SDL_FillRect(surface, &row,
+					     surface_color(surface,
+							   EVERLIVE_OSD_INPUT_BG,
+							   255));
+			}
+			draw_glyph(surface, EVERLIVE_OSD_ICON_DOT, dot_size,
+				   row.x + item_pad + (dot_size - dot_w) / 2,
+				   row.y + (row_h - dot_size) / 2,
+				   selected ? EVERLIVE_OSD_LIVE :
+					      EVERLIVE_OSD_LIVE_OFF,
+				   255);
+			if (cards[i].bus[0] && !strstr(name, cards[i].bus)) {
+				bus_w = text_width(cards[i].bus, g_font_mono,
+						   bus_size);
+				draw_text(surface, cards[i].bus, g_font_mono,
+					  bus_size,
+					  row.x + row.w - item_pad - bus_w,
+					  row.y + (row_h - text_height(g_font_mono,
+								       bus_size)) / 2,
+					  (selected || hovered) ?
+						EVERLIVE_OSD_BLUE_TEXT :
+						EVERLIVE_OSD_TEXT_DIM,
+					  255, NULL);
+			}
+			name_max_w = row.x + row.w - item_pad - name_x -
+				     (bus_w > 0 ? bus_w + gap : 0);
+			if (name_max_w < 40)
+				name_max_w = 40;
+			elide_text(name, g_font_semibold, label_size,
+				   name_max_w, name_buf, sizeof(name_buf));
+			draw_text(surface, name_buf, g_font_semibold,
+				  label_size, name_x,
+				  row.y + (row_h - text_height(g_font_semibold,
+							       label_size)) / 2,
+				  (selected || hovered) ?
+					  EVERLIVE_OSD_BLUE_TEXT :
+					  EVERLIVE_OSD_TITLE,
+				  255, NULL);
+			out->card_rows[i].x = row.x / (int)ss;
+			out->card_rows[i].y = row.y / (int)ss;
+			out->card_rows[i].w = (row.w + (int)ss / 2) / (int)ss;
+			out->card_rows[i].h = (row.h + (int)ss / 2) / (int)ss;
+		}
 	} else {
-		int pad_x = uscale(12.0f, pu);
+		int pad_x = uscale(10.0f, pu);
+		int mute_btn = uscale(28.0f, pu);
+		int btn_radius = uscale(EVERLIVE_OSD_RADIUS_CONTROL, pu);
 		int icon_size = uscale(EVERLIVE_OSD_ICON_SIZE, pu);
 		int gap = uscale(EVERLIVE_OSD_GAP, pu);
 		int label_size_v = uscale(EVERLIVE_OSD_LABEL_SIZE, pu);
 		int label_w;
 		int track_h = uscale(EVERLIVE_OSD_TRACK_H, pu);
 		int knob = uscale(EVERLIVE_OSD_KNOB_SIZE, pu);
-		int track_x = pad_x + icon_size + gap;
+		int track_x = pad_x + mute_btn + gap;
 		int track_w;
 		int track_y = (height - track_h) / 2;
 		int fill_w;
 		int pct = volume_pct < 0 ? 0 : (volume_pct > 150 ? 150 : volume_pct);
+		bool is_muted = muted || pct <= 0;
 		char pct_text[16];
 		int pct_w;
 
 		if (label_size_v < 11)
 			label_size_v = 11;
-		label_w = text_width("150%", g_font_mono, label_size_v);
-		track_w = width - pad_x * 2 - icon_size - gap * 2 - label_w;
+		label_w = text_width("Muted", g_font_mono, label_size_v);
+		if (text_width("150%", g_font_mono, label_size_v) > label_w)
+			label_w = text_width("150%", g_font_mono, label_size_v);
+		track_w = width - pad_x * 2 - mute_btn - gap * 2 - label_w;
 		if (track_w < 1)
 			track_w = 1;
-		fill_w = (track_w * pct) / 150;
-		draw_glyph(surface, EVERLIVE_OSD_ICON_VOLUME, icon_size,
-			   pad_x, (height - icon_size) / 2,
-			   EVERLIVE_OSD_TEXT_MUTED, 255);
+		fill_w = is_muted ? 0 : (track_w * pct) / 150;
+		draw_icon_button(surface, pad_x, (height - mute_btn) / 2,
+				 mute_btn, btn_radius,
+				 is_muted ? EVERLIVE_OSD_ICON_MUTE :
+					    EVERLIVE_OSD_ICON_VOLUME,
+				 icon_size,
+				 EVERLIVE_OSD_DANGER_BG,
+				 EVERLIVE_OSD_DANGER_BORDER,
+				 is_muted ? EVERLIVE_OSD_DANGER :
+					    EVERLIVE_OSD_TEXT_MUTED,
+				 is_muted, hover_input == 0);
+		out->volume_mute_rect.x = pad_x / (int)ss;
+		out->volume_mute_rect.y = ((height - mute_btn) / 2) / (int)ss;
+		out->volume_mute_rect.w = (mute_btn + (int)ss / 2) / (int)ss;
+		out->volume_mute_rect.h = (mute_btn + (int)ss / 2) / (int)ss;
+
 		fill_rounded(surface, track_x, track_y, track_w, track_h,
 			     track_h / 2,
 			     surface_color(surface, EVERLIVE_OSD_TRACK, 255));
@@ -2046,13 +2496,17 @@ bool everlive_osd_build_popup(SDL_Renderer *renderer,
 		fill_circle(surface, track_x + fill_w,
 			    track_y + track_h / 2, knob / 2,
 			    surface_color(surface, EVERLIVE_OSD_KNOB, 255));
-		snprintf(pct_text, sizeof(pct_text), "%d%%", pct);
+		if (is_muted)
+			snprintf(pct_text, sizeof(pct_text), "Muted");
+		else
+			snprintf(pct_text, sizeof(pct_text), "%d%%", pct);
 		pct_w = text_width(pct_text, g_font_mono, label_size_v);
 		draw_text(surface, pct_text, g_font_mono, label_size_v,
 			  width - pad_x - pct_w,
 			  (height - text_height(g_font_mono,
 						label_size_v)) / 2,
-			  EVERLIVE_OSD_TITLE, 255, NULL);
+			  is_muted ? EVERLIVE_OSD_DANGER : EVERLIVE_OSD_TITLE,
+			  255, NULL);
 		out->volume_track.x = track_x / (int)ss;
 		out->volume_track.y = track_y / (int)ss;
 		out->volume_track.w = (track_w + (int)ss / 2) / (int)ss;

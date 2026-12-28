@@ -20,6 +20,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <pthread.h>
 #include <signal.h>
 #include <stdatomic.h>
 #include <stdint.h>
@@ -32,7 +33,6 @@
 
 #ifdef HAVE_LIBPIPEWIRE
 #include "everlive_audio_tap.h"
-#include <pthread.h>
 static pthread_mutex_t g_audio_tap_lock = PTHREAD_MUTEX_INITIALIZER;
 #endif
 
@@ -128,6 +128,9 @@ struct everlive_state {
 	atomic_ulong pending_parent_winid;
 #ifdef HAVE_SDL2
 	atomic_uint audio_dev;
+	struct everlive_osd_card_entry osd_cards[EVERLIVE_OSD_MAX_CARDS];
+	int osd_card_count;
+	int osd_card_active;
 #endif
 	struct everlive_frame frame[2];
 	struct everlive_v4l2 v4l2[2];
@@ -137,6 +140,31 @@ struct everlive_state {
 	uint64_t last_fps_frames;
 	uint32_t last_profile[2];
 };
+
+#ifdef HAVE_SDL2
+static pthread_mutex_t g_cards_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static int copy_osd_cards(struct everlive_state *st,
+			  struct everlive_osd_card_entry *out,
+			  int *active_out)
+{
+	int count;
+
+	pthread_mutex_lock(&g_cards_lock);
+	count = st->osd_card_count;
+	if (count < 0)
+		count = 0;
+	if (count > EVERLIVE_OSD_MAX_CARDS)
+		count = EVERLIVE_OSD_MAX_CARDS;
+	if (count > 0 && out)
+		memcpy(out, st->osd_cards,
+		       (size_t)count * sizeof(out[0]));
+	if (active_out)
+		*active_out = st->osd_card_active;
+	pthread_mutex_unlock(&g_cards_lock);
+	return count;
+}
+#endif
 
 static struct everlive_state g_everlive = {
 	.started = ATOMIC_VAR_INIT(false),
@@ -216,11 +244,6 @@ static uint64_t now_ns(void)
 }
 
 #ifdef HAVE_SDL2
-static const char *shm_port_name(int port)
-{
-	return port == 0 ? "HDMI IN 1" : "HDMI IN 2";
-}
-
 static const char *aspect_mode_label(int mode)
 {
 	switch (mode) {
@@ -1182,11 +1205,10 @@ static SDL_Rect sdl_fit_rect(int out_w, int out_h, uint32_t src_w,
 
 static bool sdl_card_mode_active(struct everlive_state *st,
 				 struct everlive_sdl *sdl);
-static void sdl_place_osd(SDL_Rect *dst, int width, int height, float scale,
-			  int win_w, int win_h, int pos);
 static void sdl_scale_rect(SDL_Rect *dst, const SDL_Rect *src,
 			   SDL_Renderer *renderer, int win_w, int win_h);
-static void sdl_render_popup(struct everlive_sdl *sdl, int win_w, int win_h,
+static void sdl_render_popup(struct everlive_state *st,
+			     struct everlive_sdl *sdl, int win_w, int win_h,
 			     float scale);
 static void sdl_render_tooltip(struct everlive_sdl *sdl, int win_w, int win_h,
 			       float scale);
@@ -1248,9 +1270,10 @@ static void sdl_render_frame(struct everlive_state *st, struct everlive_sdl *sdl
 			if (card_visible) {
 				SDL_Rect draw;
 
-				sdl_place_osd(&sdl->card_dest,
-					      sdl->card.width, sdl->card.height,
-					      scale, win_w, win_h, pos);
+				everlive_osd_place_card(
+					&sdl->card_dest, &sdl->card,
+					pos == EVERLIVE_OSD_BOTTOM,
+					scale, win_w, win_h);
 				sdl_scale_rect(&draw, &sdl->card_dest,
 					       sdl->renderer, win_w, win_h);
 				SDL_RenderCopy(sdl->renderer,
@@ -1269,7 +1292,7 @@ static void sdl_render_frame(struct everlive_state *st, struct everlive_sdl *sdl
 			if (card_visible)
 				sdl_render_tooltip(sdl, win_w, win_h, scale);
 			if (card_visible)
-				sdl_render_popup(sdl, win_w, win_h, scale);
+				sdl_render_popup(st, sdl, win_w, win_h, scale);
 			if (!sdl->popup_open &&
 			    (card_visible ||
 			     (stats_enabled && sdl->stats.texture)))
@@ -1321,6 +1344,9 @@ static void sdl_card_update(struct everlive_state *st,
 	bool muted = atomic_load_explicit(&st->muted, __ATOMIC_RELAXED);
 	struct gc570d_dev *gc = READ_ONCE(st->gc);
 	bool signal_live = src_w && src_h && !st->frame[port].no_signal;
+	struct everlive_osd_card_entry cards[EVERLIVE_OSD_MAX_CARDS];
+	int card_count;
+	int active_card = -1;
 	struct everlive_osd_snapshot snap;
 
 	if (gc)
@@ -1348,9 +1374,13 @@ static void sdl_card_update(struct everlive_state *st,
 		 source_label, channels ? channels : 2,
 		 rate ? rate : 48000);
 
+	card_count = copy_osd_cards(st, cards, &active_card);
 	memset(&snap, 0, sizeof(snap));
 	snap.title = title;
 	snap.details = details;
+	snap.cards = card_count > 0 ? cards : NULL;
+	snap.card_count = card_count;
+	snap.active_card_index = active_card;
 	snap.signal_live = signal_live;
 	snap.show_input = true;
 	snap.input_index = port;
@@ -1397,24 +1427,6 @@ static void sdl_scale_rect(SDL_Rect *dst, const SDL_Rect *src,
 	dst->y = lroundf((float)src->y * (float)out_h / (float)win_h);
 	dst->w = lroundf((float)src->w * (float)out_w / (float)win_w);
 	dst->h = lroundf((float)src->h * (float)out_h / (float)win_h);
-}
-
-static void sdl_place_osd(SDL_Rect *dst, int width, int height, float scale,
-			  int win_w, int win_h, int pos)
-{
-	int margin = (int)(34.0f * scale + 0.5f);
-	bool bottom = pos == EVERLIVE_OSD_BOTTOM;
-
-	if (margin < 10)
-		margin = 10;
-	dst->w = width;
-	dst->h = height;
-	dst->x = (win_w - width) / 2;
-	dst->y = bottom ? win_h - margin - height : margin;
-	if (dst->x < 0)
-		dst->x = 0;
-	if (dst->y < 0)
-		dst->y = 0;
 }
 
 static void sdl_toast_tone(struct everlive_sdl *sdl, const char *message,
@@ -1504,20 +1516,34 @@ static void sdl_render_toast(struct everlive_state *st,
 	SDL_RenderCopy(sdl->renderer, sdl->toast_texture, NULL, &draw);
 }
 
-static void sdl_popup_build(struct everlive_sdl *sdl, float scale)
+static void sdl_popup_build(struct everlive_state *st,
+			    struct everlive_sdl *sdl, float scale)
 {
 	if (!sdl->popup_open)
 		return;
 	{
-		const struct everlive_osd_hitbox *anchor =
+		enum everlive_osd_action anchor_action =
 			sdl->popup_kind == EVERLIVE_OSD_POPUP_ASPECT
-				? sdl_card_hit(sdl, EVERLIVE_OSD_ACTION_ASPECT)
+				? EVERLIVE_OSD_ACTION_ASPECT
+				: (sdl->popup_kind == EVERLIVE_OSD_POPUP_CARDS
+					? EVERLIVE_OSD_ACTION_CARD
+					: EVERLIVE_OSD_ACTION_NONE);
+		const struct everlive_osd_hitbox *anchor =
+			anchor_action != EVERLIVE_OSD_ACTION_NONE
+				? sdl_card_hit(sdl, anchor_action)
 				: NULL;
 		int min_width = anchor ? anchor->rect.w : 0;
+		bool muted = atomic_load_explicit(&st->muted, __ATOMIC_RELAXED);
+		struct everlive_osd_card_entry cards[EVERLIVE_OSD_MAX_CARDS];
+		int card_count = 0;
 
+		if (sdl->popup_kind == EVERLIVE_OSD_POPUP_CARDS)
+			card_count = copy_osd_cards(st, cards, NULL);
 		everlive_osd_build_popup(sdl->renderer, sdl->popup_kind,
 					 sdl->popup_selected, sdl->popup_hover,
-					 sdl->popup_volume, min_width,
+					 sdl->popup_volume, muted,
+					 card_count > 0 ? cards : NULL,
+					 card_count, min_width,
 					 sdl->popup_above, scale,
 					 &sdl->popup);
 	}
@@ -1525,42 +1551,38 @@ static void sdl_popup_build(struct everlive_sdl *sdl, float scale)
 	sdl->popup_dirty = false;
 }
 
-static void sdl_render_popup(struct everlive_sdl *sdl, int win_w, int win_h,
+static void sdl_render_popup(struct everlive_state *st,
+			     struct everlive_sdl *sdl, int win_w, int win_h,
 			     float scale)
 {
 	const struct everlive_osd_hitbox *anchor;
 	enum everlive_osd_action action =
 		sdl->popup_kind == EVERLIVE_OSD_POPUP_ASPECT
-			? EVERLIVE_OSD_ACTION_ASPECT : EVERLIVE_OSD_ACTION_VOLUME;
+			? EVERLIVE_OSD_ACTION_ASPECT
+			: (sdl->popup_kind == EVERLIVE_OSD_POPUP_CARDS
+				? EVERLIVE_OSD_ACTION_CARD
+				: EVERLIVE_OSD_ACTION_VOLUME);
+	bool above;
 
 	if (!sdl->popup_open)
 		return;
+	above = atomic_load_explicit(&st->osd_pos, __ATOMIC_RELAXED) ==
+		EVERLIVE_OSD_BOTTOM;
+	if (above != sdl->popup_above) {
+		sdl->popup_above = above;
+		sdl->popup_dirty = true;
+	}
 	if (!sdl->popup.texture || sdl->popup_dirty ||
 	    fabsf(sdl->popup_scale - scale) > 0.001f)
-		sdl_popup_build(sdl, scale);
+		sdl_popup_build(st, sdl, scale);
 	if (!sdl->popup.texture)
 		return;
 	anchor = sdl_card_hit(sdl, action);
 	if (!anchor)
 		return;
-	sdl->popup_dest.x = sdl->card_dest.x + anchor->rect.x;
-	sdl->popup_dest.y = sdl->card_dest.y + anchor->rect.y +
-			    anchor->rect.h +
-			    (sdl->popup_kind == EVERLIVE_OSD_POPUP_ASPECT ? 0 : 8);
-	sdl->popup_dest.w = sdl->popup.width;
-	sdl->popup_dest.h = sdl->popup.height;
-	if (sdl->popup_dest.x + sdl->popup_dest.w > win_w - 10)
-		sdl->popup_dest.x = win_w - sdl->popup_dest.w - 10;
-	if (sdl->popup_dest.x < 10)
-		sdl->popup_dest.x = 10;
-	if (sdl->popup_dest.y + sdl->popup_dest.h > win_h - 10) {
-		sdl->popup_dest.y = sdl->card_dest.y + anchor->rect.y -
-				    sdl->popup.height -
-				    (sdl->popup_kind == EVERLIVE_OSD_POPUP_ASPECT ?
-				     0 : 8);
-		if (sdl->popup_dest.y < 10)
-			sdl->popup_dest.y = 10;
-	}
+	everlive_osd_place_popup(&sdl->popup_dest, &sdl->popup,
+				 &sdl->card_dest, &anchor->rect,
+				 sdl->popup_above, scale, win_w, win_h);
 	{
 		SDL_Rect draw;
 
@@ -1748,8 +1770,9 @@ static void sdl_update_hover(struct everlive_state *st,
 	card_visible = sdl_card_mode_active(st, sdl) &&
 		sdl_quicknav_is_active(sdl) && sdl->card.texture;
 	if (card_visible)
-		sdl_place_osd(&sdl->card_dest, sdl->card.width,
-			      sdl->card.height, scale, win_w, win_h, pos);
+		everlive_osd_place_card(&sdl->card_dest, &sdl->card,
+					pos == EVERLIVE_OSD_BOTTOM,
+					scale, win_w, win_h);
 	if (stats_enabled && sdl->stats.texture)
 		everlive_osd_place_stats(&sdl->stats_dest, &sdl->stats,
 					 pos == EVERLIVE_OSD_BOTTOM,
@@ -1825,7 +1848,7 @@ static void sdl_update_popup_hover(struct everlive_sdl *sdl, int x, int y)
 	int hover = -1;
 	int i;
 
-	if (!sdl->popup_open || sdl->popup.kind != EVERLIVE_OSD_POPUP_ASPECT) {
+	if (!sdl->popup_open) {
 		if (sdl->popup_hover != -1)
 			sdl->popup_hover = -1;
 		return;
@@ -1833,11 +1856,26 @@ static void sdl_update_popup_hover(struct everlive_sdl *sdl, int x, int y)
 	if (sdl->popup_dest.w > 0 && SDL_PointInRect(&point, &sdl->popup_dest)) {
 		local.x = x - sdl->popup_dest.x;
 		local.y = y - sdl->popup_dest.y;
-		for (i = 0; i < 4; i++) {
-			if (SDL_PointInRect(&local, &sdl->popup.aspect_rows[i])) {
-				hover = i;
-				break;
+		if (sdl->popup.kind == EVERLIVE_OSD_POPUP_ASPECT) {
+			for (i = 0; i < 4; i++) {
+				if (SDL_PointInRect(&local,
+						    &sdl->popup.aspect_rows[i])) {
+					hover = i;
+					break;
+				}
 			}
+		} else if (sdl->popup.kind == EVERLIVE_OSD_POPUP_CARDS) {
+			for (i = 0; i < sdl->popup.card_row_count; i++) {
+				if (SDL_PointInRect(&local,
+						    &sdl->popup.card_rows[i])) {
+					hover = i;
+					break;
+				}
+			}
+		} else if (sdl->popup.kind == EVERLIVE_OSD_POPUP_VOLUME) {
+			if (SDL_PointInRect(&local,
+					    &sdl->popup.volume_mute_rect))
+				hover = 0;
 		}
 	}
 	if (hover != sdl->popup_hover) {
@@ -1890,12 +1928,12 @@ static bool sdl_handle_mouse(struct everlive_state *st,
 
 		SDL_GetWindowSize(sdl->window, &win_w, &win_h);
 		if (card_visible && win_w > 0 && win_h > 0) {
-			sdl_place_osd(&sdl->card_dest, sdl->card.width,
-				      sdl->card.height,
-				      (float)win_h / 1080.0f,
-				      win_w, win_h,
-				      atomic_load_explicit(&st->osd_pos,
-							   __ATOMIC_RELAXED));
+			int pos = atomic_load_explicit(&st->osd_pos,
+						       __ATOMIC_RELAXED);
+			everlive_osd_place_card(
+				&sdl->card_dest, &sdl->card,
+				pos == EVERLIVE_OSD_BOTTOM,
+				(float)win_h / 1080.0f, win_w, win_h);
 		}
 	}
 	if (event->type == SDL_MOUSEMOTION)
@@ -1923,6 +1961,21 @@ static bool sdl_handle_mouse(struct everlive_state *st,
 			sdl_volume_track_event(st, sdl, event->motion.x, false);
 		return false;
 	}
+	if (event->type == SDL_MOUSEBUTTONDOWN &&
+	    event->button.button == SDL_BUTTON_RIGHT) {
+		action = card_visible ?
+			sdl_hit_card_raw(sdl, event->button.x,
+					 event->button.y) :
+			EVERLIVE_OSD_ACTION_NONE;
+		if (action == EVERLIVE_OSD_ACTION_VOLUME) {
+			sdl_apply_mute(st, sdl,
+				!atomic_load_explicit(&st->muted,
+						      __ATOMIC_RELAXED));
+			sdl->popup_dirty = true;
+			return true;
+		}
+		return false;
+	}
 	if (event->type != SDL_MOUSEBUTTONDOWN ||
 	    event->button.button != SDL_BUTTON_LEFT)
 		return false;
@@ -1945,7 +1998,45 @@ static bool sdl_handle_mouse(struct everlive_state *st,
 			point.x -= sdl->popup_dest.x;
 			point.y -= sdl->popup_dest.y;
 			if (sdl->popup.kind == EVERLIVE_OSD_POPUP_VOLUME) {
-				sdl_volume_track_event(st, sdl, x, true);
+				if (SDL_PointInRect(&point,
+						    &sdl->popup.volume_mute_rect)) {
+					sdl_apply_mute(st, sdl,
+						!atomic_load_explicit(
+							&st->muted,
+							__ATOMIC_RELAXED));
+					sdl->popup_dirty = true;
+				} else {
+					sdl_volume_track_event(st, sdl, x, true);
+				}
+			} else if (sdl->popup.kind == EVERLIVE_OSD_POPUP_CARDS) {
+				struct everlive_osd_card_entry cards[EVERLIVE_OSD_MAX_CARDS];
+				int active_card = -1;
+				int card_count = copy_osd_cards(st, cards,
+								&active_card);
+				int i;
+
+				for (i = 0; i < sdl->popup.card_row_count &&
+					    i < card_count; i++) {
+					if (SDL_PointInRect(&point,
+							    &sdl->popup.card_rows[i])) {
+						if (i != active_card &&
+						    cards[i].id[0]) {
+							char msg[96];
+
+							printf("[HUB] SWITCH_CARD %s\n",
+							       cards[i].id);
+							fflush(stdout);
+							snprintf(msg, sizeof(msg),
+								 "Switching to %s...",
+								 cards[i].short_label[0] ?
+								 cards[i].short_label :
+								 cards[i].id);
+							sdl_toast(sdl, msg);
+						}
+						break;
+					}
+				}
+				sdl_close_popup(sdl);
 			} else if (sdl->popup.kind == EVERLIVE_OSD_POPUP_ASPECT) {
 				static const char *const names[] = {
 					"Auto", "16:9", "4:3", "Stretch"
@@ -1995,6 +2086,21 @@ static bool sdl_handle_mouse(struct everlive_state *st,
 		return true;
 	}
 	switch (action) {
+	case EVERLIVE_OSD_ACTION_CARD:
+		if (sdl->popup_open &&
+		    sdl->popup.kind == EVERLIVE_OSD_POPUP_CARDS) {
+			sdl_close_popup(sdl);
+		} else {
+			int active_card = -1;
+
+			(void)copy_osd_cards(st, NULL, &active_card);
+			sdl->popup_selected = active_card;
+			sdl->popup_above = atomic_load_explicit(&st->osd_pos,
+								__ATOMIC_RELAXED) ==
+					   EVERLIVE_OSD_BOTTOM;
+			sdl_open_popup(sdl, EVERLIVE_OSD_POPUP_CARDS);
+		}
+		break;
 	case EVERLIVE_OSD_ACTION_INPUT_1:
 		gc570d_everlive_set_port(0);
 		sdl_toast(sdl, "Input: HDMI 1");
@@ -2257,6 +2363,9 @@ static bool sdl_handle_events(struct everlive_state *st,
 							    __ATOMIC_RELAXED) ^ 1;
 			atomic_store_explicit(&st->osd_pos, next_pos,
 					      __ATOMIC_RELAXED);
+			sdl->stats_dirty = true;
+			sdl->popup_dirty = true;
+			sdl_card_invalidate(sdl);
 			break;
 		}
 		case SDL_SCANCODE_A: {
@@ -2508,6 +2617,8 @@ static void *everlive_thread(void *arg)
 						     __ATOMIC_RELAXED)) {
 				sdl_card_invalidate(&sdl);
 				sdl.stats_built_ns = 0;
+				sdl.stats_dirty = true;
+				sdl.popup_dirty = true;
 			}
 			for (i = 0; i < 2; i++) {
 				if (updated[i] ||
@@ -2559,37 +2670,41 @@ static void *everlive_thread(void *arg)
 					   sdl.stats_dirty ||
 					   now - sdl.stats_built_ns >=
 						   EVERLIVE_STATUS_NS) {
-					if (src_w && src_h) {
-						if (src_fps)
-							snprintf(row1, sizeof(row1),
-								 "%s · %ux%u -> %ux%u @ %u FPS",
-								 shm_port_name(port), src_w, src_h,
-								 (unsigned int)out_w,
-								 (unsigned int)out_h, src_fps);
-						else
-							snprintf(row1, sizeof(row1),
-								 "%s · %ux%u -> %ux%u",
-								 shm_port_name(port), src_w, src_h,
-								 (unsigned int)out_w,
-								 (unsigned int)out_h);
-					} else {
-						snprintf(row1, sizeof(row1),
-							 "%s · No signal",
-							 shm_port_name(port));
-					}
-					snprintf(row2, sizeof(row2),
-						 "YUYV · %s · %s · %u ch · Vol %s%d%%",
-						 aspect_mode_label(aspect),
-						 scale == EVERLIVE_SCALE_INTEGER ?
-						 "Integer" : "Fit",
-						 shm_port_channels(st, port),
-						 muted ? "Muted/" : "", vol);
+					struct gc570d_dev *gc = READ_ONCE(st->gc);
+					bool no_sig = gc ?
+						(port == 0 ?
+						 READ_ONCE(gc->video0_no_signal) :
+						 READ_ONCE(gc->video_no_signal)) :
+						st->frame[port].no_signal;
+					bool signal_live = !no_sig &&
+							   src_w > 0 &&
+							   src_h > 0;
+					char header[64];
+
+					everlive_osd_format_stats_header(
+						header, sizeof(header),
+						"GC570D", port);
+					everlive_osd_format_stats_row1(
+						row1, sizeof(row1),
+						signal_live, src_w, src_h,
+						(unsigned int)out_w,
+						(unsigned int)out_h,
+						(double)src_fps, NULL);
+					everlive_osd_format_stats_row2(
+						row2, sizeof(row2),
+						signal_live, "YUYV",
+						aspect_mode_label(aspect),
+						scale == EVERLIVE_SCALE_INTEGER,
+						shm_port_channels(st, port),
+						muted, vol, NULL);
 					max_width = everlive_osd_stats_max_width(
 						win_w, sdl.card.width,
 						(float)win_h / 1080.0f);
 					everlive_osd_build_stats(
-						sdl.renderer, "GC570D", row1, row2,
-						max_width, sdl.stats_hover_action,
+						sdl.renderer, header,
+						signal_live, row1, row2,
+						max_width,
+						sdl.stats_hover_action,
 						(float)win_h / 1080.0f,
 						win_w, win_h, &sdl.stats);
 					sdl.stats_built_ns = now;
@@ -2786,6 +2901,31 @@ void gc570d_everlive_set_osd_pos(const char *pos)
 		return;
 	atomic_store_explicit(&g_everlive.osd_pos, parse_osd_pos(pos),
 			      __ATOMIC_RELAXED);
+	atomic_store_explicit(&g_everlive.osd_dirty, true, __ATOMIC_RELAXED);
+}
+
+void gc570d_everlive_set_cards(const char *spec, int active)
+{
+#ifdef HAVE_SDL2
+	struct everlive_osd_card_entry parsed[EVERLIVE_OSD_MAX_CARDS];
+	int count = everlive_osd_parse_cards(spec, parsed,
+					     EVERLIVE_OSD_MAX_CARDS);
+
+	pthread_mutex_lock(&g_cards_lock);
+	g_everlive.osd_card_count = count;
+	if (count > 0)
+		memcpy(g_everlive.osd_cards, parsed,
+		       (size_t)count * sizeof(parsed[0]));
+	if (active >= 0 && active < count)
+		g_everlive.osd_card_active = active;
+	else
+		g_everlive.osd_card_active = count > 0 ? 0 : -1;
+	pthread_mutex_unlock(&g_cards_lock);
+	atomic_store_explicit(&g_everlive.osd_dirty, true, __ATOMIC_RELEASE);
+#else
+	(void)spec;
+	(void)active;
+#endif
 }
 
 void gc570d_everlive_set_osd_mode(const char *mode)

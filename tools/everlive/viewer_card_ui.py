@@ -433,6 +433,85 @@ class CardControlsMixin:
             btn_bind.setVisible(needs_bind)
             if needs_bind and active_card is not None:
                 btn_bind.setToolTip(f"Bind {card_display_name(active_card)} to vfio-pci.")
+        self._sync_osd_cards()
+
+    def _osd_cards_payload(self):
+        cards = list(getattr(self, "_capture_cards", ()) or ())
+        hw = getattr(getattr(self, "streamer", None), "hw_info", None) or {}
+        current_id = card_selection_id(hw)
+        if not cards and hw:
+            cards = [hw]
+        entries = []
+        active_index = 0
+        for card in cards:
+            cid = card_selection_id(card)
+            if not cid:
+                continue
+            model = str(card.get("model") or "")
+            short_label = card_profile.card_short_name(model) or model.upper() or cid
+            bus = str(card.get("pci") or card.get("usb_port") or "")
+            if cid == current_id:
+                active_index = len(entries)
+            entries.append(
+                {
+                    "id": cid,
+                    "short_label": short_label,
+                    "display_name": card_display_name(card),
+                    "bus": bus,
+                }
+            )
+        return entries, active_index
+
+    def _sync_osd_cards(self, *, force: bool = False):
+        ipc = getattr(self, "_ipc", None)
+        if ipc is None or not ipc.connected or not hasattr(ipc, "set_osd_cards"):
+            return
+        entries, active_index = self._osd_cards_payload()
+        key = (
+            tuple(
+                (e["id"], e["short_label"], e["display_name"], e["bus"])
+                for e in entries
+            ),
+            active_index,
+        )
+        if not force and getattr(self, "_last_osd_cards_payload", None) == key:
+            return
+        if ipc.set_osd_cards(entries, active_index):
+            self._last_osd_cards_payload = key
+
+    def _handle_osd_switch_card(self, target_id: str):
+        target_id = str(target_id or "").strip()
+        if not target_id or getattr(self, "_card_switching", False):
+            return
+        current = card_selection_id(getattr(self.streamer, "hw_info", {}) or {})
+        if target_id == current:
+            return
+        if getattr(self, "_remote", False):
+            self._set_vfio_notice(
+                "Remote Session", "Take back capture before switching cards.", seconds=6.0
+            )
+            return
+        cards = list(getattr(self, "_capture_cards", ()) or ())
+        card = next((c for c in cards if card_selection_id(c) == target_id), None)
+        if card is None:
+            detect_fn = _ev("detect_capture_cards", detect_capture_cards)
+            cards = list(detect_fn() or ())
+            self._capture_cards = cards
+            card = next((c for c in cards if card_selection_id(c) == target_id), None)
+        if card is None:
+            return
+        was_fullscreen = bool(getattr(self, "_cinema_fullscreen", False))
+        was_gaming = (getattr(self, "_launch_mode", None) == "gaming") or bool(
+            self.streamer.is_running
+        )
+        if not self.vfio_mode or target_id.startswith("usb:"):
+            _ev("save_settings", save_settings)({"card_pci": target_id})
+            self._card_restart = target_id
+            self.close()
+            return
+        self._switch_resume_gaming = was_gaming
+        self._switch_preserve_fullscreen = was_fullscreen
+        self._switch_card(target_id, self._card_clean_label(target_id))
 
     def _select_card_combo(self, pci: Optional[str]):
         if not hasattr(self, "combo_card"):
@@ -661,10 +740,23 @@ class CardControlsMixin:
         self._card_switching = False
         print(f"[*] Console Hub switched to {label} ({new.model_label}).")
         self._set_vfio_notice("Capture Card", f"Switched to {label}", seconds=5.0)
+        resume_gaming = bool(getattr(self, "_switch_resume_gaming", False))
+        preserve_fs = bool(getattr(self, "_switch_preserve_fullscreen", False))
+        self._switch_resume_gaming = False
+        self._switch_preserve_fullscreen = False
+        if resume_gaming:
+            self.start_gaming_screen()
+        if preserve_fs and not getattr(self, "_cinema_fullscreen", False):
+            self._set_cinema_fullscreen(True)
         self.update_status()
 
     def _card_switch_failed(self, detail: str, pci: Optional[str] = None):
         self._card_switching = False
+        self._switch_resume_gaming = False
+        preserve_fs = bool(getattr(self, "_switch_preserve_fullscreen", False))
+        self._switch_preserve_fullscreen = False
+        if preserve_fs and getattr(self, "_cinema_fullscreen", False) and not self.streamer.is_running:
+            self._set_cinema_fullscreen(False)
         if pci:
             self._card_errors[pci] = detail
         self._select_card_combo(card_selection_id(getattr(self.streamer, "hw_info", {})))

@@ -660,6 +660,8 @@ class PreviewMixin:
         active = bool(getattr(self, "recorder", None) and self.recorder.is_recording)
         self._ipc.set_recording(active)
         self._osd_recording_state = active
+        if hasattr(self, "_sync_osd_cards"):
+            self._sync_osd_cards()
 
     def _set_cinema_fullscreen(self, enabled: bool):
         self._cinema_fullscreen = bool(enabled)
@@ -842,7 +844,9 @@ class PreviewMixin:
         else:
             self._launch_mode = None
             self._webcam_stop()
-            if getattr(self, "_cinema_fullscreen", False):
+            if getattr(self, "_cinema_fullscreen", False) and not getattr(
+                self, "_switch_preserve_fullscreen", False
+            ):
                 self._set_cinema_fullscreen(False)
 
         if self._launch_mode == "studio" and getattr(self, "_cinema_fullscreen", False):
