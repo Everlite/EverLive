@@ -78,7 +78,9 @@ enum everlive_osd_mode {
 	EVERLIVE_OSD_MODE_CARD = 2,
 };
 
+#ifdef HAVE_SDL2
 static enum everlive_osd_action g_hover_action = EVERLIVE_OSD_ACTION_NONE;
+#endif
 
 struct everlive_frame {
 	uint32_t width;
@@ -309,6 +311,7 @@ static unsigned int shm_port_source_fps(const struct everlive_state *st, int por
 	return gc->video_source_fps ? gc->video_source_fps : 60;
 }
 
+#ifdef HAVE_SDL2
 static bool shm_port_source_interlaced(const struct everlive_state *st, int port)
 {
 	struct gc570d_dev *gc = READ_ONCE(st->gc);
@@ -318,6 +321,7 @@ static bool shm_port_source_interlaced(const struct everlive_state *st, int port
 	return port == 0 ? gc->video0_input_interlaced :
 			   gc->video_input_interlaced;
 }
+#endif
 
 static unsigned int shm_port_profile(const struct everlive_state *st, int port)
 {
@@ -2857,6 +2861,12 @@ void gc570d_everlive_set_mute(bool muted)
 
 void gc570d_everlive_push_audio(int port, const uint8_t *pcm, size_t bytes)
 {
+#if !defined(HAVE_LIBPIPEWIRE) && !defined(HAVE_SDL2)
+	(void)port;
+	(void)pcm;
+	(void)bytes;
+	return;
+#else
 	int active_port;
 	int vol;
 	bool muted;
@@ -2922,6 +2932,7 @@ void gc570d_everlive_push_audio(int port, const uint8_t *pcm, size_t bytes)
 		SDL_QueueAudio((SDL_AudioDeviceID)dev, out_pcm,
 			       (Uint32)out_bytes);
 	}
+#endif
 #endif
 }
 

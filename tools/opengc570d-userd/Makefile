@@ -24,9 +24,12 @@ CORE_LIB := $(CORE_DIR)/libeverlive_core.a
 CORE_V4L2_DIR := $(CORE_DIR)/v4l2
 
 USER_CFLAGS := $(CFLAGS) $(FORTIFY_CFLAGS) $(WARN_CFLAGS) -std=gnu11 \
-	-D_GNU_SOURCE -DGC570D_USERSPACE -DGC570D_DEVELOPER_DEBUGFS \
+	-D_GNU_SOURCE -DGC570D_USERSPACE \
 	-DEVERLIVE_VERSION='"$(EVERLIVE_VERSION)"' \
 	-Isrc -I. -I$(CORE_DIR) -I$(CORE_DIR)/osd
+ifeq ($(GC570D_DEBUGFS),1)
+USER_CFLAGS += -DGC570D_DEVELOPER_DEBUGFS
+endif
 override LDFLAGS += -pthread -Wl,-z,relro,-z,now
 USER_LDFLAGS := $(LDFLAGS) -lm -lrt
 
@@ -46,6 +49,9 @@ PW_LIBS    := $(shell $(PKG_CONFIG) --libs libpipewire-0.3 2>/dev/null)
 ifneq ($(strip $(SDL_LIBS)),)
 USER_CFLAGS += -DHAVE_SDL2 $(SDL_CFLAGS) $(SDL_TTF_CFLAGS) $(X11_CFLAGS)
 USER_LDFLAGS += $(SDL_LIBS) $(SDL_TTF_LIBS) $(X11_LIBS)
+OSD_DEPS := $(CORE_DIR)/osd/everlive_osd-gc570d.o
+else
+OSD_DEPS :=
 endif
 
 ifneq ($(strip $(PW_LIBS)),)
@@ -89,8 +95,8 @@ TARGETS := opengc570d-userd gc570d-ctl libgc570d-v4l2.so
 
 all: $(TARGETS)
 
-opengc570d-userd: $(USERD_OBJS) $(OSD_OBJ) $(AUDIO_TAP_DEPS) $(CORE_LIB)
-	$(CC) $(USER_CFLAGS) -o $@ $(USERD_OBJS) $(OSD_OBJ) $(AUDIO_TAP_DEPS) $(USER_LDFLAGS) $(LDFLAGS) $(CORE_LIB)
+opengc570d-userd: $(USERD_OBJS) $(OSD_DEPS) $(AUDIO_TAP_DEPS) $(CORE_LIB)
+	$(CC) $(USER_CFLAGS) -o $@ $(USERD_OBJS) $(OSD_DEPS) $(AUDIO_TAP_DEPS) $(USER_LDFLAGS) $(LDFLAGS) $(CORE_LIB)
 	@chmod 0755 $@
 
 $(CORE_LIB):
@@ -130,7 +136,7 @@ libgc570d-v4l2.so: src/gc570d-v4l2.c \
 test selftest:
 	$(MAKE) -C ../../tests test
 
--include $(USERD_OBJS:.o=.d) $(OSD_OBJ:.o=.d) $(AUDIO_TAP_DEPS:.o=.d)
+-include $(USERD_OBJS:.o=.d) $(OSD_DEPS:.o=.d) $(AUDIO_TAP_DEPS:.o=.d)
 
 PREFIX     ?= /usr/local
 DESTDIR    ?=

@@ -815,10 +815,14 @@ class Harness:
             planned_cmds: List[Dict[str, Any]] = []
             for entry in self.coload_cards:
                 binary = everlive_multi.find_engine_binary(entry["model"])
-                if binary:
+                planned_binary = binary
+                if not planned_binary and self.config.dry_run:
+                    bin_entry = everlive_multi.ENGINE_BINARIES.get(entry["model"])
+                    planned_binary = bin_entry[1] if bin_entry else entry["model"]
+                if planned_binary:
                     cmd, env = everlive_multi.build_engine_command(
                         {"model": entry["model"], "pci": entry["bdf"]},
-                        binary,
+                        planned_binary,
                         socket=entry["socket"],
                         shm_name=entry["shm_name"],
                         headless=True,
@@ -950,10 +954,14 @@ class Harness:
             extra_args.extend(["--v4l2-2", second])
         cmd: List[str] = []
         env: Dict[str, str] = {}
-        if binary:
+        planned_binary = binary
+        if not planned_binary and self.config.dry_run:
+            bin_entry = everlive_multi.ENGINE_BINARIES.get(self.card)
+            planned_binary = bin_entry[1] if bin_entry else self.card
+        if planned_binary:
             cmd, env = everlive_multi.build_engine_command(
                 {"model": self.card, "pci": self.bdf},
-                binary,
+                planned_binary,
                 socket=everlive_client.socket_path(),
                 headless=True,
                 extra_args=extra_args,

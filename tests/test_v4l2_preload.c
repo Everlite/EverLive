@@ -31,9 +31,8 @@
 #define TEST_GC570D_NODE2 "/dev/video61"
 #define TEST_HWSUHD_NODE "/dev/video64"
 #define TEST_GC573_BASE 0x50000000U
-#define TEST_GC570D_BASE 0x51000000U
-#define TEST_HWSUHD_BASE 0x58000000U
-#define TEST_SHARED_COOKIE 0x52000000U
+#define TEST_GC570D_BASE 0x40000000U
+#define TEST_HWSUHD_BASE 0x60000000U
 
 #define TEST_GC573_SHM "/gc573_v4l2_shm"
 #define TEST_GC570D_SHM "/gc570d_v4l2_shm"
@@ -262,7 +261,7 @@ static int run_dirent(void)
 }
 
 /* -------------------------------------------------------------------------
- * GC573 + GC570D co-load, including an intentionally shared cookie
+ * GC573 + GC570D / HWSUHD + GC570D co-load with isolated mmap_base ranges
  * ------------------------------------------------------------------------- */
 
 static int query_cookie(int fd, uint32_t index, uint32_t *cookie,
@@ -330,14 +329,18 @@ static int run_coload(const char *peer)
 	CHECK(cookie_b == TEST_GC570D_BASE);
 
 	if (!use_hwsuhd) {
-		/* GC573 1 and GC570D 2 deliberately share the same numeric cookie. */
+		/* GC573 and GC570D use disjoint mmap_base ranges even across buffers. */
 		CHECK(query_cookie(fd_a, 1, &cookie_a, &len_a) == 0);
 		CHECK(query_cookie(fd_b, 2, &cookie_b, &len_b) == 0);
-		CHECK(cookie_a == TEST_SHARED_COOKIE);
-		CHECK(cookie_b == TEST_SHARED_COOKIE);
+		CHECK(cookie_a == peer_base + 0x02000000U);
+		CHECK(cookie_b == TEST_GC570D_BASE + 2U * 0x00800000U);
+		CHECK(cookie_a != cookie_b);
 	} else {
 		CHECK(query_cookie(fd_a, 1, &cookie_a, &len_a) == 0);
 		CHECK(query_cookie(fd_b, 1, &cookie_b, &len_b) == 0);
+		CHECK(cookie_a == peer_base + 0x02000000U);
+		CHECK(cookie_b == TEST_GC570D_BASE + 0x00800000U);
+		CHECK(cookie_a != cookie_b);
 	}
 
 	errno = 0;

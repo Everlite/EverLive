@@ -540,6 +540,8 @@ class TestInstallerUX(unittest.TestCase):
             "/usr/share/pipewire/pipewire.conf.d/50-everlive-capture.conf",
             "stop_and_remove_user_services",
             "unbind_vfio_cards",
+            "vendor=0x8888",
+            "vendor=0x1f33",
         ):
             self.assertIn(expected, uninstall_text)
 
@@ -558,6 +560,86 @@ class TestInstallerUX(unittest.TestCase):
             self.assertIn("pre_remove()", hook_text)
             self.assertIn("post_remove()", hook_text)
             self.assertIn("everlive-vfio-bind", hook_text)
+            self.assertIn("vendor=0x8888", hook_text)
+            self.assertIn("vendor=0x1f33", hook_text)
+
+    def test_uninstall_validates_saved_driver_name_before_modprobe(self) -> None:
+        unbind_src = _extract_func(UNINSTALL_SH, "unbind_vfio_cards")
+
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            sys_root = td_path / "sys"
+            pci_dir = sys_root / "bus" / "pci" / "devices"
+            vfio_drv = sys_root / "bus" / "pci" / "drivers" / "vfio-pci"
+            vfio_drv.mkdir(parents=True)
+            state_dir = td_path / "state"
+            state_dir.mkdir()
+
+            def _add_pci(bdf: str, saved_driver: str) -> None:
+                dev = pci_dir / bdf
+                dev.mkdir(parents=True)
+                (dev / "vendor").write_text("0x1461\n", encoding="utf-8")
+                (dev / "device").write_text("0x0054\n", encoding="utf-8")
+                (dev / "subsystem_vendor").write_text("0x1461\n", encoding="utf-8")
+                (dev / "subsystem_device").write_text("0x5730\n", encoding="utf-8")
+                (dev / "driver_override").write_text("vfio-pci\n", encoding="utf-8")
+                (dev / "driver").symlink_to(vfio_drv)
+                (state_dir / bdf).write_text(saved_driver + "\n", encoding="utf-8")
+
+            _add_pci("0000:0a:00.0", "good_drv-1")
+            _add_pci("0000:0b:00.0", "--remove")
+            _add_pci("0000:0c:00.0", "bad;id")
+
+            mock_bin = td_path / "bin"
+            mock_bin.mkdir()
+            modprobe_log = td_path / "modprobe.log"
+            mock_modprobe = mock_bin / "modprobe"
+            mock_modprobe.write_text(
+                f"#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{modprobe_log}'\nexit 0\n",
+                encoding="utf-8",
+            )
+            mock_modprobe.chmod(0o755)
+
+            script = (
+                "#!/usr/bin/env bash\n"
+                "set -euo pipefail\n"
+                f"PATH='{mock_bin}:/usr/bin:/bin'\n"
+                f"export EVERLIVE_SYS_ROOT='{sys_root}'\n"
+                f"export EVERLIVE_VFIO_STATE_DIR='{state_dir}'\n"
+                f"{unbind_src}\n"
+                "unbind_vfio_cards ''\n"
+            )
+            res = subprocess.run(
+                ["bash", "-c", script], capture_output=True, text=True, check=False
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertEqual(modprobe_log.read_text(encoding="utf-8").splitlines(), ["good_drv-1"])
+
+    def test_everlive_service_duo_input_parses_pretty_and_minified_json(self) -> None:
+        service_sh = REPO_ROOT / "tools" / "libeverlive-core" / "everlive-service.sh"
+        text = service_sh.read_text(encoding="utf-8")
+        match = re.search(r'saved_duo_input="\$\((.+)\)"\s*$', text, re.MULTILINE)
+        self.assertIsNotNone(match, "Could not locate saved_duo_input extraction line")
+        expr = match.group(1)
+
+        with tempfile.TemporaryDirectory() as td:
+            settings = Path(td) / "settings.json"
+            cases = [
+                ('{\n  "card_pci": "0000:03:00.0",\n  "duo_input": 1\n}\n', "1"),
+                ('{"card_pci":"0000:03:00.0","duo_input":1,"volume":100}\n', "1"),
+                ('{"duo_input":1}\n', "1"),
+                ('{"other_duo_input":1,"duo_input":0}\n', "0"),
+                ('{"other_duo_input":1}\n', ""),
+            ]
+            for payload, expected in cases:
+                settings.write_text(payload, encoding="utf-8")
+                res = subprocess.run(
+                    ["bash", "-c", f'settings_file="{settings}"; printf "%s" "$({expr})"'],
+                    capture_output=True,
+                    text=True,
+                    check=True,
+                )
+                self.assertEqual(res.stdout, expected, f"Failed for payload: {payload!r}")
 
 
 if __name__ == "__main__":

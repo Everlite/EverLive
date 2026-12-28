@@ -153,7 +153,7 @@ All PCIe userspace engines (`gc573_user_streamer`, `opengc570d-userd`, `hws_user
 | S3 sleep hook | `everlive-sleep` + `everlive.service` | `everlive-sleep` / `gc570d-sleep.sh` + `opengc570d-userd.service` | `everlive-sleep` + `everlive.service` |
 | Discovery | `everlive_vfio` + core registry | `everlive_vfio` + core registry | `everlive_vfio` + private sysfs scan |
 | Bind script | `everlive-vfio-bind` (`vfio_pci_bind.sh` shim) | `everlive-vfio-bind` (`gc570d-vfio-bind.sh` shim) | `everlive-vfio-bind` (`hws-vfio-bind.sh` shim) |
-| v4l2 mmap base | `0x50000000` | `0x51000000` | `0x58000000` |
+| v4l2 mmap base | `0x50000000` | `0x40000000` | `0x60000000` |
 | Audio tap | `everlive_audio_tap` (`--audio-tap`, multi: `everlive-gc573-<bdf>-audio`) | `everlive_audio_tap` (`--audio-tap`) + per-input sinks (`gc570d_hdmi{1,2}_audio`, multi: `gc570d-<bdf>-hdmi{1,2}-audio`) | `everlive_audio_tap` (`--audio-tap`, multi: `everlive-hwsuhd-<bdf>-audio`) |
 
 ---

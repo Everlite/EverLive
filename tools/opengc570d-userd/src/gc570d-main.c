@@ -51,6 +51,7 @@ static int gc570d_bridge_init(struct gc570d_dev *gc)
 	return 0;
 }
 
+#ifdef GC570D_DEVELOPER_DEBUGFS
 static ssize_t gc570d_bridge_init_write(struct file *file,
 					const char __user *buffer,
 					size_t count, loff_t *position)
@@ -82,6 +83,7 @@ static const struct file_operations gc570d_bridge_init_fops = {
 	.write = gc570d_bridge_init_write,
 	.llseek = noop_llseek,
 };
+#endif
 
 void gc570d_set_reset_bit(struct gc570d_dev *gc, unsigned int bit,
 			  bool asserted)
@@ -144,6 +146,7 @@ static int gc570d_frontend_init(struct gc570d_dev *gc)
 	return 0;
 }
 
+#ifdef GC570D_DEVELOPER_DEBUGFS
 static ssize_t gc570d_frontend_init_write(struct file *file,
 					  const char __user *buffer,
 					  size_t count, loff_t *position)
@@ -175,6 +178,7 @@ static const struct file_operations gc570d_frontend_init_fops = {
 	.write = gc570d_frontend_init_write,
 	.llseek = noop_llseek,
 };
+#endif
 
 static int gc570d_receiver_reset(struct gc570d_dev *gc)
 {
@@ -186,6 +190,7 @@ static int gc570d_receiver_reset(struct gc570d_dev *gc)
 	return 0;
 }
 
+#ifdef GC570D_DEVELOPER_DEBUGFS
 static ssize_t gc570d_receiver_reset_write(struct file *file,
 					   const char __user *buffer,
 					   size_t count, loff_t *position)
@@ -217,6 +222,7 @@ static const struct file_operations gc570d_receiver_reset_fops = {
 	.write = gc570d_receiver_reset_write,
 	.llseek = noop_llseek,
 };
+#endif
 
 static int gc570d_hdmi2_base_init(struct gc570d_dev *gc)
 {
@@ -455,6 +461,7 @@ out_unlock:
 				      ret ? retry_delay : next_delay);
 }
 
+#ifdef GC570D_DEVELOPER_DEBUGFS
 static ssize_t gc570d_xilinx_reset_write(struct file *file,
 					 const char __user *buffer,
 					 size_t count, loff_t *position)
@@ -500,6 +507,7 @@ static const struct file_operations gc570d_xilinx_reset_fops = {
 	.write = gc570d_xilinx_reset_write,
 	.llseek = noop_llseek,
 };
+#endif
 
 static void gc570d_resume_work(struct work_struct *work);
 

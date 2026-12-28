@@ -3135,6 +3135,7 @@ int main(int argc, char **argv)
 	live.enable_sdl = !headless;
 	live.headless = headless;
 #else
+	(void)headless;
 	live.enable_sdl = false;
 	live.headless = true;
 #endif
@@ -3268,6 +3269,7 @@ int main(int argc, char **argv)
 				"[gc570d WARN] Audio tap '%s' unavailable\n",
 				tap_target);
 #else
+		(void)audio_tap_use_default;
 		fprintf(stderr,
 			"[gc570d WARN] --audio-tap ignored: built without PipeWire support\n");
 #endif
