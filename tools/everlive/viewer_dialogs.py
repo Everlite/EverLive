@@ -127,32 +127,72 @@ class DialogsMixin:
             return
         self._background_service_status = status
         self._background_service_active = status.active
-        text = status.label
-        if status.detail:
-            text += f"\n{status.detail}"
-        if self.lbl_background_service.text() != text:
-            self.lbl_background_service.setText(text)
+        systemd_ok = getattr(status, "systemd_available", True)
+
         if status.active:
-            _set_stylesheet_cached(self.lbl_background_service, "color: #5ED4B2; font-size: 11px;")
+            dot_color = ui_theme.MINT
+            head_text = "Active"
+            head_css = "color: #7FD8C0; font-size: 13.5px; font-weight: 700;"
             self.lbl_card_title.setToolTip(f"Status: {status.label}")
         elif status.installed:
-            _set_stylesheet_cached(self.lbl_background_service, "color: #A8A1BC; font-size: 11px;")
+            dot_color = ui_theme.WARN
+            head_text = "Stopped"
+            head_css = "color: #E8B36B; font-size: 13.5px; font-weight: 700;"
             if self.lbl_card_title.toolTip().startswith("Status: Background service"):
                 self.lbl_card_title.setToolTip("Status: Standby")
         else:
-            _set_stylesheet_cached(
-                self.lbl_background_service,
-                f"color: {ui_theme.WARN}; font-size: 11px;",
-            )
+            dot_color = ui_theme.TEXT_DIM
+            head_text = "Uninstalled"
+            head_css = f"color: {ui_theme.TEXT_DIM}; font-size: 13.5px; font-weight: 700;"
             if self.lbl_card_title.toolTip().startswith("Status: Background service"):
                 self.lbl_card_title.setToolTip("Status: Standby")
 
-        systemd_ok = getattr(status, "systemd_available", True)
-        self.btn_service_install.setEnabled(bool(not status.installed and systemd_ok))
-        self.btn_service_enable.setEnabled(bool(status.installed and not status.enabled))
-        self.btn_service_disable.setEnabled(bool(status.installed and status.enabled))
-        self.btn_service_start.setEnabled(bool(status.installed and not status.active))
-        self.btn_service_stop.setEnabled(bool(status.active))
+        if hasattr(self, "service_status_dot"):
+            self.service_status_dot.set_color(dot_color)
+        if self.lbl_background_service.text() != head_text:
+            self.lbl_background_service.setText(head_text)
+        if hasattr(self.lbl_background_service, "setToolTip"):
+            self.lbl_background_service.setToolTip(status.label)
+        _set_stylesheet_cached(self.lbl_background_service, head_css)
+
+        if hasattr(self, "lbl_background_service_detail"):
+            detail_text = str(status.detail or "").strip()
+            self.lbl_background_service_detail.setText(detail_text)
+            self.lbl_background_service_detail.setVisible(bool(detail_text))
+
+        if hasattr(self, "btn_service_install"):
+            self.btn_service_install.setVisible(not status.installed)
+            self.btn_service_install.setEnabled(bool(not status.installed and systemd_ok))
+
+        if hasattr(self, "_service_installed_box"):
+            self._service_installed_box.setVisible(bool(status.installed))
+
+        if hasattr(self, "btn_service_toggle"):
+            toggle_text = "Stop Service" if status.active else "Start Service"
+            toggle_obj = "btnLaunchStop" if status.active else "btnPrimary"
+            self.btn_service_toggle.setText(toggle_text)
+            if self.btn_service_toggle.objectName() != toggle_obj:
+                self.btn_service_toggle.setObjectName(toggle_obj)
+                self.btn_service_toggle.style().unpolish(self.btn_service_toggle)
+                self.btn_service_toggle.style().polish(self.btn_service_toggle)
+            self.btn_service_toggle.setEnabled(bool(status.installed and systemd_ok))
+
+        if hasattr(self, "chk_service_autostart"):
+            self.chk_service_autostart.blockSignals(True)
+            self.chk_service_autostart.setChecked(bool(status.enabled))
+            self.chk_service_autostart.blockSignals(False)
+            self.chk_service_autostart.setEnabled(bool(status.installed and systemd_ok))
+
+        # Keep compatibility for headless tests that stub legacy buttons.
+        if hasattr(self, "btn_service_enable"):
+            self.btn_service_enable.setEnabled(bool(status.installed and not status.enabled))
+        if hasattr(self, "btn_service_disable"):
+            self.btn_service_disable.setEnabled(bool(status.installed and status.enabled))
+        if hasattr(self, "btn_service_start"):
+            self.btn_service_start.setEnabled(bool(status.installed and not status.active))
+        if hasattr(self, "btn_service_stop"):
+            self.btn_service_stop.setEnabled(bool(status.active))
+
         user_unit = bool(
             status.unit_path
             and Path(status.unit_path).parent == Path(os.path.expanduser("~/.config/systemd/user"))
@@ -161,8 +201,20 @@ class DialogsMixin:
         self.btn_service_uninstall.setToolTip(
             "Remove the user-installed unit."
             if user_unit
-            else "This unit is owned by the package; use Disable or your package manager."
+            else "This unit is owned by the package; use Start at Login or your package manager."
         )
+
+    def _on_service_start_stop_clicked(self):
+        if self._background_service_active:
+            self._service_stop()
+        else:
+            self._service_start()
+
+    def _on_service_autostart_toggled(self, checked: bool):
+        if checked:
+            self._service_enable()
+        else:
+            self._service_disable()
 
     def _apply_service_action(self, title: str, action):
         ok, message = action()
@@ -179,9 +231,17 @@ class DialogsMixin:
                 "Stop the Local Engine First",
                 "The background service needs exclusive access to the card.",
             )
+            if hasattr(self, "chk_service_autostart"):
+                self.chk_service_autostart.blockSignals(True)
+                self.chk_service_autostart.setChecked(False)
+                self.chk_service_autostart.blockSignals(False)
             return
         if self._apply_service_action("Background Service", service_manager.enable):
             QTimer.singleShot(1200, self._ipc_try_attach)
+        elif hasattr(self, "chk_service_autostart"):
+            self.chk_service_autostart.blockSignals(True)
+            self.chk_service_autostart.setChecked(False)
+            self.chk_service_autostart.blockSignals(False)
 
     def _service_start(self):
         if self.streamer.is_running and not self._background_service_active:
@@ -202,6 +262,10 @@ class DialogsMixin:
         if self._apply_service_action("Background Service", service_manager.disable):
             self._background_service_active = False
             self._refresh_service_status()
+        elif hasattr(self, "chk_service_autostart"):
+            self.chk_service_autostart.blockSignals(True)
+            self.chk_service_autostart.setChecked(True)
+            self.chk_service_autostart.blockSignals(False)
 
     def _service_uninstall(self):
         answer = QMessageBox.question(
@@ -312,16 +376,23 @@ class DialogsMixin:
 
         obs_status = plan.obs.status_label
         if plan.recommended_path == "uvc":
-            rec_text = "Recommended: Direct USB UVC camera in OBS"
+            obs_summary = (
+                "Native USB UVC camera — add Video Capture Device (V4L2) directly in OBS "
+                "(no preload or loopback needed)."
+            )
         elif plan.recommended_path == "loopback":
-            rec_text = "Recommended: V4L2 Loopback (OBS is sandboxed or loopback active)"
+            lb_nodes = ", ".join(plan.loopback_nodes) or V4L2_DEFAULT_DEVICE
+            obs_summary = (
+                f"OBS ({obs_status}): use V4L2 Loopback ({lb_nodes}) below for "
+                "sandboxed or system-wide capture."
+            )
         else:
-            rec_text = "Recommended: Preload Virtual Camera (module-free)"
-        self.lbl_obs_detected.setText(f"Card: {plan.card_name} · OBS: {obs_status} · {rec_text}")
-        self.lbl_obs_path_preload_title.setText(plan.preload_title)
-        self.lbl_obs_path_preload_desc.setText(plan.preload_summary)
-        self.lbl_obs_path_loopback_title.setText(plan.loopback_title)
-        self.lbl_obs_path_loopback_desc.setText(plan.loopback_summary)
+            pl_nodes = ", ".join(plan.preload_nodes) or "userspace SHM"
+            obs_summary = (
+                f"OBS ({obs_status}): launch with LD_PRELOAD for module-free capture "
+                f"({pl_nodes}), or use V4L2 Loopback below for Flatpak/Snap."
+            )
+        self.lbl_obs_detected.setText(obs_summary)
         self.txt_obs_snippet.setPlainText(plan.snippet)
 
         preload_lib = self.card_profile.preload_library or "userspace SHM"
@@ -404,7 +475,7 @@ class DialogsMixin:
             )
             self.btn_obs_quick_shortcut.setVisible(can_quick_obs)
             self.btn_obs_quick_shortcut.setText(
-                "Recreate OBS Shortcut" if plan.obs.launcher_installed else "Create OBS Shortcut"
+                "Recreate Shortcut" if plan.obs.launcher_installed else "Create Shortcut"
             )
 
     def _open_app_shortcuts(self):

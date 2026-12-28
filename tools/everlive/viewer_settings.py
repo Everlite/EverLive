@@ -37,6 +37,7 @@ from ui_widgets import (  # noqa: F401
     IconButton,
     SegmentedControl,
     StatusChip,
+    StatusDot,
     ToggleRow,
     ToggleSwitch,
 )
@@ -758,6 +759,43 @@ def card_display_name(card: Dict[str, Optional[str]]) -> str:
     return f"{short} · {pci}"
 
 
+def card_picker_label(card: Dict[str, Optional[str]]) -> str:
+    """Clean dropdown label: ``"<short_name> · <friendly_name>"``."""
+    model = str(card.get("model") or "").strip()
+    if model:
+        prof = card_profile.static_profile(model)
+        if prof.model == model.lower() and prof.display_name:
+            return prof.display_name
+    short = card_profile.card_short_name(model or None)
+    if short:
+        return short
+    return str(card.get("pci") or "Capture Card")
+
+
+def card_slot_tag(
+    card: Dict[str, Optional[str]],
+    cards: Optional[Sequence[Dict[str, Optional[str]]]] = None,
+) -> str:
+    """Short slot/bus tag: ``"06:00.0"`` (or ``"USB"`` for USB cards)."""
+    if (
+        card.get("usb_port")
+        or str(card.get("bus") or "").lower() == "usb"
+        or str(card.get("mode") or "").lower() == "uvc"
+    ):
+        return "USB"
+    pci = str(card.get("pci") or "").strip()
+    if not pci:
+        return ""
+    domains = set()
+    for entry in cards or ():
+        epci = str(entry.get("pci") or "").strip()
+        if ":" in epci:
+            domains.add(epci.split(":", 1)[0].lower())
+    if len(domains) <= 1 and pci.startswith("0000:"):
+        return pci[5:]
+    return pci
+
+
 def card_bound_state_label(card: Dict[str, Optional[str]]) -> Tuple[str, str]:  # nosec B603
     """Return ``(bound_state, driver_name)`` for a detected card dict."""  # nosec B110
     mode = str(card.get("mode") or "unknown").lower()
@@ -830,11 +868,16 @@ def format_card_switcher_item(
     error: str = "",
     doctor_hint: Optional[str] = None,
     doctor_checks: Optional[Sequence[Dict[str, str]]] = None,
+    cards: Optional[Sequence[Dict[str, Optional[str]]]] = None,
 ) -> Tuple[str, str]:
     """Return ``(item_text, tooltip_text)`` for a card-switcher entry."""
     base = card_display_name(card)
     bound, driver = card_bound_state_label(card)
-    parts = [base, f"{bound} ({driver})"]
+    primary = card_picker_label(card)
+    slot = card_slot_tag(card, cards=cards)
+    parts = [primary]
+    if slot:
+        parts.append(slot)
     rec_clean = str(recording_text or "").strip()
     err_clean = str(error or "").strip()
     hint_clean = (
@@ -847,9 +890,6 @@ def format_card_switcher_item(
     if err_clean:  # nosec B607 B603
         short_err = err_clean if len(err_clean) <= 36 else f"{err_clean[:35]}…"
         parts.append(f"⚠ {short_err}")
-    if hint_clean:
-        short_hint = hint_clean if len(hint_clean) <= 44 else f"{hint_clean[:43]}…"
-        parts.append(f"Doctor: {short_hint}")
 
     model_slug = str(card.get("model") or "")
     full_name = card_profile.static_profile(model_slug).display_name if model_slug else base
@@ -1289,6 +1329,9 @@ try:
         QPlainTextEdit,
         QTextEdit,
         QGraphicsOpacityEffect,
+        QListView,
+        QStyle,
+        QStyledItemDelegate,
     )
     from PySide6.QtCore import (
         Qt,
@@ -1300,6 +1343,8 @@ try:
         QEvent,
         QUrl,
         QSize,
+        QPoint,
+        QRect,
         QRectF,
         QPointF,
         QProcess,
@@ -1308,6 +1353,7 @@ try:
     from PySide6.QtGui import (
         QGuiApplication,
         QFont,
+        QFontMetrics,
         QIcon,
         QColor,
         QKeySequence,
@@ -1322,6 +1368,7 @@ try:
         QPainterPath,
         QImage,
         QRegion,
+        QTextOption,
     )
 
     HAS_QT = True
@@ -1340,6 +1387,7 @@ except ImportError:
     QEvent = None
     QFileDialog = None
     QFont = None
+    QFontMetrics = None
     QFrame = None
     QGraphicsOpacityEffect = None
     QGridLayout = None
@@ -1352,6 +1400,7 @@ except ImportError:
     QLabel = None
     QLineEdit = None
     QLinearGradient = None
+    QListView = None
     QMainWindow = None
     QMenu = None
     QMessageBox = None
@@ -1361,9 +1410,11 @@ except ImportError:
     QPen = None
     QPixmap = None
     QPlainTextEdit = None
+    QPoint = None
     QPointF = None
     QProcess = None
     QPushButton = None
+    QRect = None
     QRectF = None
     QRegion = None
     QRunnable = None
@@ -1374,8 +1425,11 @@ except ImportError:
     QSlider = None
     QSocketNotifier = None
     QStackedWidget = None
+    QStyle = None
+    QStyledItemDelegate = None
     QSystemTrayIcon = None
     QTextEdit = None
+    QTextOption = None
     QThreadPool = None
     QTimer = None
     QUrl = None

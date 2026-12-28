@@ -535,6 +535,10 @@ class RecorderMixin:
     def _refresh_camera_controls(self):
         if not hasattr(self, "_cam_ctrl_layout"):
             return
+        if not getattr(self, "uvc_mode", False):
+            if hasattr(self, "_card_cam_ctrl"):
+                self._card_cam_ctrl.setVisible(False)
+            return
         while self._cam_ctrl_layout.count():
             item = self._cam_ctrl_layout.takeAt(0)
             w = item.widget()
@@ -544,13 +548,9 @@ class RecorderMixin:
 
         dev = self.combo_pip_device.currentData() or ""
         ctrls = everlive_cam.query_camera_controls(dev)
+        if hasattr(self, "_card_cam_ctrl"):
+            self._card_cam_ctrl.setVisible(bool(ctrls))
         if not ctrls:
-            lbl = QLabel(
-                "No hardware V4L2 controls available for this camera (or camera disconnected)."
-            )
-            lbl.setObjectName("hintText")
-            lbl.setWordWrap(True)
-            self._cam_ctrl_layout.addWidget(lbl, 0, 0, 1, 2)
             self.btn_cam_reset.setEnabled(False)
             return
 

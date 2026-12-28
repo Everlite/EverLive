@@ -183,7 +183,7 @@ def call(method: str, params=None, *, path=None, timeout: float = 0.5):
     sock.settimeout(timeout)
     try:
         sock.connect(path)
-        sock.sendall(json.dumps(request).encode() + b"\n")
+        sock.sendall(json.dumps(request, ensure_ascii=False).encode("utf-8") + b"\n")
 
         buf = b""
         deadline = time.monotonic() + timeout
@@ -215,6 +215,29 @@ def probe(timeout: float = 0.25, path=None):
     reply all mean "no usable remote session".
     """
     return call("hello", path=path, timeout=timeout)
+
+
+def encode_osd_cards_spec(cards) -> str:
+    """Serialize detected capture cards into the wire spec string for C OSD."""
+
+    def _clean(val) -> str:
+        text = str(val or "").strip()
+        for ch in ("|", ";", "\r", "\n", '"', "\\"):
+            text = text.replace(ch, " ")
+        return " ".join(text.split())
+
+    entries = []
+    for card in cards or ():
+        if not isinstance(card, dict):
+            continue
+        cid = _clean(card.get("id"))
+        if not cid:
+            continue
+        short_label = _clean(card.get("short_label")) or cid
+        display_name = _clean(card.get("display_name")) or short_label
+        bus = _clean(card.get("bus"))
+        entries.append(f"{cid}|{short_label}|{display_name}|{bus}")
+    return ";".join(entries)
 
 
 if QSocketNotifier is not None:
@@ -405,6 +428,16 @@ if QSocketNotifier is not None:
             """
             return self.request("osd.mode.set", {"mode": str(mode).strip().lower()})
 
+        def set_osd_cards(self, cards, active_index: int = 0) -> bool:
+            """Push the detected capture card list to the engine Quick Nav OSD."""
+            return self.request(
+                "osd.cards.set",
+                {
+                    "cards": encode_osd_cards_spec(cards),
+                    "active": int(active_index),
+                },
+            )
+
         def set_recording(self, active: bool) -> bool:
             """Mirror the Hub recorder state on the engine OSD."""
             return self.request("record.state", {"active": bool(active)})
@@ -515,7 +548,9 @@ if QSocketNotifier is not None:
             if self._sock is None:
                 return False
             try:
-                payload = json.dumps(message, separators=(",", ":")).encode()
+                payload = json.dumps(message, ensure_ascii=False, separators=(",", ":")).encode(
+                    "utf-8"
+                )
             except (TypeError, ValueError):
                 return False
 

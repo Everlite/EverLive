@@ -111,7 +111,7 @@ TARGETS := test_card_registry test_compat test_frame_convert test_framestore tes
            test_ipc test_ipc_server test_edid test_config test_framegen \
            test_audio_probe test_log test_nosignal test_version \
            test_vfio \
-           test_gc573_edid test_osd_utf8 test_sigpipe test_doctor
+           test_gc573_edid test_osd_utf8 test_osd_layout test_sigpipe test_doctor
 
 # Every target here is host-testable (no capture hardware required), so the
 # whole suite can run under TSan.  The V4L2 DSOs are included explicitly so the
@@ -276,6 +276,13 @@ test_gc573_edid: test_gc573_edid.c $(GC573_DIR)/src/gc573_user_edid.c \
 test_osd_utf8: test_osd_utf8.c $(CORE_DIR)/osd/everlive_utf8.h
 	$(CC) $(CFLAGS) $(INCLUDES) $(DEPFLAGS) -o $@ test_osd_utf8.c
 
+test_osd_layout: test_osd_layout.c $(CORE_DIR)/osd/everlive_osd.c \
+		$(CORE_DIR)/osd/everlive_osd.h $(CORE_DIR)/osd/everlive_osd_theme.h \
+		$(CORE_DIR)/osd/everlive_utf8.h
+	$(CC) $(CFLAGS) $(INCLUDES) $(shell pkg-config --cflags sdl2 SDL2_ttf) \
+		$(DEPFLAGS) -o $@ test_osd_layout.c $(CORE_DIR)/osd/everlive_osd.c \
+		$(shell pkg-config --libs sdl2 SDL2_ttf) -lm
+
 # Reproduces the daemons' SIGPIPE contract with a real closed pipe.
 test_sigpipe: test_sigpipe.c
 	$(CC) $(CFLAGS) $(DEPFLAGS) -o $@ test_sigpipe.c
@@ -390,6 +397,7 @@ test: all
 	@./test_vfio
 	@echo "=== shared parsers ==="
 	@./test_osd_utf8
+	@./test_osd_layout
 	@echo "=== signal handling ==="
 	@./test_sigpipe
 	@echo "=== All EverLive tests passed ==="

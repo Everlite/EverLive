@@ -227,12 +227,16 @@ void apply_ipc_command(const struct gc573_ipc_cmd *cmd,
 				 __ATOMIC_RELAXED);
 		if (cmd->f > 0.0f)
 			__atomic_store_n(&g_audio_mute_flag, 0, __ATOMIC_RELAXED);
+		g_stats_dirty = true;
+		osd_card_invalidate();
 		printf("[IPC] Audio gain: %d%%\n",
 		       (int)(cmd->f * 100.0f + 0.5f));
 		break;
 	case GC573_IPC_CMD_AUDIO_MUTE:
 		__atomic_store_n(&g_audio_mute_flag, cmd->a ? 1 : 0,
 				 __ATOMIC_RELAXED);
+		g_stats_dirty = true;
+		osd_card_invalidate();
 		printf("[IPC] Audio mute: %s\n", cmd->a ? "on" : "off");
 		break;
 	case GC573_IPC_CMD_AUDIO_CHANNELS: {
@@ -263,8 +267,18 @@ void apply_ipc_command(const struct gc573_ipc_cmd *cmd,
 	case GC573_IPC_CMD_OSD_POSITION:
 		if (cmd->a >= 0 && cmd->a < (int32_t)OSD_POS_COUNT)
 			g_osd_pos = (enum osd_position)cmd->a;
+		osd_position_changed();
 		printf("[IPC] OSD position: %s\n", osd_pos_name(g_osd_pos));
 		break;
+	case GC573_IPC_CMD_OSD_CARDS: {
+		char spec[1024];
+		int active = -1;
+
+		gc573_ipc_copy_osd_cards(spec, sizeof(spec), &active);
+		osd_set_cards(spec, active);
+		printf("[IPC] OSD cards updated (active=%d)\n", active);
+		break;
+	}
 	case GC573_IPC_CMD_RECORD_STATE:
 		__atomic_store_n(&g_recording_flag, cmd->a ? 1 : 0,
 				 __ATOMIC_RELAXED);

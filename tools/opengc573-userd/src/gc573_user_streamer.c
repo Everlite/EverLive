@@ -986,6 +986,7 @@ int main(int argc, char *argv[])
 				} else if (event.key.keysym.sym == SDLK_p) {
 					g_osd_pos = (enum osd_position)
 						((g_osd_pos + 1) % OSD_POS_COUNT);
+					osd_position_changed();
 					printf("[OSD] Position: %s\n",
 					       osd_pos_name(g_osd_pos));
 					fflush(stdout);

@@ -259,7 +259,7 @@ static int rpc_require_dev(int fd, const char *id)
 
 static void rpc_hello(int fd, const char *id)
 {
-	char result[640];
+	char result[768];
 	char path_esc[128];
 	int n;
 
@@ -271,6 +271,7 @@ static void rpc_hello(int fd, const char *id)
 		     "\"led.set\",\"led.mode.set\",\"audio.volume.set\","
 		     "\"audio.mute.set\",\"audio.channels.set\","
 		     "\"osd.set\",\"osd.position.set\",\"osd.mode.set\","
+		     "\"osd.cards.set\","
 		     "\"aspect.set\","
 		     "\"scale.set\",\"input.set\",\"pip.set\",\"framegen.set\","
 		     "\"mode.set\",\"hotplug\",\"edid.set\",\"record.state\"]}",
@@ -702,6 +703,18 @@ static bool rpc_is_unsupported(const char *method)
 	return false;
 }
 
+static void rpc_osd_cards(int fd, const char *id, const char *line)
+{
+	char spec[1024] = "";
+	long active = -1;
+
+	(void)everlive_json_get_string(line, "cards", spec, sizeof(spec));
+	if (!everlive_json_get_long(line, "active", &active))
+		active = -1;
+	gc570d_everlive_set_cards(spec, (int)active);
+	rpc_ok(fd, id);
+}
+
 static bool rpc_dispatch(int fd, const char *id, const char *method,
 			 const char *line, void *userdata)
 {
@@ -729,6 +742,8 @@ static bool rpc_dispatch(int fd, const char *id, const char *method,
 		rpc_osd_pos(fd, id, line);
 	else if (strcmp(method, "osd.mode.set") == 0)
 		rpc_osd_mode(fd, id, line);
+	else if (strcmp(method, "osd.cards.set") == 0)
+		rpc_osd_cards(fd, id, line);
 	else if (strcmp(method, "record.state") == 0)
 		rpc_record_state(fd, id, line);
 	else if (strcmp(method, "aspect.set") == 0)

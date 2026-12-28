@@ -85,6 +85,7 @@ enum hws_ipc_mode {
 	HWS_IPC_CMD_HDR_EV,
 	HWS_IPC_CMD_RECORD_STATE,
 	HWS_IPC_CMD_QUICKNAV_TOGGLE,
+	HWS_IPC_CMD_OSD_CARDS,
 };
 
 /*
@@ -238,5 +239,7 @@ bool hws_ipc_has_clients(void);
  * The returned pointer stays valid until the next hws_ipc_start().
  */
 const char *hws_ipc_socket_path(void);
+
+void hws_ipc_copy_osd_cards(char *buf, size_t size, int *active_out);
 
 #endif /* HWS_IPC_H */

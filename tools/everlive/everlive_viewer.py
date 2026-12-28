@@ -157,8 +157,10 @@ from viewer_settings import (
     card_bound_state_label,
     card_display_name,
     card_doctor_hint,
+    card_picker_label,
     card_profile,
     card_selection_id,
+    card_slot_tag,
     detect_capture_cards,
     detect_card_profile,
     detect_gc573_driver,
@@ -270,6 +272,7 @@ if HAS_QT:
             streamer_mode: bool = False,
             headless_start: bool = False,
             v4l2_device: Optional[str] = None,
+            resume_fullscreen: bool = False,
         ):
             super().__init__()
             self.setFocusPolicy(Qt.StrongFocus)
@@ -288,6 +291,7 @@ if HAS_QT:
             self.saved_cfg = load_settings()
             self._headless_start = headless_start
             self._v4l2_device = v4l2_device
+            self._resume_fullscreen_once = bool(resume_fullscreen)
             # Remote control: set once we attach to a streamer we did not
             # start ourselves (it owns the card, we only observe it).
             self._remote = False
@@ -580,6 +584,8 @@ if HAS_QT:
                     self.toggle_recording()
                 elif act == "exit_fullscreen":
                     self._exit_cinema_fullscreen()
+                elif isinstance(act, tuple) and act[0] == "switch_card":
+                    self._handle_osd_switch_card(act[1])
                 elif isinstance(act, tuple) and act[0] == "fg_mult":
                     ui_key = mult_to_key.get(act[1])
                     if ui_key and hasattr(self, "combo_framegen"):
@@ -661,6 +667,8 @@ if HAS_QT:
                 self.right_dock.setVisible(advanced and not self._cinema_fullscreen)
             if hasattr(self, "telemetry_strip"):
                 self.telemetry_strip.setVisible(advanced and not self._cinema_fullscreen)
+            if hasattr(self, "chip_bar_capture"):
+                self.chip_bar_capture.setVisible(not advanced)
             if hasattr(self, "btn_resync"):
                 self.btn_resync.setVisible(advanced)
             self._apply_responsive_chrome()
@@ -681,7 +689,7 @@ if HAS_QT:
                     self.lbl_card_title.setText(label)
             if hasattr(self, "top_bar"):
                 self.top_bar.setSpacing(6 if narrow else 8)
-                self.top_bar.setContentsMargins(12 if narrow else 16, 14, 12 if narrow else 16, 14)
+                self.top_bar.setContentsMargins(12 if narrow else 16, 0, 12 if narrow else 16, 0)
             if hasattr(self, "lbl_hints"):
                 self.lbl_hints.setVisible(False)
             # The deck drops secondary readouts before they start clipping.
@@ -748,15 +756,15 @@ if HAS_QT:
                         else ("USB capture in standby", "idle")
                     )
                 if getattr(self, "_remote", False):
-                    return "Remote • No Signal", "accent"
+                    return "Remote · No Signal", "accent"
                 if getattr(self, "_launch_mode", None):
-                    return "CAPTURE ACTIVE • No Signal", "warn"
-                return "Standby • No Signal", "idle"
+                    return "CAPTURE ACTIVE · No Signal", "warn"
+                return "Standby · No Signal", "idle"
 
             resolution = str(live.get("resolution") or "—")
             rate = str(live.get("framerate") or "")
             state = "USB VIDEO ACTIVE" if getattr(self, "uvc_mode", False) else "CAPTURE ACTIVE"
-            text = f"{state} • {resolution}"
+            text = f"{state} · {resolution}"
             if rate:
                 text += f" @ {rate}"
             return text, "active"
@@ -775,12 +783,12 @@ if HAS_QT:
             if not hasattr(self, "chip_bar_capture"):
                 return
             text, tone = self._compact_signal_text()
-            if self.chip_bar_capture.state_text() != text:
+            if self.chip_bar_capture.state_text() != text or self.chip_bar_capture.tone() != tone:
                 self.chip_bar_capture.set_state(text, tone)
-            width = self.chip_bar_capture.fontMetrics().horizontalAdvance(text) + 34
+            width = self.chip_bar_capture.fontMetrics().horizontalAdvance(text) + 46
             self.chip_bar_capture.setMinimumWidth(width)
             self.chip_bar_capture.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Fixed)
-            self.chip_bar_capture.setVisible(True)
+            self.chip_bar_capture.setVisible(getattr(self, "ui_mode", "simple") != "advanced")
 
         def _apply_capture_controls(self):
             """Sync the passive capture chip and the idle Start button."""
@@ -1008,7 +1016,7 @@ def _destroy_qt_objects(app, window):
         pass
 
 
-def _restart_on_card(pci: str):
+def _restart_on_card(pci: str, *, resume_fullscreen: bool = False, resume_gaming: bool = False):
     """Re-launch the Hub on another capture card (card selector).
 
     In a git checkout this goes through play.sh, which builds the card's
@@ -1018,6 +1026,14 @@ def _restart_on_card(pci: str):
     env = dict(os.environ)
     env["EVERLIVE_CARD_PCI"] = pci
     env.pop("EVERLIVE_CARD", None)
+    if resume_fullscreen:
+        env["EVERLIVE_RESUME_FULLSCREEN"] = "1"
+    else:
+        env.pop("EVERLIVE_RESUME_FULLSCREEN", None)
+    if resume_gaming or resume_fullscreen:
+        env["EVERLIVE_RESUME_GAMING"] = "1"
+    else:
+        env.pop("EVERLIVE_RESUME_GAMING", None)
     play = os.path.normpath(
         os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "play.sh")
     )
@@ -1026,7 +1042,11 @@ def _restart_on_card(pci: str):
     try:
         if not pci.startswith("usb:") and os.access(play, os.X_OK):
             os.execve(play, [play], env)
-        args = [a for a in sys.argv[1:] if a not in ("--tray", "--minimized")]
+        args = [
+            a for a in sys.argv[1:] if a not in ("--tray", "--minimized", "--resume-fullscreen")
+        ]
+        if resume_fullscreen:
+            args.append("--resume-fullscreen")
         os.execve(sys.executable, [sys.executable, os.path.abspath(__file__)] + args, env)
     except OSError as exc:
         print(f"[!] Restart failed ({exc}); start EverLive again to use {pci}.")
@@ -1161,7 +1181,15 @@ def main():
         action="store_true",
         help="Run strictly module-free without v4l2loopback",
     )
+    parser.add_argument(
+        "--resume-fullscreen",
+        action="store_true",
+        help=argparse.SUPPRESS,
+    )
     args = parser.parse_args()
+    resume_fs_env = os.environ.pop("EVERLIVE_RESUME_FULLSCREEN", "") == "1"
+    resume_gaming_env = os.environ.pop("EVERLIVE_RESUME_GAMING", "") == "1"
+    resume_fullscreen = bool(args.resume_fullscreen or resume_fs_env)
 
     if args.no_loopback:
         save_settings({"v4l2_loopback": False})
@@ -1265,7 +1293,7 @@ def main():
 
     streamer = GameStreamer(vdev=args.device, adev=args.audio, force_mpv=args.mpv)
     streamer.aspect = args.aspect
-    if args.fullscreen or args.streamer_mode:
+    if args.fullscreen or args.streamer_mode or resume_fullscreen or resume_gaming_env:
         streamer._cli_autostart = True
 
     if streamer.vfio_mode:
@@ -1364,6 +1392,7 @@ def main():
                 streamer_mode=args.streamer_mode,
                 headless_start=args.headless,
                 v4l2_device=args.v4l2,
+                resume_fullscreen=resume_fullscreen,
             )
             if not args.tray:
                 window.show()
@@ -1394,10 +1423,16 @@ def main():
             window._multiview_stop()
             window._webcam_stop()
             restart_pci = getattr(window, "_card_restart", None)
+            restart_fs = bool(getattr(window, "_card_restart_fullscreen", False))
+            restart_gaming = bool(getattr(window, "_card_restart_gaming", False))
             _destroy_qt_objects(app, window)
             del window
             if restart_pci:
-                _restart_on_card(restart_pci)
+                _restart_on_card(
+                    restart_pci,
+                    resume_fullscreen=restart_fs,
+                    resume_gaming=restart_gaming,
+                )
             sys.exit(code)
     finally:
         for sock in (sig_r, sig_w):
