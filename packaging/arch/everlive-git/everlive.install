@@ -87,8 +87,77 @@ post_install() {
 MSG
 }
 
+_unbind_vfio_cards() {
+    local helper=/usr/libexec/everlive-vfio-bind
+    local dev bdf v d sv sd drv override model force_flag
+
+    for dev in /sys/bus/pci/devices/*; do
+        [ -d "$dev" ] || continue
+        bdf=${dev##*/}
+        v=$(cat "$dev/vendor" 2>/dev/null || true)
+        d=$(cat "$dev/device" 2>/dev/null || true)
+        sv=$(cat "$dev/subsystem_vendor" 2>/dev/null || true)
+        sd=$(cat "$dev/subsystem_device" 2>/dev/null || true)
+        drv=""
+        if [ -L "$dev/driver" ]; then
+            drv=$(basename "$(readlink -f "$dev/driver" 2>/dev/null || true)")
+        fi
+        override=$(cat "$dev/driver_override" 2>/dev/null || true)
+
+        model=""
+        force_flag=""
+        if [ "$v" = "0x1461" ] && [ "$d" = "0x0055" ]; then
+            model=gc573
+        elif [ "$v" = "0x1461" ] && [ "$d" = "0x0054" ]; then
+            if [ "$sv" = "0x1461" ] && [ "$sd" = "0x5700" ]; then
+                model=gc570d
+            elif [ "$sv" = "0x1461" ] && [ "$sd" = "0x5730" ]; then
+                model=gc573
+            elif [ "$drv" = "vfio-pci" ] || [ "$override" = "vfio-pci" ]; then
+                model=gc573
+                force_flag=--force
+            fi
+        elif [ "$sd" = "0x0007" ]; then
+            case "$v:$d" in
+                0x8888:0x8581|0x8888:0x85a1|0x8888:0x8591|0x1f33:0x8581)
+                    model=hwsuhd
+                    ;;
+            esac
+        fi
+
+        [ -n "$model" ] || continue
+        if [ "$drv" != "vfio-pci" ] && [ "$override" != "vfio-pci" ]; then
+            continue
+        fi
+        if [ -x "$helper" ]; then
+            if [ -n "$force_flag" ]; then
+                "$helper" --card "$model" --bdf "$bdf" "$force_flag" --unbind 2>/dev/null || true
+            else
+                "$helper" --card "$model" --bdf "$bdf" --unbind 2>/dev/null || true
+            fi
+        fi
+    done
+    rm -rf /run/everlive-vfio 2>/dev/null || true
+}
+
 post_upgrade() {
     _caps
     _cleanup_legacy_config
     _legacy_warning
+}
+
+pre_remove() {
+    _unbind_vfio_cards
+}
+
+post_remove() {
+    udevadm control --reload-rules 2>/dev/null || true
+    udevadm trigger --subsystem-match=misc --sysname-match=vfio 2>/dev/null || true
+    udevadm trigger --subsystem-match=pci --attr-match=vendor=0x1461 2>/dev/null || true
+    cat <<'MSG'
+>>> If you enabled an EverLive per-user systemd service, disable it in your
+>>> user session:
+>>>   systemctl --user disable --now everlive.service opengc570d-userd.service
+>>>   systemctl --user daemon-reload
+MSG
 }

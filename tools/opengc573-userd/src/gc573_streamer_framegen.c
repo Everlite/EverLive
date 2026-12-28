@@ -193,7 +193,11 @@ int framegen_create_window(SDL_Window **window, Uint32 flags)
 		return -EIO;
 	}
 	if (g_parent_winid) {
-		embed_window_attach(*window);
+		if (!embed_window_attach(*window)) {
+			SDL_DestroyWindow(*window);
+			*window = NULL;
+			return -EIO;
+		}
 	} else {
 		set_window_icon(*window);
 		if (g_fullscreen)

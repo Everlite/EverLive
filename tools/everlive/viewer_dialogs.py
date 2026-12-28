@@ -122,6 +122,8 @@ class DialogsMixin:
         self._service_refresh_inflight = False
         if self.uvc_mode or status is None:
             return
+        if getattr(self, "_takeover_pending", False):
+            return
         self._background_service_status = status
         self._background_service_active = status.active
         text = status.label
@@ -1321,6 +1323,8 @@ class DialogsMixin:
             _done(_build())
 
     def _background_service_blocks_local_start(self) -> bool:
+        if getattr(self, "_takeover_pending", False):
+            return False
         if not self._background_service_active:
             return False
         if self._remote or (self._ipc is not None and self._ipc.connected):

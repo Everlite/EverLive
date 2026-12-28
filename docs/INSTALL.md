@@ -55,18 +55,19 @@ sudo ./uninstall.sh --purge    # also remove user config, logs, state, and cache
 ### Service Hardening
 
 The installed user units (`everlive.service` and `opengc570d-userd.service`)
-restrict socket address families to `AF_UNIX`, `AF_INET`, and `AF_INET6`, run
-with `SystemCallArchitectures=native` and `SystemCallFilter=@system-service`,
-and enable `LockPersonality=yes` plus `RestrictSUIDSGID=yes`.
+intentionally leave `NoNewPrivileges=`, seccomp filters
+(`RestrictAddressFamilies=`, `SystemCallArchitectures=`, `SystemCallFilter=`,
+`LockPersonality=`), `RestrictSUIDSGID=`, and filesystem namespace options
+(`ProtectSystem=`, `ProtectHome=`, `PrivateTmp=`) **off**.
 
-`NoNewPrivileges=` and the filesystem namespace options (`ProtectSystem=`,
-`ProtectHome=`, `PrivateTmp=`) are intentionally **not** set for these units.
-`NoNewPrivileges=` blocks filesystem capabilities, and user namespaces drop
-host `CAP_IPC_LOCK`, while the VFIO engines rely on `cap_ipc_lock=+ep` for DMA
-page pinning. A per-user `LimitMEMLOCK=` drop-in cannot raise the user
-manager's hard limit, so those options would break 4K capture. Revisit this
-only together with a different memlock strategy (for example a system service
-with `AmbientCapabilities=`).
+In an unprivileged `systemd --user` manager, the kernel requires
+`PR_SET_NO_NEW_PRIVS=1` to install seccomp or SUID restrictions, which strips
+file capabilities (`cap_ipc_lock=+ep`) on `execve()`, and user namespaces drop
+host `CAP_IPC_LOCK`. Because the VFIO engines rely on `cap_ipc_lock=+ep` for
+DMA page pinning and a per-user `LimitMEMLOCK=` drop-in cannot raise the user
+manager's hard limit, enabling those options causes `VFIO_IOMMU_MAP_DMA` to
+fail with `ENOMEM`. Revisit this only together with a different memlock strategy
+(for example a system service with `AmbientCapabilities=`).
 
 ---
 

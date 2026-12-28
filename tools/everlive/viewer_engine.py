@@ -730,11 +730,11 @@ class GameStreamer(_GameStreamerLaunchMixin):
         save_settings({"duo_input": port})
         if not self.duo_mode:
             return False
-        if not self.is_running:
-            return True
         ipc = self._duo_ipc()  # nosec B607 B603
         if ipc is not None:
             return ipc.request("input.set", {"port": port + 1})
+        if not self.is_running:
+            return True
         return self.ctl("input", str(port + 1)) is not None
 
     def apply_duo_led(self, mode: int) -> bool:
