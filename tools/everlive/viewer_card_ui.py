@@ -65,11 +65,28 @@ class CardControlsMixin:
             f'<span style="color:#CBD5E1;">{mode_value}</span>'
         )
 
+    def _sync_edid_telemetry_label(self):
+        if not hasattr(self, "lbl_kv_pclk"):
+            return
+        locked = bool(getattr(self, "_live", None) and self._live.get("locked"))
+        if locked and self.vfio_mode:
+            pclk_khz = int((getattr(self.streamer, "_vfio_metrics", {}) or {}).get("pclk_khz") or 0)
+            pclk_kv = f"{pclk_khz / 1000.0:.1f} MHz" if pclk_khz > 0 else "Locked"
+            self.lbl_kv_pclk.setText(self._kv_link_text(pclk_kv))
+        elif not locked:
+            self.lbl_kv_pclk.setText(self._kv_link_text(""))
+
     def _duo_edid_action(self, bridge: bool):
         if not self.duo_mode:
             return
+        self.saved_cfg["duo_edid_bridge"] = bool(bridge)
         _ev("save_settings", save_settings)({"duo_edid_bridge": bool(bridge)})
-        self._set_edid_mode_text("Built-in Bridge" if bridge else "Downstream Copy")
+        if hasattr(self, "seg_edid_mode"):
+            self.seg_edid_mode.blockSignals(True)
+            self.seg_edid_mode.setCurrentIndex(0 if bridge else 1)
+            self.seg_edid_mode.blockSignals(False)
+        self._set_edid_mode_text("Bridge EDID" if bridge else "Downstream Copy")
+        self._sync_edid_telemetry_label()
         self._update_vdev_label()
         active = self.streamer.is_running or (self._ipc is not None and self._ipc.connected)
         if not active:
@@ -161,31 +178,40 @@ class CardControlsMixin:
         self._card_edid.setVisible(edid_ok)
         if not edid_ok:
             self._card_edid.setToolTip(edid_tip)
-        self._set_edid_mode_text(
-            "Downstream Copy" if edid_policy_ok else self._edid_profile_label()
-        )
-        self.btn_edid_bridge.setVisible(edid_policy_ok)
-        self.btn_edid_copy.setVisible(edid_policy_ok)
-        self._grid_edid.removeWidget(self.btn_edid_hpd)
-        self._grid_edid.addWidget(self.btn_edid_hpd, 2 if edid_policy_ok else 1, 0, 1, 2)
+        if hasattr(self, "seg_edid_mode"):
+            self.seg_edid_mode.setVisible(edid_policy_ok)
+            saved_bridge = bool(self.saved_cfg.get("duo_edid_bridge", True))
+            self.seg_edid_mode.blockSignals(True)
+            self.seg_edid_mode.setCurrentIndex(0 if saved_bridge else 1)
+            self.seg_edid_mode.blockSignals(False)
+        self.lbl_edid_mode.setVisible(not edid_policy_ok)
+        if not edid_policy_ok:
+            self._set_edid_mode_text(self._edid_profile_label())
         self.btn_edid_hpd.setToolTip(
             "Re-trigger the HDMI hot-plug handshake on the selected input."
             if edid_policy_ok
             else "Trigger a hardware HDMI handshake (HPD pulse)."
         )
 
-        # EDID profile / preset.
-        self._presets_field.setVisible(not self.vfio_mode or edid_ok)
+        # EDID profile / preset (hidden on DUO where EDID & HANDSHAKE owns the mode).
+        show_presets = (not self.vfio_mode) or (edid_ok and not edid_policy_ok)
+        show_duo_note = bool(self.vfio_mode and edid_policy_ok)
+        self._presets_field.setVisible(show_presets)
+        if hasattr(self, "lbl_duo_edid_note"):
+            self.lbl_duo_edid_note.setVisible(show_duo_note)
+        if hasattr(self, "_edid_slot"):
+            self._edid_slot.setVisible(show_presets or show_duo_note)
         self.combo_presets.setEnabled(edid_presets_ok or not self.vfio_mode)
         if edid_policy_ok:
             self.combo_presets.setToolTip(
-                "This card selects the EDID policy with the EDID: Bridge / Copy buttons."
+                "This card selects the EDID policy in EDID & HANDSHAKE below."
             )
         elif not edid_presets_ok and self.vfio_mode:
             self.combo_presets.setToolTip(card_profile.NOT_SUPPORTED_TOOLTIP)
         elif self.vfio_mode:
             self.combo_presets.setToolTip(getattr(self, "_presets_tooltip", ""))
         self._update_edid_port_label()
+        self._sync_edid_telemetry_label()
 
         # HDR tonemapping.
         show_hdr, hdr_tip = card_profile.ui_control_state(profile, "hdr", hello_methods)
@@ -222,6 +248,11 @@ class CardControlsMixin:
             self.chk_service_audio_tap.setToolTip(tap_tip)
 
         self._update_vdev_label()
+        if hasattr(self, "_card_cam_ctrl"):
+            if not getattr(self, "uvc_mode", False):
+                self._card_cam_ctrl.setVisible(False)
+            elif hasattr(self, "_refresh_camera_controls"):
+                self._refresh_camera_controls()
         self._refresh_integrations_view(probe_audio=False)
         self._apply_responsive_chrome()
 
@@ -239,7 +270,8 @@ class CardControlsMixin:
     def _kv_link_text(self, first: str) -> str:
         if not self._card_has_edid():
             return first
-        return f"{first} · EDID: {self._edid_profile_label()}"
+        edid_part = f"EDID: {self._edid_profile_label()}"
+        return f"{first} · {edid_part}" if first else edid_part
 
     def _v4l2_nodes(self) -> Tuple[str, ...]:
         nodes = getattr(self.card_profile, "v4l2_nodes", ()) or ()
@@ -1070,6 +1102,12 @@ class CardControlsMixin:
             self.start_gaming_screen()
 
     def _edid_profile_label(self) -> str:
+        if getattr(self, "duo_mode", False):
+            return (
+                "Bridge EDID"
+                if bool(self.saved_cfg.get("duo_edid_bridge", True))
+                else "Downstream Copy"
+            )
         profile = self.saved_cfg.get("edid_profile", "default")
         if profile == "custom":
             path = self.saved_cfg.get("edid_custom_path", "")
@@ -1091,7 +1129,7 @@ class CardControlsMixin:
                 out = f"PipeWire & SHM ({shm_nodes})"
             edid = (
                 "internal bridge"
-                if load_settings().get("duo_edid_bridge", True)
+                if self.saved_cfg.get("duo_edid_bridge", True)
                 else "downstream copy"
             )
             self.lbl_vdev.setText(f"PCI: {pci} • EDID: {edid} • Out: {out}")
@@ -1130,6 +1168,7 @@ class CardControlsMixin:
                 self.combo_presets.setCurrentIndex(idx)
                 self.combo_presets.blockSignals(False)
 
+        self._sync_edid_telemetry_label()
         self._update_vdev_label()
         if self.streamer.is_running:
             target_edid = custom_path if profile == "custom" else profile

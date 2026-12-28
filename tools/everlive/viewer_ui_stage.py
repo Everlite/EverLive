@@ -244,7 +244,7 @@ class UiStageMixin:
         self.source_group.setObjectName("sourceGroup")
         self.source_group.setFixedHeight(ui_theme.CONTROL_H)
         source_layout = QHBoxLayout(self.source_group)
-        source_layout.setContentsMargins(11, 0, 4, 0)
+        source_layout.setContentsMargins(6, 0, 4, 0)
         source_layout.setSpacing(6)
 
         self.lbl_card_title = QLabel(self._card_full_label)
@@ -462,6 +462,7 @@ class UiStageMixin:
             "Join the EverLive Discord community",
             size=ui_theme.CONTROL_H,
             icon_size=18,
+            resting_opacity=0.55,
         )
         self.btn_discord.clicked.connect(
             lambda: QDesktopServices.openUrl(QUrl("https://discord.com/invite/D2XFhkPMmc"))
@@ -469,7 +470,11 @@ class UiStageMixin:
         top_bar.addWidget(self.btn_discord, 0, Qt.AlignVCenter)
 
         self.btn_github = IconButton(
-            "github", "EverLive on GitHub", size=ui_theme.CONTROL_H, icon_size=18
+            "github",
+            "EverLive on GitHub",
+            size=ui_theme.CONTROL_H,
+            icon_size=18,
+            resting_opacity=0.55,
         )
         self.btn_github.clicked.connect(
             lambda: QDesktopServices.openUrl(QUrl("https://github.com/everlite/everlive"))
@@ -477,7 +482,11 @@ class UiStageMixin:
         top_bar.addWidget(self.btn_github, 0, Qt.AlignVCenter)
 
         self.btn_help = IconButton(
-            "help", "Help and keyboard shortcuts", size=ui_theme.CONTROL_H, icon_size=18
+            "help",
+            "Help and keyboard shortcuts",
+            size=ui_theme.CONTROL_H,
+            icon_size=18,
+            resting_opacity=0.55,
         )
         self.btn_help.clicked.connect(self.on_help_clicked)
         top_bar.addWidget(self.btn_help, 0, Qt.AlignVCenter)
@@ -891,7 +900,7 @@ class UiStageMixin:
             "padding: 0px; font-size: 11px; font-weight: 700;"
         )
         s1_top.addWidget(self.lbl_sig_tag, 0, Qt.AlignVCenter)
-        self.lbl_hero_signal = ElidingLabel("Ready for Gaming")
+        self.lbl_hero_signal = ElidingLabel("· No HDMI Signal")
         self.lbl_hero_signal.setObjectName("heroSignal")
         s1_top.addWidget(self.lbl_hero_signal, 1)
         seg1.addLayout(s1_top)
@@ -1140,31 +1149,31 @@ class UiStageMixin:
         self.lbl_edid_mode.setWordWrap(True)
         grid_edid.addWidget(self.lbl_edid_mode, 0, 0, 1, 2)
 
-        # DUO bridge/copy buttons: built for every card, shown on the DUO.
-        btn_bridge = QPushButton("Bridge EDID")
-        btn_bridge.setObjectName("btnGhost")
-        btn_bridge.setCursor(Qt.PointingHandCursor)
-        btn_bridge.setFixedHeight(ui_theme.BUTTON_H)
-        btn_bridge.setToolTip("Advertise the internal 4K60 bridge EDID to HDMI IN 1.")
-        btn_bridge.clicked.connect(lambda: self._duo_edid_action(True))
-        grid_edid.addWidget(btn_bridge, 1, 0)
-        self.btn_edid_bridge = btn_bridge
-
-        btn_copy = QPushButton("Copy Downstream EDID")
-        btn_copy.setObjectName("btnGhost")
-        btn_copy.setCursor(Qt.PointingHandCursor)
-        btn_copy.setFixedHeight(ui_theme.BUTTON_H)
-        btn_copy.setToolTip("Copy the EDID of the display/AVR connected to HDMI OUT.")
-        btn_copy.clicked.connect(lambda: self._duo_edid_action(False))
-        grid_edid.addWidget(btn_copy, 1, 1)
-        self.btn_edid_copy = btn_copy
+        # DUO bridge/copy segmented toggle: built for every card, shown on the DUO.
+        self.seg_edid_mode = SegmentedControl(
+            [("Bridge EDID", True), ("Downstream Copy", False)],
+            button_height=ui_theme.BUTTON_H,
+            object_name="segmentedControl",
+        )
+        self.seg_edid_mode._buttons[0].setToolTip(
+            "Advertise the internal 4K60 bridge EDID to HDMI IN 1."
+        )
+        self.seg_edid_mode._buttons[1].setToolTip(
+            "Copy the EDID of the display/AVR connected to HDMI OUT."
+        )
+        saved_bridge = bool(self.saved_cfg.get("duo_edid_bridge", True))
+        self.seg_edid_mode.setCurrentIndex(0 if saved_bridge else 1)
+        self.seg_edid_mode.currentDataChanged.connect(
+            lambda bridge: self._duo_edid_action(bool(bridge))
+        )
+        self.seg_edid_mode.setVisible(False)
+        grid_edid.addWidget(self.seg_edid_mode, 0, 0, 1, 2)
 
         btn_hpd = QPushButton("Pulse HPD")
         btn_hpd.setObjectName("btnGhost")
         btn_hpd.setCursor(Qt.PointingHandCursor)
         btn_hpd.setFixedHeight(ui_theme.BUTTON_H)
-        # Tooltip, action and grid row follow the card
-        # (_apply_card_profile / _on_hpd_clicked).
+        # Tooltip and action follow the card (_apply_card_profile / _on_hpd_clicked).
         btn_hpd.clicked.connect(self._on_hpd_clicked)
         grid_edid.addWidget(btn_hpd, 1, 0, 1, 2)
         self.btn_edid_hpd = btn_hpd
@@ -1213,7 +1222,15 @@ class UiStageMixin:
         self._presets_field = _stacked_field(
             "EDID Profile" if self.vfio_mode else "Format / Preset", self.combo_presets
         )
-        grid_video.addWidget(self._presets_field, 0, 0, 1, 2)
+        self.lbl_duo_edid_note = _hint("EDID mode is managed in EDID & HANDSHAKE below.")
+        self.lbl_duo_edid_note.setVisible(False)
+        self._edid_slot = QWidget()
+        edid_slot_lay = QVBoxLayout(self._edid_slot)
+        edid_slot_lay.setContentsMargins(0, 0, 0, 0)
+        edid_slot_lay.setSpacing(0)
+        edid_slot_lay.addWidget(self._presets_field)
+        edid_slot_lay.addWidget(self.lbl_duo_edid_note)
+        grid_video.addWidget(self._edid_slot, 0, 0, 1, 2)
         self._update_edid_port_label()
 
         self.combo_aspect = _shrinkable(QComboBox())

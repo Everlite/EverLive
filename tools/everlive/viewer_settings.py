@@ -37,6 +37,7 @@ from ui_widgets import (  # noqa: F401
     IconButton,
     SegmentedControl,
     StatusChip,
+    StatusDot,
     ToggleRow,
     ToggleSwitch,
 )
@@ -1214,6 +1215,7 @@ try:
     from PySide6.QtGui import (
         QGuiApplication,
         QFont,
+        QFontMetrics,
         QIcon,
         QColor,
         QKeySequence,
@@ -1228,6 +1230,7 @@ try:
         QPainterPath,
         QImage,
         QRegion,
+        QTextOption,
     )
 
     HAS_QT = True
@@ -1246,6 +1249,7 @@ except ImportError:
     QEvent = None
     QFileDialog = None
     QFont = None
+    QFontMetrics = None
     QFrame = None
     QGraphicsOpacityEffect = None
     QGridLayout = None
@@ -1282,6 +1286,7 @@ except ImportError:
     QStackedWidget = None
     QSystemTrayIcon = None
     QTextEdit = None
+    QTextOption = None
     QThreadPool = None
     QTimer = None
     QUrl = None

@@ -229,12 +229,13 @@ if HAS_QT:
                 s = 0.35
             cx = w * 0.5
 
-            # Background + subtle radial cyan glow + vignette (matches everlive_nosignal.c)
+            # Background + subtle radial steel-blue glow + vignette
             p.fillRect(self.rect(), QColor(8, 11, 18))
             from PySide6.QtGui import QRadialGradient
 
+            steel = QColor(ui_theme.BLUE_HOVER)
             grad = QRadialGradient(cx, h * 0.48, max(w, h) * 0.52)
-            grad.setColorAt(0.0, QColor(30, 120, 150, 26))
+            grad.setColorAt(0.0, QColor(steel.red(), steel.green(), steel.blue(), 26))
             grad.setColorAt(0.55, QColor(14, 24, 38, 12))
             grad.setColorAt(1.0, QColor(4, 6, 10, 140))
             p.fillRect(self.rect(), grad)
@@ -258,20 +259,23 @@ if HAS_QT:
                 x += step
                 col += 1
 
-            # Top wordmark: EVERLIVE + cyan bar
+            # Top wordmark: EVERLIVE + muted steel-blue bar
             mark_y = 0.16 * h
             mark_font = QFont(ui_theme.MONO_FAMILY, max(9, int(round(16 * s))))
             mark_font.setBold(True)
             mark_font.setLetterSpacing(QFont.AbsoluteSpacing, max(2.0, 4.0 * s))
             p.setFont(mark_font)
-            p.setPen(QColor(34, 211, 238, 235))
+            p.setPen(QColor(steel.red(), steel.green(), steel.blue(), 235))
             mark_rect = QRectF(0, mark_y, w, 28 * s)
             p.drawText(mark_rect, Qt.AlignHCenter | Qt.AlignTop, "EVERLIVE")
 
             bar_w = 56.0 * s
             bar_h = max(2.0, 2.5 * s)
             bar_y = mark_y + 26.0 * s
-            p.fillRect(QRectF(cx - bar_w * 0.5, bar_y, bar_w, bar_h), QColor(34, 211, 238, 140))
+            p.fillRect(
+                QRectF(cx - bar_w * 0.5, bar_y, bar_w, bar_h),
+                QColor(steel.red(), steel.green(), steel.blue(), 165),
+            )
 
             # Center monitor icon with stand + red diagonal slash
             icon_w = min(0.42 * w, 340.0 * s)
@@ -282,12 +286,19 @@ if HAS_QT:
             mon_rect = QRectF(cx - icon_w * 0.5, icon_cy - icon_h * 0.5, icon_w, icon_h)
 
             p.setBrush(QColor(10, 17, 28, 155))
-            p.setPen(QPen(QColor(56, 189, 248, 218), stroke))
+            p.setPen(QPen(QColor(steel.red(), steel.green(), steel.blue(), 225), stroke))
             p.drawRoundedRect(mon_rect, radius, radius)
 
             stand_top = icon_cy + icon_h * 0.5
             stand_h = 18.0 * s
-            p.setPen(QPen(QColor(56, 189, 248, 192), stroke * 0.9, Qt.SolidLine, Qt.RoundCap))
+            p.setPen(
+                QPen(
+                    QColor(steel.red(), steel.green(), steel.blue(), 196),
+                    stroke * 0.9,
+                    Qt.SolidLine,
+                    Qt.RoundCap,
+                )
+            )
             p.drawLine(QPointF(cx, stand_top), QPointF(cx, stand_top + stand_h))
             p.drawLine(
                 QPointF(cx - icon_w * 0.16, stand_top + stand_h),

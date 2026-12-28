@@ -17,6 +17,7 @@ try:
         QEasingCurve,
         QEvent,
         QPropertyAnimation,
+        QRectF,
         QSize,
         Qt,
         Signal,
@@ -25,6 +26,7 @@ try:
     from PySide6.QtWidgets import (
         QAbstractButton,
         QButtonGroup,
+        QGraphicsOpacityEffect,
         QHBoxLayout,
         QLabel,
         QPushButton,
@@ -324,6 +326,31 @@ if HAS_QT:
                 self.currentIndexChanged.emit(index)
                 self.currentDataChanged.emit(self._data[index])
 
+    class StatusDot(QWidget):
+        """Crisp 7px semantic status dot."""
+
+        def __init__(self, color: str = ui_theme.TEXT_DIM, size: int = 7, parent=None):
+            super().__init__(parent)
+            self._color = str(color)
+            self._size = int(size)
+            self.setFixedSize(self._size, self._size)
+
+        def color(self) -> str:
+            return self._color
+
+        def set_color(self, color: str) -> None:
+            color_str = str(color)
+            if self._color != color_str:
+                self._color = color_str
+                self.update()
+
+        def paintEvent(self, _event):  # noqa: N802
+            painter = QPainter(self)
+            painter.setRenderHint(QPainter.Antialiasing, True)
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor(self._color))
+            painter.drawEllipse(QRectF(0.0, 0.0, float(self._size), float(self._size)))
+
     class StatusChip(QLabel):
         """Outlined status pill with a semantic tone."""
 
@@ -335,6 +362,14 @@ if HAS_QT:
             "danger": ("#3B1D25", "#FF6B7A", "#7A2A38"),
             "accent": ("#2A2036", "#C689F0", "#4A3A63"),
         }
+        STATUS_DOT_COLORS = {
+            "idle": "#7C8294",
+            "active": ui_theme.MINT,
+            "live": ui_theme.MINT,
+            "warn": ui_theme.WARN,
+            "danger": ui_theme.DANGER,
+            "accent": ui_theme.ACCENT_SOFT,
+        }
 
         def __init__(
             self,
@@ -343,6 +378,7 @@ if HAS_QT:
             parent=None,
             *,
             dot: bool = False,
+            status_dot: bool = False,
             height: int | None = None,
         ):
             super().__init__(parent)
@@ -352,8 +388,12 @@ if HAS_QT:
             self.setFixedHeight(chip_h)
             self._compact = chip_h < ui_theme.BUTTON_H
             self._dot = dot
+            self._status_dot = bool(status_dot)
             self._tone = "idle"
             self.set_state(text, tone)
+
+        def status_dot_color(self) -> str:
+            return self.STATUS_DOT_COLORS.get(self._tone, "#7C8294")
 
         def set_state(self, text: str, tone: str = "idle"):  # noqa: N802
             background, foreground, border = self.TONES.get(tone, self.TONES["idle"])
@@ -361,7 +401,10 @@ if HAS_QT:
             self._text = str(text)
             self.setText(f"● {text}" if self._dot and text else str(text))
             radius = "6px" if self._compact else "8px"
-            padding = "0px 8px" if self._compact else "0px 12px"
+            if self._status_dot:
+                padding = "0px 8px 0px 20px" if self._compact else "0px 12px 0px 24px"
+            else:
+                padding = "0px 8px" if self._compact else "0px 12px"
             font_size = "11px" if self._compact else "12.5px"
             self.setStyleSheet(
                 "QLabel#statusChip {"
@@ -375,6 +418,20 @@ if HAS_QT:
                 "}"
             )
             self.setToolTip(self._text)
+            if self._status_dot:
+                self.update()
+
+        def paintEvent(self, event):  # noqa: N802
+            super().paintEvent(event)
+            if not self._status_dot:
+                return
+            painter = QPainter(self)
+            painter.setRenderHint(QPainter.Antialiasing, True)
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor(self.status_dot_color()))
+            x = 8.0 if self._compact else 10.0
+            y = (self.height() - 7.0) / 2.0
+            painter.drawEllipse(QRectF(x, y, 7.0, 7.0))
 
         def tone(self) -> str:
             return self._tone
@@ -424,6 +481,7 @@ if HAS_QT:
             icon_size: int = 18,
             color: str = ui_theme.TEXT_MUTED,
             active_color: str = ui_theme.TEXT,
+            resting_opacity: float = 1.0,
         ):
             super().__init__(parent)
             self.setObjectName("iconButton")
@@ -435,9 +493,39 @@ if HAS_QT:
             self._icon_color = color
             self._icon_active = active_color
             self._icon_name = ""
+            self._resting_opacity = max(0.0, min(1.0, float(resting_opacity)))
+            if self._resting_opacity < 1.0:
+                self._opacity_effect = QGraphicsOpacityEffect(self)
+                self._opacity_effect.setOpacity(self._resting_opacity)
+                self.setGraphicsEffect(self._opacity_effect)
+            else:
+                self._opacity_effect = None
             self.set_icon(icon_name)
             if tooltip:
                 self.setToolTip(tooltip)
+
+        def resting_opacity(self) -> float:
+            return self._resting_opacity
+
+        def enterEvent(self, event):  # noqa: N802
+            if self._opacity_effect is not None:
+                self._opacity_effect.setOpacity(1.0)
+            super().enterEvent(event)
+
+        def leaveEvent(self, event):  # noqa: N802
+            if self._opacity_effect is not None and not self.hasFocus():
+                self._opacity_effect.setOpacity(self._resting_opacity)
+            super().leaveEvent(event)
+
+        def focusInEvent(self, event):  # noqa: N802
+            if self._opacity_effect is not None:
+                self._opacity_effect.setOpacity(1.0)
+            super().focusInEvent(event)
+
+        def focusOutEvent(self, event):  # noqa: N802
+            if self._opacity_effect is not None and not self.underMouse():
+                self._opacity_effect.setOpacity(self._resting_opacity)
+            super().focusOutEvent(event)
 
         def setToolTip(self, text: str):  # noqa: N802
             super().setToolTip(text)
@@ -491,6 +579,7 @@ else:
     ToggleSwitch = None  # type: ignore[misc,assignment]
     ToggleRow = None  # type: ignore[misc,assignment]
     SegmentedControl = None  # type: ignore[misc,assignment]
+    StatusDot = None  # type: ignore[misc,assignment]
     StatusChip = None  # type: ignore[misc,assignment]
     ElidingLabel = None  # type: ignore[misc,assignment]
     IconButton = None  # type: ignore[misc,assignment]

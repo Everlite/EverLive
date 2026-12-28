@@ -436,7 +436,7 @@ QLabel#sourceSlash {
     background: transparent;
     font-size: 15px;
     font-weight: 300;
-    padding: 0px 1px;
+    padding: 0px 4px 0px 0px;
 }
 QLabel#sourceName {
     color: @TEXT@;
@@ -914,6 +914,22 @@ QPushButton#btnGhost:checked {
     background-color: @BLUE@;
     color: @BLUE_TEXT@;
     border-color: @BLUE_HOVER@;
+}
+QPushButton#btnDangerGhost {
+    background-color: transparent;
+    color: @DANGER@;
+    border: 1px solid @DANGER_BORDER@;
+    font-weight: 500;
+}
+QPushButton#btnDangerGhost:hover {
+    background-color: @DANGER_BG@;
+    color: @DANGER@;
+    border-color: @DANGER@;
+}
+QPushButton#btnDangerGhost:disabled {
+    background-color: transparent;
+    color: @TEXT_DIM@;
+    border-color: @BORDER@;
 }
 QPushButton#btnPrimary {
     background-color: @BLUE@;

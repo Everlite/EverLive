@@ -738,15 +738,15 @@ if HAS_QT:
                         else ("USB capture in standby", "idle")
                     )
                 if getattr(self, "_remote", False):
-                    return "Remote • No Signal", "accent"
+                    return "Remote · No Signal", "accent"
                 if getattr(self, "_launch_mode", None):
-                    return "CAPTURE ACTIVE • No Signal", "warn"
-                return "Standby • No Signal", "idle"
+                    return "CAPTURE ACTIVE · No Signal", "warn"
+                return "Standby · No Signal", "idle"
 
             resolution = str(live.get("resolution") or "—")
             rate = str(live.get("framerate") or "")
             state = "USB VIDEO ACTIVE" if getattr(self, "uvc_mode", False) else "CAPTURE ACTIVE"
-            text = f"{state} • {resolution}"
+            text = f"{state} · {resolution}"
             if rate:
                 text += f" @ {rate}"
             return text, "active"
@@ -765,9 +765,9 @@ if HAS_QT:
             if not hasattr(self, "chip_bar_capture"):
                 return
             text, tone = self._compact_signal_text()
-            if self.chip_bar_capture.state_text() != text:
+            if self.chip_bar_capture.state_text() != text or self.chip_bar_capture.tone() != tone:
                 self.chip_bar_capture.set_state(text, tone)
-            width = self.chip_bar_capture.fontMetrics().horizontalAdvance(text) + 34
+            width = self.chip_bar_capture.fontMetrics().horizontalAdvance(text) + 46
             self.chip_bar_capture.setMinimumWidth(width)
             self.chip_bar_capture.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Fixed)
             self.chip_bar_capture.setVisible(True)

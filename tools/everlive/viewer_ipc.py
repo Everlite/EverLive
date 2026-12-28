@@ -457,8 +457,10 @@ class IpcLifecycleMixin:
             if hasattr(self, "lbl_kv_audio"):
                 self.lbl_kv_audio.setText(audio.get("label") or "HDMI LPCM")
         else:
-            self.lbl_hero_signal.setText("No HDMI Signal")
+            self.lbl_hero_signal.setText("· No HDMI Signal")
             self.lbl_hero_meta.setText("Remote streamer running • waiting for input")
+            if hasattr(self, "lbl_kv_pclk"):
+                self.lbl_kv_pclk.setText(self._kv_link_text(""))
         self._update_telemetry_cards(status)
         self._refresh_stage_overlay()
 
@@ -1231,24 +1233,15 @@ class IpcLifecycleMixin:
         self.lbl_pill.setStyleSheet(
             "background-color: #1C192C; color: #ACA5C0; border: 1px solid #2A2540;"
         )
-        if info.get("cached"):
-            res = info.get("resolution", "No Signal")
-            fps = info.get("framerate", "")
-            res_clean = re.sub(r"(\d+)x(\d+)([pi]?)", r"\1 × \2\3", res)
-            self.lbl_hero_signal.setText(f"{res_clean} @ {fps}".strip())
-            self.lbl_hero_meta.setText(
-                self._kv_link_text("Standby").replace(" · ", " • ") + " • Waiting for HDMI input"
-            )
-        else:
-            self.lbl_hero_signal.setText("Ready for Gaming")
-            self.lbl_hero_meta.setText(
-                self._kv_link_text("Standby").replace(" · ", " • ") + " • Waiting for HDMI input"
-            )
+        self.lbl_hero_signal.setText("· No HDMI Signal")
+        self.lbl_hero_meta.setText(
+            self._kv_link_text("Standby").replace(" · ", " • ") + " • Waiting for HDMI input"
+        )
         if hasattr(self, "lbl_kv_color"):
             hdr_state = self._kv_hdr_text("HDR Tonemap", "SDR / Bypass")
             self.lbl_kv_color.setText(f"YUV 4:2:2 · {hdr_state}")
         if hasattr(self, "lbl_kv_pclk"):
-            self.lbl_kv_pclk.setText(self._kv_link_text("— MHz"))
+            self.lbl_kv_pclk.setText(self._kv_link_text(""))
         if hasattr(self, "lbl_kv_audio"):
             self.lbl_kv_audio.setText("Standby")
         if hasattr(self, "lbl_audio_fmt"):
@@ -1294,10 +1287,14 @@ class IpcLifecycleMixin:
             elif info.get("starting"):
                 self.lbl_hero_signal.setText("Starting Userspace Engine…")
                 self.lbl_hero_meta.setText("DMA ring initialising • SDL2 video/audio")
+                if hasattr(self, "lbl_kv_pclk"):
+                    self.lbl_kv_pclk.setText(self._kv_link_text(""))
                 self._update_telemetry_cards()
             else:
-                self.lbl_hero_signal.setText("No HDMI Signal")
+                self.lbl_hero_signal.setText("· No HDMI Signal")
                 self.lbl_hero_meta.setText("Engine running • waiting for stable HDMI input")
+                if hasattr(self, "lbl_kv_pclk"):
+                    self.lbl_kv_pclk.setText(self._kv_link_text(""))
                 self._update_telemetry_cards()
             return
 
@@ -1346,7 +1343,7 @@ class IpcLifecycleMixin:
         if streamer.is_running:
             self.lbl_hero_signal.setText("Waiting for video")
         elif self.lbl_hero_signal.text() != "USB playback stopped":
-            self.lbl_hero_signal.setText("Ready for Gaming")
+            self.lbl_hero_signal.setText("· No HDMI Signal")
         self.lbl_hero_meta.setText(
             self._gc553_hdmi_label(self._gc553_settings, last_check=streamer.is_running)
         )
