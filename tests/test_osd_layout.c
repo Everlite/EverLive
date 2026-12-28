@@ -154,7 +154,8 @@ static void test_stats_formatting(void)
 	assert(strstr(buf, "Integer") != NULL);
 	assert(strstr(buf, "Vol 80%") != NULL);
 
-	assert(EVERLIVE_OSD_VOLUME_MAX == 100);
+	static_assert(EVERLIVE_OSD_VOLUME_MAX == 100,
+		      "OSD volume must be capped at 100%");
 	everlive_osd_format_stats_row2(buf, sizeof(buf), true, "YUYV",
 				       "Auto", false, 2, false, 150, NULL);
 	assert(strstr(buf, "Vol 100%") != NULL);
