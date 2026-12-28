@@ -141,9 +141,7 @@ class CardControlsMixin:
         self.lbl_card_title.setVisible(not hasattr(self, "combo_card"))
         dual_ok, _ = card_profile.ui_control_state(profile, "dual_input", hello_methods)
         if hasattr(self, "lbl_bus_badge"):
-            self.lbl_bus_badge.setVisible(
-                card_detected and getattr(profile, "bus", "pci") == "usb"
-            )
+            self.lbl_bus_badge.setVisible(card_detected and getattr(profile, "bus", "pci") == "usb")
         if hasattr(self, "lbl_source_slash"):
             self.lbl_source_slash.setVisible(dual_ok)
         self.combo_duo_input.setVisible(dual_ok)

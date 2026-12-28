@@ -193,7 +193,9 @@ class TokenTests(unittest.TestCase):
         self.assertIn("border-radius: 6px", block)
         self.assertIn("padding: 2px", block)
 
-        start = stylesheet.index("QWidget#sourceBreadcrumbSegment QPushButton#segmentButton:checked {")
+        start = stylesheet.index(
+            "QWidget#sourceBreadcrumbSegment QPushButton#segmentButton:checked {"
+        )
         block = stylesheet[start : stylesheet.index("}", start)]
         self.assertIn("color: #FFFFFF", block)
 
