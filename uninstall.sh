@@ -197,7 +197,7 @@ stop_running_daemons() {
         for p in "${procs[@]}"; do
             pkill -TERM -x "${p}" 2>/dev/null || true
         done
-        for i in 1 2 3 4 5 6 7 8 9 10; do
+        for ((i = 0; i < 10; i++)); do
             alive=0
             for p in "${procs[@]}"; do
                 if pgrep -x "${p}" >/dev/null 2>&1; then
