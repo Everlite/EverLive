@@ -1006,9 +1006,7 @@ def _destroy_qt_objects(app, window):
         pass
 
 
-def _restart_on_card(
-    pci: str, *, resume_fullscreen: bool = False, resume_gaming: bool = False
-):
+def _restart_on_card(pci: str, *, resume_fullscreen: bool = False, resume_gaming: bool = False):
     """Re-launch the Hub on another capture card (card selector).
 
     In a git checkout this goes through play.sh, which builds the card's
