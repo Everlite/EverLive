@@ -129,11 +129,23 @@ class CardControlsMixin:
 
         # Header: card name and the DUO input selector.
         hw = getattr(self.streamer, "hw_info", {}) or {}
-        if getattr(self.streamer, "mode", "unknown") != "unknown" or hw.get("pci"):
+        card_detected = (
+            getattr(self.streamer, "mode", "unknown") != "unknown"
+            or bool(hw.get("pci"))
+            or bool(hw.get("usb_port"))
+        )
+        if card_detected:
             self._card_full_label = MODEL_NAMES.get(self.model, profile.display_name)
             self._card_short_label = profile.short_label or self._card_full_label
             self.lbl_card_title.setStyleSheet("")
+        self.lbl_card_title.setVisible(not hasattr(self, "combo_card"))
         dual_ok, _ = card_profile.ui_control_state(profile, "dual_input", hello_methods)
+        if hasattr(self, "lbl_bus_badge"):
+            self.lbl_bus_badge.setVisible(
+                card_detected and getattr(profile, "bus", "pci") == "usb"
+            )
+        if hasattr(self, "lbl_source_slash"):
+            self.lbl_source_slash.setVisible(dual_ok)
         self.combo_duo_input.setVisible(dual_ok)
         if hasattr(self, "combo_card"):
             target_id = card_selection_id(hw)
@@ -345,9 +357,23 @@ class CardControlsMixin:
                 combo.setItemData(idx, QColor(ui_theme.WARN), Qt.ForegroundRole)
             else:
                 combo.setItemData(idx, QColor(ui_theme.TEXT), Qt.ForegroundRole)
+            if hasattr(combo, "set_item_meta"):
+                is_unbound = bool(
+                    card.get("pci")
+                    and str(card.get("driver") or "") != "vfio-pci"
+                    and card.get("mode") != "uvc"
+                )
+                is_warn = bool(
+                    err_text or is_unbound or card.get("mode") == "unknown" or bool(hint_text)
+                )
+                combo.set_item_meta(
+                    idx, card_profile.card_short_name(card.get("model")), warn=is_warn
+                )
             if is_active:
                 active_tip = tip
         combo.blockSignals(False)
+        combo.updateGeometry()
+        combo.update()
 
         view = combo.view()
         if view is not None:

@@ -375,53 +375,36 @@ QFrame#sourceGroup {
     border: 1px solid @GROUP_BORDER@;
     border-radius: 8px;
 }
-QComboBox#sourceInputCombo {
-    background-color: #25334A;
-    color: @BLUE_TEXT@;
+QComboBox#sourceBreadcrumbCard {
+    background: transparent;
+    color: @TEXT@;
     border: none;
-    border-left: 1px solid @GROUP_BORDER@;
-    border-top-left-radius: 0px;
-    border-bottom-left-radius: 0px;
-    border-top-right-radius: 7px;
-    border-bottom-right-radius: 7px;
-    min-height: 34px;
-    max-height: 34px;
-    padding: 0px 8px 0px 12px;
-    font-weight: 600;
+    border-radius: 4px;
+    min-height: 24px;
+    max-height: 28px;
+    padding: 0px;
+    font-size: 13px;
+    font-weight: 700;
 }
-QComboBox#sourceInputCombo:hover {
-    background-color: #2D3E5A;
-}
-QComboBox#sourceInputCombo:on {
-    border-bottom-right-radius: 0px;
-}
-QComboBox#sourceInputCombo::drop-down {
-    background-color: #25334A;
+QComboBox#sourceBreadcrumbCard::drop-down {
+    width: 0px;
     border: none;
-    border-left: 1px solid #354766;
-    border-top-right-radius: 7px;
-    border-bottom-right-radius: 7px;
-    width: 28px;
+    background: transparent;
 }
-QComboBox#sourceInputCombo:hover::drop-down {
-    background-color: #2D3E5A;
-}
-QComboBox#sourceInputCombo:on::drop-down {
-    border-bottom-right-radius: 0px;
+QComboBox#sourceBreadcrumbCard::down-arrow {
+    image: none;
+    width: 0px;
+    height: 0px;
 }
 QPushButton#sourceBindBtn {
     background-color: @BLUE@;
     color: @BLUE_TEXT@;
     border: none;
-    border-left: 1px solid @GROUP_BORDER@;
-    border-top-left-radius: 0px;
-    border-bottom-left-radius: 0px;
-    border-top-right-radius: 7px;
-    border-bottom-right-radius: 7px;
-    min-height: 34px;
-    max-height: 34px;
-    padding: 0px 12px;
-    font-size: 13px;
+    border-radius: 4px;
+    min-height: 24px;
+    max-height: 24px;
+    padding: 0px 10px;
+    font-size: 11.5px;
     font-weight: 700;
 }
 QPushButton#sourceBindBtn:hover {
@@ -431,10 +414,34 @@ QPushButton#sourceBindBtn:disabled {
     background-color: @SURFACE_RAISED@;
     color: @TEXT_DIM@;
 }
+QFrame#sourceGroup QPushButton#iconButton {
+    border-radius: 4px;
+    min-height: 24px;
+    max-height: 24px;
+}
+QLabel#sourceBusBadge {
+    background-color: @SURFACE_SUNKEN@;
+    color: @TEXT_MUTED@;
+    border: 1px solid @BORDER@;
+    border-radius: 4px;
+    padding: 0px 6px;
+    min-height: 20px;
+    max-height: 22px;
+    font-size: 10.5px;
+    font-weight: 700;
+    letter-spacing: 0.4px;
+}
+QLabel#sourceSlash {
+    color: @GROUP_BORDER@;
+    background: transparent;
+    font-size: 15px;
+    font-weight: 300;
+    padding: 0px 1px;
+}
 QLabel#sourceName {
     color: @TEXT@;
     background: transparent;
-    padding: 0px 2px;
+    padding: 0px 8px 0px 0px;
     font-size: 15px;
     font-weight: 800;
     letter-spacing: 0.6px;
@@ -640,6 +647,39 @@ QWidget#inspectorTabbar QPushButton#segmentButton {
     padding: 0px 8px;
     font-size: 13px;
     font-weight: 600;
+}
+QWidget#sourceBreadcrumbSegment {
+    background-color: @SURFACE_SUNKEN@;
+    border: 1px solid @BORDER@;
+    border-radius: 6px;
+    padding: 2px;
+}
+QWidget#sourceBreadcrumbSegment QPushButton#segmentButton,
+QWidget#sourceBreadcrumbSegment QPushButton#segmentButton[segmentPos="first"],
+QWidget#sourceBreadcrumbSegment QPushButton#segmentButton[segmentPos="middle"],
+QWidget#sourceBreadcrumbSegment QPushButton#segmentButton[segmentPos="last"] {
+    background-color: transparent;
+    color: @TEXT_MUTED@;
+    border: none;
+    border-radius: 4px;
+    min-height: 24px;
+    max-height: 24px;
+    padding: 0px 9px;
+    font-size: 11.5px;
+    font-weight: 700;
+}
+QWidget#sourceBreadcrumbSegment QPushButton#segmentButton:hover:!checked {
+    background-color: @SURFACE_HOVER@;
+    color: @TEXT@;
+}
+QWidget#sourceBreadcrumbSegment QPushButton#segmentButton:checked {
+    background-color: @BLUE@;
+    color: #FFFFFF;
+    border: none;
+}
+QWidget#sourceBreadcrumbSegment QPushButton#segmentButton:focus {
+    outline: none;
+    border: 2px solid @ACCENT_SOFT@;
 }
 
 /* Icon buttons */

@@ -166,21 +166,36 @@ class TokenTests(unittest.TestCase):
         block = stylesheet[start : stylesheet.index("}", start)]
         self.assertIn("#4A6FA5", block)
 
-    def test_source_input_combo_is_flush_slate_segment(self):
+    def test_compact_source_breadcrumb_styles(self):
         stylesheet = ui_theme.build_stylesheet()
-        start = stylesheet.index("QComboBox#sourceInputCombo {")
-        block = stylesheet[start : stylesheet.index("}", start)]
-        self.assertIn("background-color: #25334A", block)
-        self.assertIn("border-left: 1px solid", block)
-        self.assertIn("border-top-right-radius: 7px", block)
-        self.assertIn("border-bottom-right-radius: 7px", block)
-        self.assertIn("min-height: 34px", block)
-        self.assertIn("max-height: 34px", block)
+        self.assertNotIn("QComboBox#sourceInputCombo", stylesheet)
 
-        start = stylesheet.index("QComboBox#sourceInputCombo::drop-down")
+        start = stylesheet.index("QComboBox#sourceBreadcrumbCard {")
         block = stylesheet[start : stylesheet.index("}", start)]
-        self.assertIn("background-color: #25334A", block)
-        self.assertIn("width: 28px", block)
+        self.assertIn("background: transparent", block)
+        self.assertIn("border: none", block)
+        self.assertIn("border-radius: 4px", block)
+
+        start = stylesheet.index("QPushButton#sourceBindBtn {")
+        block = stylesheet[start : stylesheet.index("}", start)]
+        self.assertIn("border-radius: 4px", block)
+        self.assertIn("min-height: 24px", block)
+
+        start = stylesheet.index("QLabel#sourceBusBadge {")
+        block = stylesheet[start : stylesheet.index("}", start)]
+        self.assertIn("border-radius: 4px", block)
+        self.assertIn("font-size: 10.5px", block)
+
+        self.assertIn("QLabel#sourceSlash {", stylesheet)
+
+        start = stylesheet.index("QWidget#sourceBreadcrumbSegment {")
+        block = stylesheet[start : stylesheet.index("}", start)]
+        self.assertIn("border-radius: 6px", block)
+        self.assertIn("padding: 2px", block)
+
+        start = stylesheet.index("QWidget#sourceBreadcrumbSegment QPushButton#segmentButton:checked {")
+        block = stylesheet[start : stylesheet.index("}", start)]
+        self.assertIn("color: #FFFFFF", block)
 
     def test_removed_dead_selectors(self):
         stylesheet = ui_theme.build_stylesheet()

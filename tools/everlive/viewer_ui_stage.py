@@ -16,6 +16,7 @@ from viewer_settings import (
     MODEL_NAMES,
     QAbstractSpinBox,
     QCheckBox,
+    QColor,
     QComboBox,
     QDesktopServices,
     QDoubleSpinBox,
@@ -24,9 +25,13 @@ from viewer_settings import (
     QHBoxLayout,
     QIcon,
     QLabel,
+    QPainter,
+    QPen,
     QPixmap,
     QPushButton,
+    QRectF,
     QScrollArea,
+    QSize,
     QSizePolicy,
     QSlider,
     QStackedWidget,
@@ -41,6 +46,7 @@ from viewer_settings import (
     ToggleRow,
     __version__,
     card_display_name,
+    card_profile,
     card_selection_id,
     detect_capture_cards,
     everlive_cam,
@@ -50,6 +56,117 @@ from viewer_settings import (
 from viewer_audio import PRESETS
 from viewer_preview import NoSignalCanvas, PipPreview
 from viewer_telemetry import VeyraMetricBar, VeyraPerfOrb, VeyraSparkline, VeyraStatusLight
+
+
+if QComboBox is not None:
+
+    class _BreadcrumbCardCombo(QComboBox):
+        """Compact header card selector: 7px status dot, short name, and chevron-down.png."""
+
+        COMPACT_LABEL_ROLE = Qt.UserRole + 101
+        STATUS_WARN_ROLE = Qt.UserRole + 102
+        _chevron_pixmap = None
+
+        @classmethod
+        def _chevron(cls):
+            if cls._chevron_pixmap is None:
+                path = os.path.join(
+                    os.path.dirname(os.path.abspath(__file__)),
+                    "fonts",
+                    "chevron-down.png",
+                )
+                pix = QPixmap(path)
+                if not pix.isNull():
+                    pix = pix.scaled(12, 12, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+                cls._chevron_pixmap = pix
+            return cls._chevron_pixmap
+
+        def __init__(self, parent=None):
+            super().__init__(parent)
+            self.setObjectName("sourceBreadcrumbCard")
+            self.setFixedHeight(26)
+            self.setCursor(Qt.PointingHandCursor)
+            self.setFocusPolicy(Qt.StrongFocus)
+            self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+            self.setAccessibleName("Capture Card")
+            font = self.font()
+            font.setPixelSize(13)
+            font.setBold(True)
+            self.setFont(font)
+            self.currentIndexChanged.connect(self._on_current_changed)
+
+        def _on_current_changed(self, _index: int) -> None:
+            self.updateGeometry()
+            self.update()
+
+        def set_item_meta(self, index: int, compact_label: str, *, warn: bool = False) -> None:
+            if not 0 <= index < self.count():
+                return
+            self.setItemData(index, str(compact_label), self.COMPACT_LABEL_ROLE)
+            self.setItemData(index, bool(warn), self.STATUS_WARN_ROLE)
+            self.updateGeometry()
+            self.update()
+
+        def compact_label(self) -> str:
+            idx = self.currentIndex()
+            if 0 <= idx < self.count():
+                val = self.itemData(idx, self.COMPACT_LABEL_ROLE)
+                if val:
+                    return str(val)
+            return self.currentText().split("·", 1)[0].strip()
+
+        def status_dot_color(self) -> str:
+            idx = self.currentIndex()
+            if 0 <= idx < self.count() and bool(self.itemData(idx, self.STATUS_WARN_ROLE)):
+                return ui_theme.WARN
+            return ui_theme.MINT
+
+        def sizeHint(self):  # noqa: N802 (Qt casing)
+            label = self.compact_label() or "Card"
+            text_w = self.fontMetrics().horizontalAdvance(label)
+            return QSize(max(6 + 7 + 7 + text_w + 6 + 12 + 6, 76), 26)
+
+        def minimumSizeHint(self):  # noqa: N802 (Qt casing)
+            return self.sizeHint()
+
+        def paintEvent(self, event):  # noqa: N802 (Qt casing)
+            painter = QPainter(self)
+            painter.setRenderHint(QPainter.Antialiasing, True)
+            painter.setRenderHint(QPainter.SmoothPixmapTransform, True)
+            r = self.rect()
+
+            popup_open = self.view() is not None and self.view().isVisible()
+            if self.underMouse() or popup_open:
+                painter.setPen(Qt.NoPen)
+                painter.setBrush(QColor(ui_theme.SURFACE_HOVER))
+                painter.drawRoundedRect(QRectF(r), 4.0, 4.0)
+
+            if self.hasFocus():
+                painter.setBrush(Qt.NoBrush)
+                painter.setPen(QPen(QColor(ui_theme.ACCENT_SOFT), 2))
+                painter.drawRoundedRect(QRectF(r).adjusted(1.0, 1.0, -1.0, -1.0), 4.0, 4.0)
+
+            # 7px status dot
+            dot_y = (r.height() - 7.0) / 2.0
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor(self.status_dot_color()))
+            painter.drawEllipse(QRectF(6.0, dot_y, 7.0, 7.0))
+
+            # Compact card model label
+            painter.setFont(self.font())
+            painter.setPen(QColor(ui_theme.TEXT))
+            text_rect = QRectF(20.0, 0.0, max(0.0, r.width() - 20.0 - 24.0), float(r.height()))
+            painter.drawText(text_rect, int(Qt.AlignVCenter | Qt.AlignLeft), self.compact_label())
+
+            # Existing chevron-down.png (12x12)
+            chev = self._chevron()
+            if chev is not None and not chev.isNull():
+                chev_x = r.width() - 6 - chev.width()
+                chev_y = (r.height() - chev.height()) // 2
+                painter.drawPixmap(chev_x, chev_y, chev)
+
+else:
+    _BreadcrumbCardCombo = None  # type: ignore[misc,assignment]
 
 
 class UiStageMixin:
@@ -127,8 +244,8 @@ class UiStageMixin:
         self.source_group.setObjectName("sourceGroup")
         self.source_group.setFixedHeight(ui_theme.CONTROL_H)
         source_layout = QHBoxLayout(self.source_group)
-        source_layout.setContentsMargins(12, 0, 0, 0)
-        source_layout.setSpacing(10)
+        source_layout.setContentsMargins(11, 0, 4, 0)
+        source_layout.setSpacing(6)
 
         self.lbl_card_title = QLabel(self._card_full_label)
         self.lbl_card_title.setObjectName("sourceName")
@@ -144,16 +261,23 @@ class UiStageMixin:
         # Card selector: shown for single or multiple supported cards.
         self._capture_cards = _ev("detect_capture_cards", detect_capture_cards)(include_usb=True)
         if len(self._capture_cards) >= 1:
+            self.lbl_card_title.setVisible(False)
             current_pci = card_selection_id(self.streamer.hw_info)
-            self.combo_card = QComboBox()
-            self.combo_card.setObjectName("sourceInputCombo")
+            self.combo_card = _BreadcrumbCardCombo()
             for card in self._capture_cards:
                 selection = card_selection_id(card)
                 self.combo_card.addItem(card_display_name(card), selection)
+                idx = self.combo_card.count() - 1
+                is_warn = (card.get("mode") == "unknown") or bool(
+                    card.get("pci")
+                    and str(card.get("driver") or "") != "vfio-pci"
+                    and card.get("mode") != "uvc"
+                )
+                self.combo_card.set_item_meta(
+                    idx, card_profile.card_short_name(card.get("model")), warn=is_warn
+                )
                 if selection == current_pci:
-                    self.combo_card.setCurrentIndex(self.combo_card.count() - 1)
-            self.combo_card.setFixedHeight(ui_theme.CONTROL_H)
-            self.combo_card.setMinimumWidth(150)
+                    self.combo_card.setCurrentIndex(idx)
             self.combo_card.setToolTip(
                 "Capture card used by the Console Hub. Switching restarts "
                 "the Hub on the selected card and remembers the choice."
@@ -163,7 +287,7 @@ class UiStageMixin:
 
             self.btn_bind_card = QPushButton("Bind")
             self.btn_bind_card.setObjectName("sourceBindBtn")
-            self.btn_bind_card.setFixedHeight(ui_theme.CONTROL_H)
+            self.btn_bind_card.setFixedHeight(24)
             self.btn_bind_card.setCursor(Qt.PointingHandCursor)
             self.btn_bind_card.setAccessibleName("Bind Capture Card to VFIO")
             self.btn_bind_card.setToolTip("Bind the detected PCIe capture card to vfio-pci.")
@@ -178,22 +302,41 @@ class UiStageMixin:
                     "Multiview: show the other capture cards beside this one. "
                     "Record then records every card.",
                     checkable=True,
-                    size=ui_theme.CONTROL_H,
-                    icon_size=15,
+                    size=24,
+                    icon_size=13,
                 )
-                self.btn_multiview.setChecked(bool(load_settings().get("multiview", False)))
+                self.btn_multiview.setChecked(
+                    bool(_ev("load_settings", load_settings)().get("multiview", False))
+                )
                 self.btn_multiview.toggled.connect(self.on_multiview_toggled)
                 source_layout.addWidget(self.btn_multiview, 0, Qt.AlignVCenter)
 
+        self.lbl_bus_badge = QLabel("USB")
+        self.lbl_bus_badge.setObjectName("sourceBusBadge")
+        self.lbl_bus_badge.setAlignment(Qt.AlignCenter)
+        self.lbl_bus_badge.setFixedHeight(22)
+        self.lbl_bus_badge.setVisible(
+            card_detected and getattr(self.card_profile, "bus", "pci") == "usb"
+        )
+        source_layout.addWidget(self.lbl_bus_badge, 0, Qt.AlignVCenter)
+
+        self.lbl_source_slash = QLabel("/")
+        self.lbl_source_slash.setObjectName("sourceSlash")
+        self.lbl_source_slash.setAlignment(Qt.AlignCenter)
+        self.lbl_source_slash.setVisible(False)
+        source_layout.addWidget(self.lbl_source_slash, 0, Qt.AlignVCenter)
+
         # Built for every card; _apply_card_profile() shows it on the DUO.
-        saved_input = load_settings().get("duo_input", 0)
-        self.combo_duo_input = QComboBox()
-        self.combo_duo_input.setObjectName("sourceInputCombo")
-        self.combo_duo_input.addItem("HDMI 1", 0)
-        self.combo_duo_input.addItem("HDMI 2", 1)
+        saved_input = _ev("load_settings", load_settings)().get("duo_input", 0)
+        self.combo_duo_input = SegmentedControl(
+            [("HDMI 1", 0), ("HDMI 2", 1)],
+            button_height=24,
+            object_name="sourceBreadcrumbSegment",
+            equal_widths=False,
+        )
+        self.combo_duo_input.setFixedHeight(30)
+        self.combo_duo_input._layout.setSpacing(2)
         self.combo_duo_input.setCurrentIndex(1 if saved_input == 1 else 0)
-        self.combo_duo_input.setFixedHeight(ui_theme.CONTROL_H)
-        self.combo_duo_input.setMinimumWidth(108)
         self.combo_duo_input.setToolTip(
             "Select which Live Gamer DUO HDMI input is shown in the "
             "gaming window and primary capture stream."
