@@ -8,13 +8,11 @@ static struct everlive_osd_stats g_stats;
 static struct everlive_osd_popup g_popup;
 static enum everlive_osd_popup_kind g_popup_kind;
 bool g_popup_open;
-static bool g_popup_dragging;
 static bool g_volume_dragging;
 static bool g_popup_dirty;
 static float g_popup_scale;
 static int g_popup_selected;
 static int g_popup_hover = -1;
-static int g_popup_volume = 100;
 static struct everlive_osd_card_entry g_osd_cards[EVERLIVE_OSD_MAX_CARDS];
 static int g_osd_card_count;
 static int g_osd_card_active = -1;
@@ -51,7 +49,6 @@ void quicknav_hide(void)
 	g_quicknav_forced = false;
 	g_quicknav_wake_ms = 0;
 	g_popup_open = false;
-	g_popup_dragging = false;
 	g_volume_dragging = false;
 	g_popup_kind = EVERLIVE_OSD_POPUP_NONE;
 	g_popup_hover = -1;
@@ -64,7 +61,7 @@ bool quicknav_is_active(void)
 {
 	if (!g_quicknav_enabled)
 		return false;
-	if (g_popup_open || g_popup_dragging || g_volume_dragging ||
+	if (g_popup_open || g_volume_dragging ||
 	    g_hover_action != EVERLIVE_OSD_ACTION_NONE)
 		return true;
 	return (now_ms() - g_quicknav_wake_ms < 3000ULL);
@@ -507,8 +504,6 @@ static void osd_popup_build(SDL_Renderer *renderer, float scale)
 				? osd_card_hit(anchor_action)
 				: NULL;
 		int min_width = anchor ? anchor->rect.w : 0;
-		bool muted = __atomic_load_n(&g_audio_mute_flag,
-					     __ATOMIC_RELAXED) != 0;
 		const struct everlive_osd_card_entry *cards = NULL;
 		int card_count = 0;
 
@@ -517,7 +512,6 @@ static void osd_popup_build(SDL_Renderer *renderer, float scale)
 
 		everlive_osd_build_popup(renderer, g_popup_kind,
 					 g_popup_selected, g_popup_hover,
-					 g_popup_volume, muted,
 					 cards, card_count, min_width,
 					 g_osd_pos == OSD_POS_BOTTOM, scale,
 					 &g_popup);
@@ -531,11 +525,9 @@ static void osd_render_popup(SDL_Renderer *renderer, int win_w, int win_h,
 {
 	const struct everlive_osd_hitbox *anchor;
 	enum everlive_osd_action action =
-		g_popup_kind == EVERLIVE_OSD_POPUP_ASPECT
-			? EVERLIVE_OSD_ACTION_ASPECT
-			: (g_popup_kind == EVERLIVE_OSD_POPUP_CARDS
-				? EVERLIVE_OSD_ACTION_CARD
-				: EVERLIVE_OSD_ACTION_VOLUME);
+		g_popup_kind == EVERLIVE_OSD_POPUP_CARDS
+			? EVERLIVE_OSD_ACTION_CARD
+			: EVERLIVE_OSD_ACTION_ASPECT;
 
 	if (!g_popup_open)
 		return;
@@ -599,16 +591,6 @@ void osd_render(SDL_Renderer *renderer, SDL_Window *window)
 		osd_render_popup(renderer, win_w, win_h, scale);
 }
 
-static int osd_volume_percent(void)
-{
-	float gain = float_from_bits(__atomic_load_n(&g_audio_gain_bits,
-						     __ATOMIC_RELAXED));
-	int pct = (int)(gain * 100.0f + 0.5f);
-
-	return pct < 0 ? 0 :
-	       (pct > EVERLIVE_OSD_VOLUME_MAX ? EVERLIVE_OSD_VOLUME_MAX : pct);
-}
-
 static void osd_apply_volume(int pct)
 {
 	if (pct < 0)
@@ -620,8 +602,6 @@ static void osd_apply_volume(int pct)
 			 __ATOMIC_RELAXED);
 	if (pct > 0)
 		__atomic_store_n(&g_audio_mute_flag, 0, __ATOMIC_RELAXED);
-	g_popup_volume = pct;
-	g_popup_dirty = true;
 	osd_card_invalidate();
 }
 
@@ -670,8 +650,6 @@ static void osd_open_popup(enum everlive_osd_popup_kind kind)
 	g_popup_kind = kind;
 	g_popup_open = true;
 	g_popup_dirty = true;
-	if (kind == EVERLIVE_OSD_POPUP_VOLUME)
-		g_popup_volume = osd_volume_percent();
 	if (kind == EVERLIVE_OSD_POPUP_ASPECT)
 		g_popup_selected = g_aspect;
 	everlive_osd_destroy_popup(&g_popup);
@@ -681,7 +659,6 @@ static void osd_open_popup(enum everlive_osd_popup_kind kind)
 void osd_close_popup(void)
 {
 	g_popup_open = false;
-	g_popup_dragging = false;
 	g_volume_dragging = false;
 	g_popup_kind = EVERLIVE_OSD_POPUP_NONE;
 	g_popup_hover = -1;
@@ -848,28 +825,6 @@ static void osd_inline_volume_event(int x, bool press)
 		osd_apply_volume(pct);
 }
 
-static bool osd_volume_track_event(int x, bool press)
-{
-	SDL_Rect track = g_popup.volume_track;
-	int rel;
-	int pct;
-
-	if (!g_popup_open || g_popup.kind != EVERLIVE_OSD_POPUP_VOLUME)
-		return false;
-	rel = x - (g_popup_dest.x + track.x);
-	if (rel < 0)
-		rel = 0;
-	if (rel > track.w)
-		rel = track.w;
-	pct = track.w > 0 ?
-		(rel * EVERLIVE_OSD_VOLUME_MAX + track.w / 2) / track.w : 0;
-	if (press)
-		g_popup_dragging = true;
-	if (g_popup_dragging)
-		osd_apply_volume(pct);
-	return true;
-}
-
 void osd_update_popup_hover(int x, int y)
 {
 	SDL_Point point = { x, y };
@@ -901,9 +856,6 @@ void osd_update_popup_hover(int x, int y)
 					break;
 				}
 			}
-		} else if (g_popup.kind == EVERLIVE_OSD_POPUP_VOLUME) {
-			if (SDL_PointInRect(&local, &g_popup.volume_mute_rect))
-				hover = 0;
 		}
 	}
 	if (hover != g_popup_hover) {
@@ -962,9 +914,8 @@ bool osd_handle_mouse(SDL_Window *window, const SDL_Event *event)
 	}
 
 	if (event->type == SDL_MOUSEBUTTONUP && event->button.button == SDL_BUTTON_LEFT) {
-		bool was_dragging = g_popup_dragging || g_volume_dragging;
+		bool was_dragging = g_volume_dragging;
 
-		g_popup_dragging = false;
 		g_volume_dragging = false;
 		return was_dragging;
 	}
@@ -973,8 +924,6 @@ bool osd_handle_mouse(SDL_Window *window, const SDL_Event *event)
 			osd_inline_volume_event(event->motion.x, false);
 			return true;
 		}
-		if (g_popup_dragging)
-			return osd_volume_track_event(event->motion.x, false);
 		return false;
 	}
 	if (event->type == SDL_MOUSEBUTTONDOWN &&
@@ -1006,20 +955,7 @@ bool osd_handle_mouse(SDL_Window *window, const SDL_Event *event)
 			SDL_Point local = { x - g_popup_dest.x,
 					    y - g_popup_dest.y };
 
-			if (g_popup.kind == EVERLIVE_OSD_POPUP_VOLUME) {
-				if (SDL_PointInRect(&local,
-						    &g_popup.volume_mute_rect)) {
-					bool next = __atomic_load_n(
-						&g_audio_mute_flag,
-						__ATOMIC_RELAXED) == 0;
-					osd_apply_mute(next);
-					toast_trigger(next ? "Mute: On" :
-							     "Mute: Off");
-					g_popup_dirty = true;
-				} else {
-					osd_volume_track_event(x, true);
-				}
-			} else if (g_popup.kind == EVERLIVE_OSD_POPUP_CARDS) {
+			if (g_popup.kind == EVERLIVE_OSD_POPUP_CARDS) {
 				int i;
 
 				for (i = 0; i < g_popup.card_row_count &&

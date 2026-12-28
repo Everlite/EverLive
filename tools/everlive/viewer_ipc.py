@@ -822,7 +822,9 @@ class IpcLifecycleMixin:
             if not self._vfio_preflight():
                 return
 
-            want_fullscreen = self.chk_fullscreen.isChecked()
+            resume_fs_once = bool(getattr(self, "_resume_fullscreen_once", False))
+            self._resume_fullscreen_once = False
+            want_fullscreen = self.chk_fullscreen.isChecked() or resume_fs_once
             want_vsync = self.chk_vsync.isChecked()
             want_streamer = self.chk_streamer.isChecked()
             want_v4l2 = self.chk_v4l2.isChecked()
@@ -950,7 +952,10 @@ class IpcLifecycleMixin:
 
         preset = self.combo_presets.currentText()
         vol = self.slider_vol.value() / 100.0
-        is_fs = self.chk_fullscreen.isChecked()
+        resume_fs_once = bool(getattr(self, "_resume_fullscreen_once", False))
+        self._resume_fullscreen_once = False
+        pref_fs = self.chk_fullscreen.isChecked()
+        is_fs = pref_fs or resume_fs_once
         is_vsync = self.chk_vsync.isChecked()
         is_streamer = self.chk_streamer.isChecked()
         engine = "mpv" if self.streamer.force_mpv else "native"
@@ -958,7 +963,7 @@ class IpcLifecycleMixin:
             {
                 "preset": preset,
                 "volume": vol,
-                "fullscreen": is_fs,
+                "fullscreen": pref_fs,
                 "vsync": is_vsync,
                 "streamer_mode": is_streamer,
                 "engine": engine,

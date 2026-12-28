@@ -298,6 +298,119 @@ class FullscreenCardSwitchPreservationTests(unittest.TestCase):
             host._ipc.set_osd_position.assert_called_with("top")
             self.assertEqual(host.saved_cfg["osd_position"], "top")
 
+    def test_switch_to_usb_card_from_fullscreen_sets_transient_resume_flag(self) -> None:
+        usb_card = {
+            "pci": None,
+            "usb_port": "1-2",
+            "model": "gc553g2",
+            "driver": "uvcvideo",
+            "mode": "uvc",
+            "bus": "usb",
+        }
+
+        class DummyUsbSwitch(ev.MainWindow):
+            def __init__(self):
+                self.vfio_mode = True
+                self._remote = False
+                self._card_switching = False
+                self._cinema_fullscreen = True
+                self._launch_mode = "gaming"
+                self._capture_cards = [
+                    {
+                        "pci": "0000:03:00.0",
+                        "model": "gc570d",
+                        "mode": "vfio",
+                        "driver": "vfio-pci",
+                    },
+                    usb_card,
+                ]
+                self.streamer = mock.Mock(hw_info=self._capture_cards[0], is_running=True)
+                self.closed = False
+
+            def close(self):
+                self.closed = True
+                return True
+
+        host = DummyUsbSwitch()
+        saved_dicts: list[dict] = []
+        with (
+            mock.patch("viewer_card_ui.save_settings", side_effect=saved_dicts.append),
+            mock.patch.object(ev, "save_settings", side_effect=saved_dicts.append),
+        ):
+            host._handle_osd_switch_card("usb:1-2")
+
+        self.assertTrue(host.closed)
+        self.assertEqual(host._card_restart, "usb:1-2")
+        self.assertTrue(host._card_restart_fullscreen)
+        self.assertTrue(host._card_restart_gaming)
+        self.assertEqual(saved_dicts, [{"card_pci": "usb:1-2"}])
+
+    def test_restart_on_card_passes_transient_fullscreen_env_without_mutating_pref(self) -> None:
+        with mock.patch("everlive_viewer.os.execve") as mock_exec:
+            ev._restart_on_card("usb:1-2", resume_fullscreen=True, resume_gaming=True)
+        mock_exec.assert_called_once()
+        _exe, argv, env = mock_exec.call_args[0]
+        self.assertIn("--resume-fullscreen", argv)
+        self.assertEqual(env.get("EVERLIVE_CARD_PCI"), "usb:1-2")
+        self.assertEqual(env.get("EVERLIVE_RESUME_FULLSCREEN"), "1")
+        self.assertEqual(env.get("EVERLIVE_RESUME_GAMING"), "1")
+
+        # Consume _resume_fullscreen_once in UVC start_gaming_screen without saving fullscreen=True
+        class DummyRestartedUvc(ev.MainWindow):
+            def __init__(self):
+                self.vfio_mode = False
+                self.uvc_mode = True
+                self._remote = False
+                self._ipc_shutdown = False
+                self._takeover_pending = False
+                self._background_service_active = False
+                self._capture_cards = []
+                self._resume_fullscreen_once = True
+                self.chk_fullscreen = mock.Mock()
+                self.chk_fullscreen.isChecked.return_value = False
+                self.chk_vsync = mock.Mock()
+                self.chk_vsync.isChecked.return_value = True
+                self.chk_streamer = mock.Mock()
+                self.chk_streamer.isChecked.return_value = False
+                self.chk_uvc_framegen = mock.Mock()
+                self.chk_uvc_framegen.isChecked.return_value = False
+                self.combo_presets = mock.Mock()
+                self.combo_presets.currentText.return_value = "Auto"
+                self.slider_vol = mock.Mock()
+                self.slider_vol.value.return_value = 100
+                self.lbl_uvc_framegen = mock.Mock()
+                self.streamer = mock.Mock(
+                    is_running=False, force_mpv=False, uvc_framegen=False, uvc_framegen_notice=""
+                )
+                self.streamer.start.return_value = True
+                self.fs_calls: list[bool] = []
+
+            def _target_parent_winid(self):
+                return 12345
+
+            def _set_launch_running(self, *_args):
+                pass
+
+            def _set_cinema_fullscreen(self, enabled):
+                self.fs_calls.append(bool(enabled))
+
+        host = DummyRestartedUvc()
+        saved_dicts: list[dict] = []
+        with (
+            mock.patch("viewer_ipc.save_settings", side_effect=saved_dicts.append),
+            mock.patch.object(ev, "save_settings", side_effect=saved_dicts.append),
+            mock.patch("viewer_ipc.set_audio_volume"),
+            mock.patch("viewer_ipc.QTimer.singleShot"),
+            mock.patch("viewer_ipc.QGuiApplication") as mock_qgui,
+        ):
+            mock_qgui.platformName.return_value = "xcb"
+            host.start_gaming_screen()
+
+        self.assertFalse(host._resume_fullscreen_once)
+        self.assertTrue(host.streamer.start.call_args.kwargs["fullscreen"])
+        self.assertEqual(host.fs_calls, [True])
+        self.assertFalse(saved_dicts[0]["fullscreen"])
+
 
 if __name__ == "__main__":
     unittest.main()

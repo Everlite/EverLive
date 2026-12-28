@@ -514,6 +514,8 @@ class CardControlsMixin:
         if not self.vfio_mode or target_id.startswith("usb:"):
             _ev("save_settings", save_settings)({"card_pci": target_id})
             self._card_restart = target_id
+            self._card_restart_fullscreen = was_fullscreen
+            self._card_restart_gaming = was_gaming
             self.close()
             return
         self._switch_resume_gaming = was_gaming

@@ -250,6 +250,7 @@ class UiPolishTests(unittest.TestCase):
 
         self.assertEqual(win.txt_obs_snippet.lineWrapMode(), QTextEdit.WidgetWidth)
         self.assertEqual(win.txt_obs_snippet.horizontalScrollBarPolicy(), Qt.ScrollBarAlwaysOff)
+        self.assertLessEqual(win.txt_obs_snippet.height(), 50)
         self.assertEqual(win.btn_copy_obs_snippet.text(), "Copy Snippet")
         self.assertIn("Shortcut", win.btn_obs_quick_shortcut.text())
         self.assertFalse(hasattr(win, "lbl_obs_path_preload_title"))
@@ -281,6 +282,17 @@ class UiPolishTests(unittest.TestCase):
         self.assertEqual(win.chip_bar_capture.status_dot_color(), "#7C8294")
         win.chip_bar_capture.set_state("CAPTURE ACTIVE · 1920 × 1080p", "active")
         self.assertEqual(win.chip_bar_capture.status_dot_color(), ui_theme.MINT)
+
+        # Hidden in Advanced mode (even after signal badge refresh), visible in Simple mode.
+        self.assertTrue(win.chip_bar_capture.isHidden())
+        win._refresh_signal_badge()
+        self.assertTrue(win.chip_bar_capture.isHidden())
+        win._apply_ui_mode("simple", persist=False)
+        self.assertFalse(win.chip_bar_capture.isHidden())
+        win._refresh_signal_badge()
+        self.assertFalse(win.chip_bar_capture.isHidden())
+        win._apply_ui_mode("advanced", persist=False)
+        self.assertTrue(win.chip_bar_capture.isHidden())
 
         for btn in (win.btn_discord, win.btn_github, win.btn_help):
             self.assertAlmostEqual(btn.resting_opacity(), 0.55, places=2)

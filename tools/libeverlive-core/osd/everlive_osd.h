@@ -144,7 +144,6 @@ enum everlive_osd_tone {
 enum everlive_osd_popup_kind {
 	EVERLIVE_OSD_POPUP_NONE = 0,
 	EVERLIVE_OSD_POPUP_ASPECT,
-	EVERLIVE_OSD_POPUP_VOLUME,
 	EVERLIVE_OSD_POPUP_CARDS,
 };
 
@@ -154,8 +153,6 @@ struct everlive_osd_popup {
 	int height;
 	enum everlive_osd_popup_kind kind;
 	SDL_Rect aspect_rows[4];
-	SDL_Rect volume_track;
-	SDL_Rect volume_mute_rect;
 	SDL_Rect card_rows[EVERLIVE_OSD_MAX_CARDS];
 	int card_row_count;
 };
@@ -172,7 +169,6 @@ bool everlive_osd_build_card(SDL_Renderer *renderer,
 bool everlive_osd_build_popup(SDL_Renderer *renderer,
 			      enum everlive_osd_popup_kind kind,
 			      int selected_input, int hover_input,
-			      int volume_pct, bool muted,
 			      const struct everlive_osd_card_entry *cards,
 			      int card_count,
 			      int min_width, bool above,

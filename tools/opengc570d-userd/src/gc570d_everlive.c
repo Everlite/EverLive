@@ -594,14 +594,12 @@ struct everlive_sdl {
 	bool quicknav_forced;
 	enum everlive_osd_popup_kind popup_kind;
 	bool popup_open;
-	bool popup_dragging;
 	bool volume_dragging;
 	bool popup_dirty;
 	bool popup_above;
 	float popup_scale;
 	int popup_selected;
 	int popup_hover;
-	int popup_volume;
 	SDL_Texture *toast_texture;
 	char toast_text[96];
 	char toast_built[96];
@@ -644,7 +642,6 @@ static void sdl_quicknav_hide(struct everlive_sdl *sdl)
 	sdl->quicknav_forced = false;
 	sdl->quicknav_wake_ns = 0;
 	sdl->popup_open = false;
-	sdl->popup_dragging = false;
 	sdl->volume_dragging = false;
 	sdl->popup_kind = EVERLIVE_OSD_POPUP_NONE;
 	sdl->popup_hover = -1;
@@ -657,7 +654,7 @@ static bool sdl_quicknav_is_active(struct everlive_sdl *sdl)
 {
 	if (!sdl->quicknav_enabled)
 		return false;
-	if (sdl->popup_open || sdl->popup_dragging || sdl->volume_dragging ||
+	if (sdl->popup_open || sdl->volume_dragging ||
 	    g_hover_action != EVERLIVE_OSD_ACTION_NONE)
 		return true;
 	return (now_ns() - sdl->quicknav_wake_ns < 3000000000ULL);
@@ -1551,7 +1548,6 @@ static void sdl_popup_build(struct everlive_state *st,
 				? sdl_card_hit(sdl, anchor_action)
 				: NULL;
 		int min_width = anchor ? anchor->rect.w : 0;
-		bool muted = atomic_load_explicit(&st->muted, __ATOMIC_RELAXED);
 		struct everlive_osd_card_entry cards[EVERLIVE_OSD_MAX_CARDS];
 		int card_count = 0;
 
@@ -1559,7 +1555,6 @@ static void sdl_popup_build(struct everlive_state *st,
 			card_count = copy_osd_cards(st, cards, NULL);
 		everlive_osd_build_popup(sdl->renderer, sdl->popup_kind,
 					 sdl->popup_selected, sdl->popup_hover,
-					 sdl->popup_volume, muted,
 					 card_count > 0 ? cards : NULL,
 					 card_count, min_width,
 					 sdl->popup_above, scale,
@@ -1575,11 +1570,9 @@ static void sdl_render_popup(struct everlive_state *st,
 {
 	const struct everlive_osd_hitbox *anchor;
 	enum everlive_osd_action action =
-		sdl->popup_kind == EVERLIVE_OSD_POPUP_ASPECT
-			? EVERLIVE_OSD_ACTION_ASPECT
-			: (sdl->popup_kind == EVERLIVE_OSD_POPUP_CARDS
-				? EVERLIVE_OSD_ACTION_CARD
-				: EVERLIVE_OSD_ACTION_VOLUME);
+		sdl->popup_kind == EVERLIVE_OSD_POPUP_CARDS
+			? EVERLIVE_OSD_ACTION_CARD
+			: EVERLIVE_OSD_ACTION_ASPECT;
 	bool above;
 
 	if (!sdl->popup_open)
@@ -1621,8 +1614,6 @@ static void sdl_apply_volume(struct everlive_state *st,
 	if (pct > 0 && atomic_load_explicit(&st->muted, __ATOMIC_RELAXED))
 		gc570d_everlive_set_mute(false);
 	gc570d_everlive_set_volume(pct);
-	sdl->popup_volume = pct;
-	sdl->popup_dirty = true;
 	sdl_card_invalidate(sdl);
 }
 
@@ -1682,7 +1673,6 @@ static void sdl_open_popup(struct everlive_sdl *sdl,
 static void sdl_close_popup(struct everlive_sdl *sdl)
 {
 	sdl->popup_open = false;
-	sdl->popup_dragging = false;
 	sdl->popup_hover = -1;
 	sdl->popup_kind = EVERLIVE_OSD_POPUP_NONE;
 	everlive_osd_destroy_popup(&sdl->popup);
@@ -1862,28 +1852,6 @@ static void sdl_inline_volume_event(struct everlive_state *st,
 		sdl_apply_volume(st, sdl, pct);
 }
 
-static void sdl_volume_track_event(struct everlive_state *st,
-				   struct everlive_sdl *sdl, int x, bool press)
-{
-	SDL_Rect track = sdl->popup.volume_track;
-	int rel;
-	int pct;
-
-	if (!sdl->popup_open || sdl->popup.kind != EVERLIVE_OSD_POPUP_VOLUME)
-		return;
-	rel = x - (sdl->popup_dest.x + track.x);
-	if (rel < 0)
-		rel = 0;
-	if (rel > track.w)
-		rel = track.w;
-	pct = track.w > 0 ?
-		(rel * EVERLIVE_OSD_VOLUME_MAX + track.w / 2) / track.w : 0;
-	if (press)
-		sdl->popup_dragging = true;
-	if (sdl->popup_dragging)
-		sdl_apply_volume(st, sdl, pct);
-}
-
 static void sdl_update_popup_hover(struct everlive_sdl *sdl, int x, int y)
 {
 	SDL_Point point = { x, y };
@@ -1915,10 +1883,6 @@ static void sdl_update_popup_hover(struct everlive_sdl *sdl, int x, int y)
 					break;
 				}
 			}
-		} else if (sdl->popup.kind == EVERLIVE_OSD_POPUP_VOLUME) {
-			if (SDL_PointInRect(&local,
-					    &sdl->popup.volume_mute_rect))
-				hover = 0;
 		}
 	}
 	if (hover != sdl->popup_hover) {
@@ -1996,9 +1960,8 @@ static bool sdl_handle_mouse(struct everlive_state *st,
 
 	if (event->type == SDL_MOUSEBUTTONUP &&
 	    event->button.button == SDL_BUTTON_LEFT) {
-		bool was_dragging = sdl->popup_dragging || sdl->volume_dragging;
+		bool was_dragging = sdl->volume_dragging;
 
-		sdl->popup_dragging = false;
 		sdl->volume_dragging = false;
 		return was_dragging;
 	}
@@ -2007,8 +1970,6 @@ static bool sdl_handle_mouse(struct everlive_state *st,
 			sdl_inline_volume_event(st, sdl, event->motion.x, false);
 			return true;
 		}
-		if (sdl->popup_dragging)
-			sdl_volume_track_event(st, sdl, event->motion.x, false);
 		return false;
 	}
 	if (event->type == SDL_MOUSEBUTTONDOWN &&
@@ -2047,18 +2008,7 @@ static bool sdl_handle_mouse(struct everlive_state *st,
 		    SDL_PointInRect(&point, &sdl->popup_dest)) {
 			point.x -= sdl->popup_dest.x;
 			point.y -= sdl->popup_dest.y;
-			if (sdl->popup.kind == EVERLIVE_OSD_POPUP_VOLUME) {
-				if (SDL_PointInRect(&point,
-						    &sdl->popup.volume_mute_rect)) {
-					sdl_apply_mute(st, sdl,
-						!atomic_load_explicit(
-							&st->muted,
-							__ATOMIC_RELAXED));
-					sdl->popup_dirty = true;
-				} else {
-					sdl_volume_track_event(st, sdl, x, true);
-				}
-			} else if (sdl->popup.kind == EVERLIVE_OSD_POPUP_CARDS) {
+			if (sdl->popup.kind == EVERLIVE_OSD_POPUP_CARDS) {
 				struct everlive_osd_card_entry cards[EVERLIVE_OSD_MAX_CARDS];
 				int active_card = -1;
 				int card_count = copy_osd_cards(st, cards,

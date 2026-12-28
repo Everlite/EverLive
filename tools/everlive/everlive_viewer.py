@@ -269,6 +269,7 @@ if HAS_QT:
             streamer_mode: bool = False,
             headless_start: bool = False,
             v4l2_device: Optional[str] = None,
+            resume_fullscreen: bool = False,
         ):
             super().__init__()
             self.setFocusPolicy(Qt.StrongFocus)
@@ -287,6 +288,7 @@ if HAS_QT:
             self.saved_cfg = load_settings()
             self._headless_start = headless_start
             self._v4l2_device = v4l2_device
+            self._resume_fullscreen_once = bool(resume_fullscreen)
             # Remote control: set once we attach to a streamer we did not
             # start ourselves (it owns the card, we only observe it).
             self._remote = False
@@ -655,6 +657,8 @@ if HAS_QT:
                 self.right_dock.setVisible(advanced and not self._cinema_fullscreen)
             if hasattr(self, "telemetry_strip"):
                 self.telemetry_strip.setVisible(advanced and not self._cinema_fullscreen)
+            if hasattr(self, "chip_bar_capture"):
+                self.chip_bar_capture.setVisible(not advanced)
             if hasattr(self, "btn_resync"):
                 self.btn_resync.setVisible(advanced)
             self._apply_responsive_chrome()
@@ -675,7 +679,7 @@ if HAS_QT:
                     self.lbl_card_title.setText(label)
             if hasattr(self, "top_bar"):
                 self.top_bar.setSpacing(6 if narrow else 8)
-                self.top_bar.setContentsMargins(12 if narrow else 16, 14, 12 if narrow else 16, 14)
+                self.top_bar.setContentsMargins(12 if narrow else 16, 0, 12 if narrow else 16, 0)
             if hasattr(self, "lbl_hints"):
                 self.lbl_hints.setVisible(False)
             # The deck drops secondary readouts before they start clipping.
@@ -774,7 +778,7 @@ if HAS_QT:
             width = self.chip_bar_capture.fontMetrics().horizontalAdvance(text) + 46
             self.chip_bar_capture.setMinimumWidth(width)
             self.chip_bar_capture.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Fixed)
-            self.chip_bar_capture.setVisible(True)
+            self.chip_bar_capture.setVisible(getattr(self, "ui_mode", "simple") != "advanced")
 
         def _apply_capture_controls(self):
             """Sync the passive capture chip and the idle Start button."""
@@ -1002,7 +1006,9 @@ def _destroy_qt_objects(app, window):
         pass
 
 
-def _restart_on_card(pci: str):
+def _restart_on_card(
+    pci: str, *, resume_fullscreen: bool = False, resume_gaming: bool = False
+):
     """Re-launch the Hub on another capture card (card selector).
 
     In a git checkout this goes through play.sh, which builds the card's
@@ -1012,6 +1018,14 @@ def _restart_on_card(pci: str):
     env = dict(os.environ)
     env["EVERLIVE_CARD_PCI"] = pci
     env.pop("EVERLIVE_CARD", None)
+    if resume_fullscreen:
+        env["EVERLIVE_RESUME_FULLSCREEN"] = "1"
+    else:
+        env.pop("EVERLIVE_RESUME_FULLSCREEN", None)
+    if resume_gaming or resume_fullscreen:
+        env["EVERLIVE_RESUME_GAMING"] = "1"
+    else:
+        env.pop("EVERLIVE_RESUME_GAMING", None)
     play = os.path.normpath(
         os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "play.sh")
     )
@@ -1020,7 +1034,11 @@ def _restart_on_card(pci: str):
     try:
         if not pci.startswith("usb:") and os.access(play, os.X_OK):
             os.execve(play, [play], env)
-        args = [a for a in sys.argv[1:] if a not in ("--tray", "--minimized")]
+        args = [
+            a for a in sys.argv[1:] if a not in ("--tray", "--minimized", "--resume-fullscreen")
+        ]
+        if resume_fullscreen:
+            args.append("--resume-fullscreen")
         os.execve(sys.executable, [sys.executable, os.path.abspath(__file__)] + args, env)
     except OSError as exc:
         print(f"[!] Restart failed ({exc}); start EverLive again to use {pci}.")
@@ -1155,7 +1173,15 @@ def main():
         action="store_true",
         help="Run strictly module-free without v4l2loopback",
     )
+    parser.add_argument(
+        "--resume-fullscreen",
+        action="store_true",
+        help=argparse.SUPPRESS,
+    )
     args = parser.parse_args()
+    resume_fs_env = os.environ.pop("EVERLIVE_RESUME_FULLSCREEN", "") == "1"
+    resume_gaming_env = os.environ.pop("EVERLIVE_RESUME_GAMING", "") == "1"
+    resume_fullscreen = bool(args.resume_fullscreen or resume_fs_env)
 
     if args.no_loopback:
         save_settings({"v4l2_loopback": False})
@@ -1259,7 +1285,7 @@ def main():
 
     streamer = GameStreamer(vdev=args.device, adev=args.audio, force_mpv=args.mpv)
     streamer.aspect = args.aspect
-    if args.fullscreen or args.streamer_mode:
+    if args.fullscreen or args.streamer_mode or resume_fullscreen or resume_gaming_env:
         streamer._cli_autostart = True
 
     if streamer.vfio_mode:
@@ -1358,6 +1384,7 @@ def main():
                 streamer_mode=args.streamer_mode,
                 headless_start=args.headless,
                 v4l2_device=args.v4l2,
+                resume_fullscreen=resume_fullscreen,
             )
             if not args.tray:
                 window.show()
@@ -1388,10 +1415,16 @@ def main():
             window._multiview_stop()
             window._webcam_stop()
             restart_pci = getattr(window, "_card_restart", None)
+            restart_fs = bool(getattr(window, "_card_restart_fullscreen", False))
+            restart_gaming = bool(getattr(window, "_card_restart_gaming", False))
             _destroy_qt_objects(app, window)
             del window
             if restart_pci:
-                _restart_on_card(restart_pci)
+                _restart_on_card(
+                    restart_pci,
+                    resume_fullscreen=restart_fs,
+                    resume_gaming=restart_gaming,
+                )
             sys.exit(code)
     finally:
         for sock in (sig_r, sig_w):

@@ -44,6 +44,34 @@ static void test_top_and_bottom_placement(void)
 	assert(max_w >= 160 && max_w <= win_w / 2);
 }
 
+static void test_narrow_viewport_stats_stacking(void)
+{
+	struct everlive_osd_card card = { .width = 620, .height = 66 };
+	struct everlive_osd_stats stats = { .width = 340, .height = 86 };
+	SDL_Rect card_dest = { 0 };
+	SDL_Rect stats_dest = { 0 };
+
+	/* Narrow 900x1080: centered card + gap + stats > 900 - 8 -> stacks vertically */
+	everlive_osd_place_card(&card_dest, &card, false, 1.0f, 900, 1080);
+	everlive_osd_place_stats(&stats_dest, &stats, false, &card_dest, true,
+				 1.0f, 900, 1080);
+	assert(stats_dest.x == 900 - 34 - stats.width);
+	assert(stats_dest.y == card_dest.y + card_dest.h + 10);
+
+	everlive_osd_place_card(&card_dest, &card, true, 1.0f, 900, 1080);
+	everlive_osd_place_stats(&stats_dest, &stats, true, &card_dest, true,
+				 1.0f, 900, 1080);
+	assert(stats_dest.x == 900 - 34 - stats.width);
+	assert(stats_dest.y + stats_dest.h == card_dest.y - 10);
+
+	/* Portrait 720x1280: stays inside [8, win - 8] */
+	everlive_osd_place_card(&card_dest, &card, false, 1.0f, 720, 1280);
+	everlive_osd_place_stats(&stats_dest, &stats, false, &card_dest, true,
+				 1.0f, 720, 1280);
+	assert(stats_dest.x >= 8 && stats_dest.x + stats_dest.w <= 720 - 8);
+	assert(stats_dest.y == card_dest.y + card_dest.h + 10);
+}
+
 static void test_popup_direction(void)
 {
 	struct everlive_osd_popup popup = {
@@ -165,6 +193,7 @@ int main(void)
 {
 	printf("=== Running OSD layout & formatting tests ===\n");
 	test_top_and_bottom_placement();
+	test_narrow_viewport_stats_stacking();
 	test_popup_direction();
 	test_parse_cards();
 	test_stats_formatting();

@@ -497,6 +497,7 @@ class UiPanelsMixin:
             "INTEGRATIONS STATUS", "#5ED4B2", self.btn_int_refresh
         )
         grid_int_status.setColumnStretch(0, 1)
+        grid_int_status.setVerticalSpacing(4)
         self._integration_rows = {}
         for row_idx, (key, title) in enumerate(
             (
@@ -509,7 +510,7 @@ class UiPanelsMixin:
             int_row = QFrame()
             int_row.setObjectName("integrationRow")
             int_lay = QHBoxLayout(int_row)
-            int_lay.setContentsMargins(10, 8, 10, 8)
+            int_lay.setContentsMargins(10, 5, 10, 5)
             int_lay.setSpacing(8)
 
             text_col = QVBoxLayout()
@@ -543,7 +544,7 @@ class UiPanelsMixin:
         self.txt_obs_snippet.setLineWrapMode(QTextEdit.WidgetWidth)
         self.txt_obs_snippet.setWordWrapMode(QTextOption.WrapAtWordBoundaryOrAnywhere)
         self.txt_obs_snippet.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
-        self.txt_obs_snippet.setFixedHeight(88)
+        self.txt_obs_snippet.setFixedHeight(44)
         grid_obs_setup.addWidget(self.txt_obs_snippet, 1, 0)
 
         obs_action_row = QHBoxLayout()
@@ -640,10 +641,8 @@ class UiPanelsMixin:
         self._card_preload_launchers = card_camera
 
         self.lbl_preload_launcher_summary = _hint(
-            "Create separate per-app launchers for OBS, Discord and "
-            "browsers, or run the installer with --with-preload. Each "
-            "shortcut sets LD_PRELOAD for one process; session-wide "
-            "LD_PRELOAD is never used."
+            "Create per-app LD_PRELOAD launchers for OBS, Discord, and browsers "
+            "(never set session-wide)."
         )
         grid_camera.addWidget(self.lbl_preload_launcher_summary, 0, 0)
 
