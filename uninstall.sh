@@ -304,7 +304,7 @@ unbind_vfio_cards() {
                     printf '\n' > "${dev}/driver_override" 2>/dev/null || true
                 fi
                 prev="$(cat "${state_dir}/${bdf}" 2>/dev/null || true)"
-                if [ -n "${prev}" ] && [ "${prev}" != "none" ] && command -v modprobe >/dev/null 2>&1; then
+                if [ -n "${prev}" ] && [ "${prev}" != "none" ] && [[ "${prev}" =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] && command -v modprobe >/dev/null 2>&1; then
                     modprobe "${prev}" 2>/dev/null || true
                 fi
                 if [ -w "${sys_root}/bus/pci/drivers_probe" ]; then
@@ -406,6 +406,8 @@ udevadm control --reload-rules 2>/dev/null || true
 unbind_vfio_cards "${VFIO_BIND_HELPER}"
 udevadm trigger --subsystem-match=misc --sysname-match=vfio 2>/dev/null || true
 udevadm trigger --subsystem-match=pci --attr-match=vendor=0x1461 2>/dev/null || true
+udevadm trigger --subsystem-match=pci --attr-match=vendor=0x8888 2>/dev/null || true
+udevadm trigger --subsystem-match=pci --attr-match=vendor=0x1f33 2>/dev/null || true
 
 # 5. Remove user desktop entries and icons
 APPS_DIR="${TARGET_HOME}/.local/share/applications"

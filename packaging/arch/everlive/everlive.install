@@ -154,6 +154,8 @@ post_remove() {
     udevadm control --reload-rules 2>/dev/null || true
     udevadm trigger --subsystem-match=misc --sysname-match=vfio 2>/dev/null || true
     udevadm trigger --subsystem-match=pci --attr-match=vendor=0x1461 2>/dev/null || true
+    udevadm trigger --subsystem-match=pci --attr-match=vendor=0x8888 2>/dev/null || true
+    udevadm trigger --subsystem-match=pci --attr-match=vendor=0x1f33 2>/dev/null || true
     cat <<'MSG'
 >>> If you enabled an EverLive per-user systemd service, disable it in your
 >>> user session:

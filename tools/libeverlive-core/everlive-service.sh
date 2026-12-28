@@ -264,7 +264,7 @@ if [ "$CARD_MODEL" = "gc570d" ]; then
     if [ "$has_port_arg" -eq 0 ]; then
         settings_file="${XDG_CONFIG_HOME:-${HOME:-}/.config}/everlive/settings.json"
         if [ -r "$settings_file" ]; then
-            saved_duo_input="$(sed -n 's/^[[:space:]]*"duo_input":[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$settings_file" | head -n 1 || true)"
+            saved_duo_input="$(sed -nE 's/(^|.*[{,[:space:]])"duo_input"[[:space:]]*:[[:space:]]*([0-9]+).*/\2/p' "$settings_file" | head -n 1 || true)"
             if [ "$saved_duo_input" = "1" ]; then
                 ENGINE_ARGS+=(--port 2)
             fi

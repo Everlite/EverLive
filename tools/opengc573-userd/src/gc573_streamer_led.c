@@ -3,6 +3,9 @@
 
 #include "gc573_streamer_internal.h"
 
+#include <spawn.h>
+#include <sys/wait.h>
+
 #define RAINBOW_SATURATION	150U
 #define RAINBOW_VALUE_MIN	150U
 #define RAINBOW_VALUE_MAX	205U
@@ -237,16 +240,40 @@ bool parse_led_color(const char *spec, uint8_t *r, uint8_t *g, uint8_t *b)
 }
 
 
+static void run_cmd_quiet(char *const argv[])
+{
+	posix_spawn_file_actions_t actions;
+	pid_t pid;
+	int status;
+
+	if (posix_spawn_file_actions_init(&actions) != 0)
+		return;
+	if (posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO,
+					     "/dev/null", O_WRONLY, 0) != 0 ||
+	    posix_spawn_file_actions_addopen(&actions, STDERR_FILENO,
+					     "/dev/null", O_WRONLY, 0) != 0) {
+		posix_spawn_file_actions_destroy(&actions);
+		return;
+	}
+	if (posix_spawnp(&pid, argv[0], &actions, NULL, argv, environ) == 0) {
+		while (waitpid(pid, &status, 0) < 0 && errno == EINTR)
+			;
+	}
+	posix_spawn_file_actions_destroy(&actions);
+}
+
 void stop_led_daemon(void)
 {
-	// NOLINTNEXTLINE(bugprone-command-processor, cert-env33-c) -- P2-3 / #103: constant command, no user input.
-	if (system("systemctl --user stop everlive-userd >/dev/null 2>&1") != 0) {
-		/* Best-effort stop; daemon may not be running under systemd. */
-	}
-	// NOLINTNEXTLINE(bugprone-command-processor, cert-env33-c) -- P2-3 / #103: constant command, no user input.
-	if (system("pkill -x everlive_userd >/dev/null 2>&1") != 0) {
-		/* Best-effort fallback if the daemon was started directly. */
-	}
+	char *systemctl_argv[] = {
+		"systemctl", "--user", "stop", "everlive-userd", NULL
+	};
+	char *pkill_argv[] = {
+		"pkill", "-x", "everlive_userd", NULL
+	};
+
+	/* Best-effort stop; daemon may not be running under systemd or directly. */
+	run_cmd_quiet(systemctl_argv);
+	run_cmd_quiet(pkill_argv);
 }
 
 /*

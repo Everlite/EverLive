@@ -320,11 +320,11 @@ Engines **must** use `tools/libeverlive-core/everlive_vfio.h` rather than reimpl
 | Node(s) | Owner | SHM Name | `mmap_base` | `mmap_stride` | Notes |
 |---|---|---|---|---|---|
 | `/dev/video10`, `/dev/video11` | `v4l2loopback` | — | — | — | `DEFAULT_LOOPBACK_NODES` |
-| `/dev/video60`, `/dev/video61` | `gc570d` (2 ports) | `/gc570d_v4l2_shm` | `0x51000000` | `0x00800000` | `libgc570d-v4l2.so` |
+| `/dev/video60`, `/dev/video61` | `gc570d` (2 ports) | `/gc570d_v4l2_shm` | `0x40000000` | `0x00800000` | `libgc570d-v4l2.so` |
 | `/dev/video62` | *Unassigned* | — | — | — | Reserved in preload range |
 | `/dev/video63` | `gc573` (1 port) | `/gc573_v4l2_shm` | `0x50000000` | `0x02000000` | `libgc573-v4l2.so` |
-| `/dev/video64` | `hwsuhd` (1 port) | `/hwsuhd_v4l2_shm` | `0x58000000` | `0x02000000` | `libhwsuhd-v4l2.so` |
-| `/dev/video65` | `everlive_camd` | `/everlive_cam_v4l2_shm` | `0x59000000` | `0x00800000` | `CAM_NODE`, `libeverlive-cam-v4l2.so` |
+| `/dev/video64` | `hwsuhd` (1 port) | `/hwsuhd_v4l2_shm` | `0x60000000` | `0x02000000` | `libhwsuhd-v4l2.so` |
+| `/dev/video65` | `everlive_camd` | `/everlive_cam_v4l2_shm` | `0x70000000` | `0x02000000` | `CAM_NODE`, `libeverlive-cam-v4l2.so` |
 | `/dev/video66`–`69` | *Available* | `/<slug>_v4l2_shm` | Non-overlapping | `>= max RGB32` | Next free preload slots |
 
 - **Stride sizing:** `frame_stride` must fit the largest YUY2 source frame (`3840×2160×2 = 16,588,800` bytes for 4K). `mmap_stride` must exceed the largest converted output frame (4K RGB32 is `33,177,600` bytes, so `0x02000000` = 32 MiB is the minimum safe 4K stride).
