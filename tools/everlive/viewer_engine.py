@@ -200,6 +200,10 @@ class GameStreamer(_GameStreamerLaunchMixin):
         if "[HUB] EXIT_FULLSCREEN" in line:
             self._pending_hub_actions.append("exit_fullscreen")
             return
+        m_hub_card = re.search(r"\[HUB\] SWITCH_CARD (\S+)", line)
+        if m_hub_card:
+            self._pending_hub_actions.append(("switch_card", m_hub_card.group(1)))
+            return
         m_hub_fg = re.search(r"\[HUB\] FG_MULT (\d+)", line)
         if m_hub_fg:
             self._pending_hub_actions.append(("fg_mult", m_hub_fg.group(1)))

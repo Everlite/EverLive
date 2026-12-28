@@ -30,14 +30,15 @@ from viewer_settings import (
     _trusted_helper,
     card_display_name,
     card_doctor_hint,
+    card_picker_label,
     card_profile,
     card_selection_id,
+    card_slot_tag,
     detect_capture_cards,
     detect_card_profile,
     everlive_onboarding,
     format_card_switch_prompt,
     format_card_switcher_item,
-    load_settings,
     normalize_osd_position,
     probe_lsfg_vk,
     save_settings,
@@ -65,11 +66,28 @@ class CardControlsMixin:
             f'<span style="color:#CBD5E1;">{mode_value}</span>'
         )
 
+    def _sync_edid_telemetry_label(self):
+        if not hasattr(self, "lbl_kv_pclk"):
+            return
+        locked = bool(getattr(self, "_live", None) and self._live.get("locked"))
+        if locked and self.vfio_mode:
+            pclk_khz = int((getattr(self.streamer, "_vfio_metrics", {}) or {}).get("pclk_khz") or 0)
+            pclk_kv = f"{pclk_khz / 1000.0:.1f} MHz" if pclk_khz > 0 else "Locked"
+            self.lbl_kv_pclk.setText(self._kv_link_text(pclk_kv))
+        elif not locked:
+            self.lbl_kv_pclk.setText(self._kv_link_text(""))
+
     def _duo_edid_action(self, bridge: bool):
         if not self.duo_mode:
             return
+        self.saved_cfg["duo_edid_bridge"] = bool(bridge)
         _ev("save_settings", save_settings)({"duo_edid_bridge": bool(bridge)})
-        self._set_edid_mode_text("Built-in Bridge" if bridge else "Downstream Copy")
+        if hasattr(self, "seg_edid_mode"):
+            self.seg_edid_mode.blockSignals(True)
+            self.seg_edid_mode.setCurrentIndex(0 if bridge else 1)
+            self.seg_edid_mode.blockSignals(False)
+        self._set_edid_mode_text("Bridge EDID" if bridge else "Downstream Copy")
+        self._sync_edid_telemetry_label()
         self._update_vdev_label()
         active = self.streamer.is_running or (self._ipc is not None and self._ipc.connected)
         if not active:
@@ -129,11 +147,21 @@ class CardControlsMixin:
 
         # Header: card name and the DUO input selector.
         hw = getattr(self.streamer, "hw_info", {}) or {}
-        if getattr(self.streamer, "mode", "unknown") != "unknown" or hw.get("pci"):
+        card_detected = (
+            getattr(self.streamer, "mode", "unknown") != "unknown"
+            or bool(hw.get("pci"))
+            or bool(hw.get("usb_port"))
+        )
+        if card_detected:
             self._card_full_label = MODEL_NAMES.get(self.model, profile.display_name)
             self._card_short_label = profile.short_label or self._card_full_label
             self.lbl_card_title.setStyleSheet("")
+        self.lbl_card_title.setVisible(not hasattr(self, "combo_card"))
         dual_ok, _ = card_profile.ui_control_state(profile, "dual_input", hello_methods)
+        if hasattr(self, "lbl_bus_badge"):
+            self.lbl_bus_badge.setVisible(card_detected and getattr(profile, "bus", "pci") == "usb")
+        if hasattr(self, "lbl_source_slash"):
+            self.lbl_source_slash.setVisible(dual_ok)
         self.combo_duo_input.setVisible(dual_ok)
         if hasattr(self, "combo_card"):
             target_id = card_selection_id(hw)
@@ -151,31 +179,40 @@ class CardControlsMixin:
         self._card_edid.setVisible(edid_ok)
         if not edid_ok:
             self._card_edid.setToolTip(edid_tip)
-        self._set_edid_mode_text(
-            "Downstream Copy" if edid_policy_ok else self._edid_profile_label()
-        )
-        self.btn_edid_bridge.setVisible(edid_policy_ok)
-        self.btn_edid_copy.setVisible(edid_policy_ok)
-        self._grid_edid.removeWidget(self.btn_edid_hpd)
-        self._grid_edid.addWidget(self.btn_edid_hpd, 2 if edid_policy_ok else 1, 0, 1, 2)
+        if hasattr(self, "seg_edid_mode"):
+            self.seg_edid_mode.setVisible(edid_policy_ok)
+            saved_bridge = bool(self.saved_cfg.get("duo_edid_bridge", True))
+            self.seg_edid_mode.blockSignals(True)
+            self.seg_edid_mode.setCurrentIndex(0 if saved_bridge else 1)
+            self.seg_edid_mode.blockSignals(False)
+        self.lbl_edid_mode.setVisible(not edid_policy_ok)
+        if not edid_policy_ok:
+            self._set_edid_mode_text(self._edid_profile_label())
         self.btn_edid_hpd.setToolTip(
             "Re-trigger the HDMI hot-plug handshake on the selected input."
             if edid_policy_ok
             else "Trigger a hardware HDMI handshake (HPD pulse)."
         )
 
-        # EDID profile / preset.
-        self._presets_field.setVisible(not self.vfio_mode or edid_ok)
+        # EDID profile / preset (hidden on DUO where EDID & HANDSHAKE owns the mode).
+        show_presets = (not self.vfio_mode) or (edid_ok and not edid_policy_ok)
+        show_duo_note = bool(self.vfio_mode and edid_policy_ok)
+        self._presets_field.setVisible(show_presets)
+        if hasattr(self, "lbl_duo_edid_note"):
+            self.lbl_duo_edid_note.setVisible(show_duo_note)
+        if hasattr(self, "_edid_slot"):
+            self._edid_slot.setVisible(show_presets or show_duo_note)
         self.combo_presets.setEnabled(edid_presets_ok or not self.vfio_mode)
         if edid_policy_ok:
             self.combo_presets.setToolTip(
-                "This card selects the EDID policy with the EDID: Bridge / Copy buttons."
+                "This card selects the EDID policy in EDID & HANDSHAKE below."
             )
         elif not edid_presets_ok and self.vfio_mode:
             self.combo_presets.setToolTip(card_profile.NOT_SUPPORTED_TOOLTIP)
         elif self.vfio_mode:
             self.combo_presets.setToolTip(getattr(self, "_presets_tooltip", ""))
         self._update_edid_port_label()
+        self._sync_edid_telemetry_label()
 
         # HDR tonemapping.
         show_hdr, hdr_tip = card_profile.ui_control_state(profile, "hdr", hello_methods)
@@ -212,6 +249,11 @@ class CardControlsMixin:
             self.chk_service_audio_tap.setToolTip(tap_tip)
 
         self._update_vdev_label()
+        if hasattr(self, "_card_cam_ctrl"):
+            if not getattr(self, "uvc_mode", False):
+                self._card_cam_ctrl.setVisible(False)
+            elif hasattr(self, "_refresh_camera_controls"):
+                self._refresh_camera_controls()
         self._refresh_integrations_view(probe_audio=False)
         self._apply_responsive_chrome()
 
@@ -229,7 +271,8 @@ class CardControlsMixin:
     def _kv_link_text(self, first: str) -> str:
         if not self._card_has_edid():
             return first
-        return f"{first} · EDID: {self._edid_profile_label()}"
+        edid_part = f"EDID: {self._edid_profile_label()}"
+        return f"{first} · {edid_part}" if first else edid_part
 
     def _v4l2_nodes(self) -> Tuple[str, ...]:
         nodes = getattr(self.card_profile, "v4l2_nodes", ()) or ()
@@ -336,6 +379,7 @@ class CardControlsMixin:
                 error=err_text,
                 doctor_hint=hint_text,
                 doctor_checks=doctor_checks,
+                cards=self._capture_cards,
             )
             combo.setItemText(idx, text)
             combo.setItemData(idx, tip, Qt.ToolTipRole)
@@ -345,13 +389,35 @@ class CardControlsMixin:
                 combo.setItemData(idx, QColor(ui_theme.WARN), Qt.ForegroundRole)
             else:
                 combo.setItemData(idx, QColor(ui_theme.TEXT), Qt.ForegroundRole)
+            if hasattr(combo, "set_item_meta"):
+                is_unbound = bool(
+                    card.get("pci")
+                    and str(card.get("driver") or "") != "vfio-pci"
+                    and card.get("mode") != "uvc"
+                )
+                is_warn = bool(
+                    err_text or is_unbound or card.get("mode") == "unknown" or bool(hint_text)
+                )
+                primary = card_picker_label(card)
+                if rec_text:
+                    primary = f"{primary} · ● {rec_text}"
+                if err_text:
+                    short_err = err_text if len(err_text) <= 36 else f"{err_text[:35]}…"
+                    primary = f"{primary} · ⚠ {short_err}"
+                slot_tag = card_slot_tag(card, cards=self._capture_cards)
+                combo.set_item_meta(
+                    idx,
+                    card_profile.card_short_name(card.get("model")),
+                    warn=is_warn,
+                    primary_label=primary,
+                    slot_tag=slot_tag,
+                    is_active=is_active,
+                )
             if is_active:
                 active_tip = tip
         combo.blockSignals(False)
-
-        view = combo.view()
-        if view is not None:
-            view.setMinimumWidth(440)
+        combo.updateGeometry()
+        combo.update()
 
         base_tip = (
             "Capture card used by the Console Hub. Inspector and bottom-bar "
@@ -377,6 +443,84 @@ class CardControlsMixin:
             btn_bind.setVisible(needs_bind)
             if needs_bind and active_card is not None:
                 btn_bind.setToolTip(f"Bind {card_display_name(active_card)} to vfio-pci.")
+        self._sync_osd_cards()
+
+    def _osd_cards_payload(self):
+        cards = list(getattr(self, "_capture_cards", ()) or ())
+        hw = getattr(getattr(self, "streamer", None), "hw_info", None) or {}
+        current_id = card_selection_id(hw)
+        if not cards and hw:
+            cards = [hw]
+        entries = []
+        active_index = 0
+        for card in cards:
+            cid = card_selection_id(card)
+            if not cid:
+                continue
+            model = str(card.get("model") or "")
+            short_label = card_profile.card_short_name(model) or model.upper() or cid
+            bus = card_slot_tag(card, cards=cards)
+            if cid == current_id:
+                active_index = len(entries)
+            entries.append(
+                {
+                    "id": cid,
+                    "short_label": short_label,
+                    "display_name": card_picker_label(card),
+                    "bus": bus,
+                }
+            )
+        return entries, active_index
+
+    def _sync_osd_cards(self, *, force: bool = False):
+        ipc = getattr(self, "_ipc", None)
+        if ipc is None or not ipc.connected or not hasattr(ipc, "set_osd_cards"):
+            return
+        entries, active_index = self._osd_cards_payload()
+        key = (
+            tuple((e["id"], e["short_label"], e["display_name"], e["bus"]) for e in entries),
+            active_index,
+        )
+        if not force and getattr(self, "_last_osd_cards_payload", None) == key:
+            return
+        if ipc.set_osd_cards(entries, active_index):
+            self._last_osd_cards_payload = key
+
+    def _handle_osd_switch_card(self, target_id: str):
+        target_id = str(target_id or "").strip()
+        if not target_id or getattr(self, "_card_switching", False):
+            return
+        current = card_selection_id(getattr(self.streamer, "hw_info", {}) or {})
+        if target_id == current:
+            return
+        if getattr(self, "_remote", False):
+            self._set_vfio_notice(
+                "Remote Session", "Take back capture before switching cards.", seconds=6.0
+            )
+            return
+        cards = list(getattr(self, "_capture_cards", ()) or ())
+        card = next((c for c in cards if card_selection_id(c) == target_id), None)
+        if card is None:
+            detect_fn = _ev("detect_capture_cards", detect_capture_cards)
+            cards = list(detect_fn() or ())
+            self._capture_cards = cards
+            card = next((c for c in cards if card_selection_id(c) == target_id), None)
+        if card is None:
+            return
+        was_fullscreen = bool(getattr(self, "_cinema_fullscreen", False))
+        was_gaming = (getattr(self, "_launch_mode", None) == "gaming") or bool(
+            self.streamer.is_running
+        )
+        if not self.vfio_mode or target_id.startswith("usb:"):
+            _ev("save_settings", save_settings)({"card_pci": target_id})
+            self._card_restart = target_id
+            self._card_restart_fullscreen = was_fullscreen
+            self._card_restart_gaming = was_gaming
+            self.close()
+            return
+        self._switch_resume_gaming = was_gaming
+        self._switch_preserve_fullscreen = was_fullscreen
+        self._switch_card(target_id, self._card_clean_label(target_id))
 
     def _select_card_combo(self, pci: Optional[str]):
         if not hasattr(self, "combo_card"):
@@ -605,10 +749,27 @@ class CardControlsMixin:
         self._card_switching = False
         print(f"[*] Console Hub switched to {label} ({new.model_label}).")
         self._set_vfio_notice("Capture Card", f"Switched to {label}", seconds=5.0)
+        resume_gaming = bool(getattr(self, "_switch_resume_gaming", False))
+        preserve_fs = bool(getattr(self, "_switch_preserve_fullscreen", False))
+        self._switch_resume_gaming = False
+        self._switch_preserve_fullscreen = False
+        if resume_gaming:
+            self.start_gaming_screen()
+        if preserve_fs and not getattr(self, "_cinema_fullscreen", False):
+            self._set_cinema_fullscreen(True)
         self.update_status()
 
     def _card_switch_failed(self, detail: str, pci: Optional[str] = None):
         self._card_switching = False
+        self._switch_resume_gaming = False
+        preserve_fs = bool(getattr(self, "_switch_preserve_fullscreen", False))
+        self._switch_preserve_fullscreen = False
+        if (
+            preserve_fs
+            and getattr(self, "_cinema_fullscreen", False)
+            and not self.streamer.is_running
+        ):
+            self._set_cinema_fullscreen(False)
         if pci:
             self._card_errors[pci] = detail
         self._select_card_combo(card_selection_id(getattr(self.streamer, "hw_info", {})))
@@ -1046,6 +1207,12 @@ class CardControlsMixin:
             self.start_gaming_screen()
 
     def _edid_profile_label(self) -> str:
+        if getattr(self, "duo_mode", False):
+            return (
+                "Bridge EDID"
+                if bool(self.saved_cfg.get("duo_edid_bridge", True))
+                else "Downstream Copy"
+            )
         profile = self.saved_cfg.get("edid_profile", "default")
         if profile == "custom":
             path = self.saved_cfg.get("edid_custom_path", "")
@@ -1067,7 +1234,7 @@ class CardControlsMixin:
                 out = f"PipeWire & SHM ({shm_nodes})"
             edid = (
                 "internal bridge"
-                if load_settings().get("duo_edid_bridge", True)
+                if self.saved_cfg.get("duo_edid_bridge", True)
                 else "downstream copy"
             )
             self.lbl_vdev.setText(f"PCI: {pci} • EDID: {edid} • Out: {out}")
@@ -1106,6 +1273,7 @@ class CardControlsMixin:
                 self.combo_presets.setCurrentIndex(idx)
                 self.combo_presets.blockSignals(False)
 
+        self._sync_edid_telemetry_label()
         self._update_vdev_label()
         if self.streamer.is_running:
             target_edid = custom_path if profile == "custom" else profile

@@ -93,7 +93,10 @@ class WidgetTests(unittest.TestCase):
 
         self.assertEqual(control.currentIndex(), 0)
         self.assertEqual(control.currentData(), 0)
+        self.assertEqual(control.itemData(0), 0)
         self.assertEqual(control.itemData(1), 1)
+        self.assertIsNone(control.itemData(-1))
+        self.assertIsNone(control.itemData(2))
 
         control.setCurrentData(1)
         self.assertEqual(control.currentIndex(), 1)

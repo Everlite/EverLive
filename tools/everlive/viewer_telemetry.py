@@ -18,6 +18,7 @@ from viewer_settings import (
     QBrush,
     QColor,
     QFont,
+    QFontMetrics,
     QLinearGradient,
     QPainter,
     QPainterPath,
@@ -131,65 +132,115 @@ if HAS_QT:
             self.c_end = QColor(c_end)
             self.fraction = 0.0
             self.value_text = "—"
+            self.compact_text = ""
             self.known = False
             self.setFixedHeight(24)
 
-        def set_metric(self, fraction: float, value_text: str, known: bool = True, tip: str = ""):
+        def set_metric(
+            self,
+            fraction: float = 0.0,
+            value_text: str = "—",
+            known: bool = True,
+            tip: str = "",
+            compact_text: str = "",
+        ):
             self.fraction = max(0.0, min(1.0, float(fraction)))
             self.value_text = value_text
+            self.compact_text = str(compact_text or "")
             self.known = bool(known)
             if tip:
                 self.setToolTip(tip)
             self.update()
+
+        def _display_value_text(self, width: float) -> str:
+            if width < 230.0:
+                if self.compact_text:
+                    return self.compact_text
+                if " (" in self.value_text and self.value_text.endswith(")"):
+                    return self.value_text.split(" (", 1)[0]
+            return self.value_text
 
         def paintEvent(self, _event):
             p = QPainter(self)
             p.setRenderHint(QPainter.Antialiasing, True)
             w = float(self.width())
             h = float(self.height())
-            lbl_w = 80.0
-            val_w = 132.0
+            if w <= 2.0 or h <= 2.0:
+                return
 
-            # Left label
             lbl_font = QFont(self.font())
             lbl_font.setPixelSize(13)
-            p.setFont(lbl_font)
-            p.setPen(QColor("#ACA5C0"))
-            p.drawText(QRectF(0, 0, lbl_w, h), Qt.AlignLeft | Qt.AlignVCenter, self.label_text)
+            lbl_fm = QFontMetrics(lbl_font)
 
-            # Middle progress bar
-            bar_x = lbl_w + 6.0
-            bar_w = max(24.0, w - bar_x - val_w - 6.0)
-            bar_h = 6.0
-            bar_y = (h - bar_h) / 2.0
-            track_rect = QRectF(bar_x, bar_y, bar_w, bar_h)
-
-            p.setPen(Qt.NoPen)
-            p.setBrush(QColor(255, 255, 255, 20))
-            p.drawRoundedRect(track_rect, 3.0, 3.0)
-
-            if self.known and self.fraction > 0.005:
-                fill_w = max(5.0, bar_w * self.fraction)
-                fill_rect = QRectF(bar_x, bar_y, fill_w, bar_h)
-                grad = QLinearGradient(bar_x, 0, bar_x + bar_w, 0)
-                if self.fraction >= 0.92:
-                    grad.setColorAt(0.0, QColor("#F5C84B"))
-                    grad.setColorAt(1.0, QColor("#FF5D5D"))
-                else:
-                    grad.setColorAt(0.0, self.c_start)
-                    grad.setColorAt(1.0, self.c_end)
-                p.setBrush(grad)
-                p.drawRoundedRect(fill_rect, 3.0, 3.0)
-
-            # Right monospace value
             val_font = QFont(ui_theme.MONO_FAMILY, 8)
             val_font.setPixelSize(13)
             val_font.setBold(True)
-            p.setFont(val_font)
-            p.setPen(QColor("#F7F4FC") if self.known else QColor("#6E6882"))
-            p.drawText(
-                QRectF(w - val_w, 0, val_w, h), Qt.AlignRight | Qt.AlignVCenter, self.value_text
-            )
+            val_fm = QFontMetrics(val_font)
+
+            display_val = self._display_value_text(w)
+            lbl_w = float(lbl_fm.horizontalAdvance(self.label_text))
+            val_w = float(val_fm.horizontalAdvance(display_val))
+            avail_bar = w - lbl_w - val_w - 16.0
+
+            val_color = QColor("#F7F4FC") if self.known else QColor("#6E6882")
+
+            if avail_bar >= 28.0:
+                p.setFont(lbl_font)
+                p.setPen(QColor("#ACA5C0"))
+                p.drawText(
+                    QRectF(0.0, 0.0, lbl_w + 2.0, h),
+                    Qt.AlignLeft | Qt.AlignVCenter,
+                    self.label_text,
+                )
+
+                bar_x = lbl_w + 8.0
+                bar_w = avail_bar
+                bar_h = 6.0
+                bar_y = (h - bar_h) / 2.0
+                track_rect = QRectF(bar_x, bar_y, bar_w, bar_h)
+
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor(255, 255, 255, 20))
+                p.drawRoundedRect(track_rect, 3.0, 3.0)
+
+                if self.known and self.fraction > 0.005:
+                    fill_w = min(bar_w, max(5.0, bar_w * self.fraction))
+                    fill_rect = QRectF(bar_x, bar_y, fill_w, bar_h)
+                    grad = QLinearGradient(bar_x, 0, bar_x + bar_w, 0)
+                    if self.fraction >= 0.92:
+                        grad.setColorAt(0.0, QColor("#F5C84B"))
+                        grad.setColorAt(1.0, QColor("#FF5D5D"))
+                    else:
+                        grad.setColorAt(0.0, self.c_start)
+                        grad.setColorAt(1.0, self.c_end)
+                    p.setBrush(grad)
+                    p.drawRoundedRect(fill_rect, 3.0, 3.0)
+
+                val_rect = QRectF(max(0.0, w - val_w - 2.0), 0.0, min(w, val_w + 2.0), h)
+                p.setFont(val_font)
+                p.setPen(val_color)
+                p.drawText(val_rect, Qt.AlignRight | Qt.AlignVCenter, display_val)
+            else:
+                val_box_w = min(w, val_w + 2.0)
+                lbl_max_w = max(0.0, w - val_box_w - 8.0)
+                if lbl_max_w > 0.0:
+                    elided_lbl = lbl_fm.elidedText(self.label_text, Qt.ElideRight, int(lbl_max_w))
+                    p.setFont(lbl_font)
+                    p.setPen(QColor("#ACA5C0"))
+                    p.drawText(
+                        QRectF(0.0, 0.0, lbl_max_w, h),
+                        Qt.AlignLeft | Qt.AlignVCenter,
+                        elided_lbl,
+                    )
+
+                elided_val = val_fm.elidedText(display_val, Qt.ElideRight, int(val_box_w))
+                p.setFont(val_font)
+                p.setPen(val_color)
+                p.drawText(
+                    QRectF(max(0.0, w - val_box_w), 0.0, val_box_w, h),
+                    Qt.AlignRight | Qt.AlignVCenter,
+                    elided_val,
+                )
 
     class VeyraSparkline(QWidget):
         """Veyra-style live FPS/cadence sparkline with gradient fill under curve."""
@@ -750,6 +801,7 @@ class TelemetryMixin:
                     f"{dma_mb_s:.0f} MB/s ({dma_gbps:.2f}G)",
                     known=True,
                     tip=f"PCIe Gen2 x4 Ring-3 DMA throughput: {dma_mb_s:.1f} MB/s ({dma_gbps:.2f} Gbps)",
+                    compact_text=f"{dma_mb_s:.0f} MB/s",
                 )
         else:
             self.lbl_tele_pipeline.setText("— ms Latency · 0.0 FPS")

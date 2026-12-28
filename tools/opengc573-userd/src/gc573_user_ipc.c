@@ -238,7 +238,7 @@ static void ipc_send_status(struct everlive_ipc_server *s, int c,
 static void ipc_send_hello(struct everlive_ipc_server *s, int c,
 			   const char *id)
 {
-	char result[512];
+	char result[768];
 	char path_esc[128];
 	int n;
 
@@ -250,7 +250,7 @@ static void ipc_send_hello(struct everlive_ipc_server *s, int c,
 		     "\"led.set\",\"led.mode.set\",\"audio.volume.set\","
 		     "\"audio.mute.set\",\"audio.channels.set\","
 		     "\"osd.set\",\"osd.position.set\",\"osd.mode.set\","
-		     "\"osd.quicknav.toggle\","
+		     "\"osd.cards.set\",\"osd.quicknav.toggle\","
 		     "\"record.state\","
 		     "\"aspect.set\",\"mode.set\",\"v4l2.set\","
 		     "\"hdr.set\",\"hdr.passthrough\",\"hdr.exposure\","
@@ -865,6 +865,36 @@ static void ipc_handle_toast_show(int c, const char *id,
 	ipc_push_and_reply(c, id, &cmd);
 }
 
+static pthread_mutex_t g_osd_cards_lock = PTHREAD_MUTEX_INITIALIZER;
+static char g_osd_cards_spec[1024];
+static int g_osd_cards_active = -1;
+
+void gc573_ipc_copy_osd_cards(char *buf, size_t size, int *active_out)
+{
+	pthread_mutex_lock(&g_osd_cards_lock);
+	if (buf && size > 0)
+		snprintf(buf, size, "%s", g_osd_cards_spec);
+	if (active_out)
+		*active_out = g_osd_cards_active;
+	pthread_mutex_unlock(&g_osd_cards_lock);
+}
+
+static void ipc_handle_osd_cards(int c, const char *id, const char *line)
+{
+	struct gc573_ipc_cmd cmd = { .kind = GC573_IPC_CMD_OSD_CARDS };
+	char spec[1024] = "";
+	long active = -1;
+
+	(void)everlive_json_get_string(line, "cards", spec, sizeof(spec));
+	if (!everlive_json_get_long(line, "active", &active))
+		active = -1;
+	pthread_mutex_lock(&g_osd_cards_lock);
+	snprintf(g_osd_cards_spec, sizeof(g_osd_cards_spec), "%s", spec);
+	g_osd_cards_active = (int)active;
+	pthread_mutex_unlock(&g_osd_cards_lock);
+	ipc_push_and_reply(c, id, &cmd);
+}
+
 static bool ipc_dispatch(int c, const char *id, const char *method,
 			 const char *line, void *userdata)
 {
@@ -892,6 +922,8 @@ static bool ipc_dispatch(int c, const char *id, const char *method,
 		ipc_handle_osd_position(c, id, line);
 	} else if (strcmp(method, "osd.mode.set") == 0) {
 		ipc_handle_osd_mode(c, id, line);
+	} else if (strcmp(method, "osd.cards.set") == 0) {
+		ipc_handle_osd_cards(c, id, line);
 	} else if (strcmp(method, "osd.quicknav.toggle") == 0) {
 		struct gc573_ipc_cmd cmd = { .kind = GC573_IPC_CMD_QUICKNAV_TOGGLE };
 		ipc_push_and_reply(c, id, &cmd);

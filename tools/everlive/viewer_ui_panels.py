@@ -24,12 +24,14 @@ from viewer_settings import (
     QSizePolicy,
     QSlider,
     QTextEdit,
+    QTextOption,
     QTimer,
     QUrl,
     QVBoxLayout,
     QWidget,
     Qt,
     StatusChip,
+    StatusDot,
     ToggleSwitch,
     V4L2_DEFAULT_DEVICE,
     _format_rec_dir_display,
@@ -495,6 +497,7 @@ class UiPanelsMixin:
             "INTEGRATIONS STATUS", "#5ED4B2", self.btn_int_refresh
         )
         grid_int_status.setColumnStretch(0, 1)
+        grid_int_status.setVerticalSpacing(4)
         self._integration_rows = {}
         for row_idx, (key, title) in enumerate(
             (
@@ -507,7 +510,7 @@ class UiPanelsMixin:
             int_row = QFrame()
             int_row.setObjectName("integrationRow")
             int_lay = QHBoxLayout(int_row)
-            int_lay.setContentsMargins(10, 8, 10, 8)
+            int_lay.setContentsMargins(10, 5, 10, 5)
             int_lay.setSpacing(8)
 
             text_col = QVBoxLayout()
@@ -535,35 +538,32 @@ class UiPanelsMixin:
         self.lbl_obs_detected = _hint("Checking OBS installation…")
         grid_obs_setup.addWidget(self.lbl_obs_detected, 0, 0)
 
-        self.lbl_obs_path_preload_title = QLabel("1. Preload Virtual Camera")
-        self.lbl_obs_path_preload_title.setObjectName("pathTitle")
-        self.lbl_obs_path_preload_title.setWordWrap(True)
-        grid_obs_setup.addWidget(self.lbl_obs_path_preload_title, 1, 0)
-
-        self.lbl_obs_path_preload_desc = _hint("")
-        grid_obs_setup.addWidget(self.lbl_obs_path_preload_desc, 2, 0)
-
-        self.lbl_obs_path_loopback_title = QLabel("2. V4L2 Loopback")
-        self.lbl_obs_path_loopback_title.setObjectName("pathTitle")
-        self.lbl_obs_path_loopback_title.setWordWrap(True)
-        grid_obs_setup.addWidget(self.lbl_obs_path_loopback_title, 3, 0)
-
-        self.lbl_obs_path_loopback_desc = _hint("")
-        grid_obs_setup.addWidget(self.lbl_obs_path_loopback_desc, 4, 0)
-
         self.txt_obs_snippet = QTextEdit()
         self.txt_obs_snippet.setObjectName("setupSnippet")
         self.txt_obs_snippet.setReadOnly(True)
-        self.txt_obs_snippet.setLineWrapMode(QTextEdit.NoWrap)
-        self.txt_obs_snippet.setFixedHeight(104)
-        grid_obs_setup.addWidget(self.txt_obs_snippet, 5, 0)
+        self.txt_obs_snippet.setLineWrapMode(QTextEdit.WidgetWidth)
+        self.txt_obs_snippet.setWordWrapMode(QTextOption.WrapAtWordBoundaryOrAnywhere)
+        self.txt_obs_snippet.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.txt_obs_snippet.setFixedHeight(44)
+        grid_obs_setup.addWidget(self.txt_obs_snippet, 1, 0)
 
-        self.btn_copy_obs_snippet = QPushButton("Copy OBS Setup Snippet")
+        obs_action_row = QHBoxLayout()
+        obs_action_row.setContentsMargins(0, 0, 0, 0)
+        obs_action_row.setSpacing(6)
+        self.btn_copy_obs_snippet = QPushButton("Copy Snippet")
         self.btn_copy_obs_snippet.setObjectName("btnGhost")
         self.btn_copy_obs_snippet.setCursor(Qt.PointingHandCursor)
         self.btn_copy_obs_snippet.setFixedHeight(ui_theme.BUTTON_H)
         self.btn_copy_obs_snippet.clicked.connect(self._copy_obs_snippet)
-        grid_obs_setup.addWidget(self.btn_copy_obs_snippet, 6, 0)
+        obs_action_row.addWidget(self.btn_copy_obs_snippet, 1)
+
+        self.btn_obs_quick_shortcut = QPushButton("Create Shortcut")
+        self.btn_obs_quick_shortcut.setObjectName("btnPrimary")
+        self.btn_obs_quick_shortcut.setCursor(Qt.PointingHandCursor)
+        self.btn_obs_quick_shortcut.setFixedHeight(ui_theme.BUTTON_H)
+        self.btn_obs_quick_shortcut.clicked.connect(self._create_obs_shortcut)
+        obs_action_row.addWidget(self.btn_obs_quick_shortcut, 1)
+        grid_obs_setup.addLayout(obs_action_row, 2, 0)
 
         obs_links_row = QHBoxLayout()
         obs_links_row.setContentsMargins(0, 0, 0, 0)
@@ -589,7 +589,7 @@ class UiPanelsMixin:
             lambda: QDesktopServices.openUrl(QUrl(app_integrations.OBS_TROUBLESHOOTING_URL))
         )
         obs_links_row.addWidget(self.btn_obs_troubleshooting, 1)
-        grid_obs_setup.addLayout(obs_links_row, 7, 0)
+        grid_obs_setup.addLayout(obs_links_row, 3, 0)
         lay_integrations.addWidget(card_obs_setup)
 
         # --- Virtual Camera & Audio Routing Card ---
@@ -641,20 +641,10 @@ class UiPanelsMixin:
         self._card_preload_launchers = card_camera
 
         self.lbl_preload_launcher_summary = _hint(
-            "Create separate per-app launchers for OBS, Discord and "
-            "browsers, or run the installer with --with-preload. Each "
-            "shortcut sets LD_PRELOAD for one process; session-wide "
-            "LD_PRELOAD is never used."
+            "Create per-app LD_PRELOAD launchers for OBS, Discord, and browsers "
+            "(never set session-wide)."
         )
         grid_camera.addWidget(self.lbl_preload_launcher_summary, 0, 0)
-
-        self.btn_obs_quick_shortcut = QPushButton("Create OBS Shortcut")
-        self.btn_obs_quick_shortcut.setObjectName("btnGhost")
-        self.btn_obs_quick_shortcut.setCursor(Qt.PointingHandCursor)
-        self.btn_obs_quick_shortcut.setFixedHeight(ui_theme.BUTTON_H)
-        self.btn_obs_quick_shortcut.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        self.btn_obs_quick_shortcut.clicked.connect(self._create_obs_shortcut)
-        grid_camera.addWidget(self.btn_obs_quick_shortcut, 1, 0)
 
         self.btn_app_shortcuts = QPushButton("Manage App Shortcuts…")
         self.btn_app_shortcuts.setObjectName("btnGhost")
@@ -666,7 +656,7 @@ class UiPanelsMixin:
             "module-free virtual camera."
         )
         self.btn_app_shortcuts.clicked.connect(self._open_app_shortcuts)
-        grid_camera.addWidget(self.btn_app_shortcuts, 2, 0)
+        grid_camera.addWidget(self.btn_app_shortcuts, 1, 0)
         lay_integrations.addWidget(card_camera)
         lay_integrations.addStretch(1)
 
@@ -868,74 +858,96 @@ class UiPanelsMixin:
         card_integrations, grid_int = _section("BACKGROUND SERVICE", "#5ED4B2")
         grid_int.setColumnStretch(0, 1)
 
-        self.lbl_background_service = QLabel("Checking background service…")
-        self.lbl_background_service.setObjectName("hintText")
-        self.lbl_background_service.setWordWrap(True)
-        grid_int.addWidget(self.lbl_background_service, 0, 0, 1, 2)
+        service_status_box = QVBoxLayout()
+        service_status_box.setContentsMargins(0, 0, 0, 0)
+        service_status_box.setSpacing(3)
+        service_status_head = QHBoxLayout()
+        service_status_head.setContentsMargins(0, 0, 0, 0)
+        service_status_head.setSpacing(8)
+        self.service_status_dot = StatusDot(ui_theme.TEXT_DIM, size=7)
+        service_status_head.addWidget(self.service_status_dot, 0, Qt.AlignVCenter)
+        self.lbl_background_service = QLabel("Checking…")
+        self.lbl_background_service.setStyleSheet(
+            f"color: {ui_theme.TEXT_DIM}; font-size: 13.5px; font-weight: 700;"
+        )
+        service_status_head.addWidget(self.lbl_background_service, 0, Qt.AlignVCenter)
+        service_status_head.addStretch(1)
+        service_status_box.addLayout(service_status_head)
 
-        service_grid = QGridLayout()
-        service_grid.setHorizontalSpacing(6)
-        service_grid.setVerticalSpacing(6)
+        self.lbl_background_service_detail = _hint("")
+        self.lbl_background_service_detail.setVisible(False)
+        service_status_box.addWidget(self.lbl_background_service_detail)
+        grid_int.addLayout(service_status_box, 0, 0, 1, 2)
 
-        def _service_button(text):
-            button = QPushButton(text)
-            button.setObjectName("btnGhost")
-            button.setCursor(Qt.PointingHandCursor)
-            button.setFixedHeight(ui_theme.BUTTON_H)
-            button.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-            return button
-
-        self.btn_service_install = _service_button("Install")
+        self.btn_service_install = QPushButton("Install Background Service")
+        self.btn_service_install.setObjectName("btnPrimary")
+        self.btn_service_install.setCursor(Qt.PointingHandCursor)
+        self.btn_service_install.setFixedHeight(ui_theme.BUTTON_H)
+        self.btn_service_install.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.btn_service_install.setToolTip(
             "Install a per-user systemd unit when the package did not provide one."
         )
         self.btn_service_install.clicked.connect(self._service_install)
-        service_grid.addWidget(self.btn_service_install, 0, 0)
+        grid_int.addWidget(self.btn_service_install, 1, 0, 1, 2)
 
-        self.btn_service_enable = _service_button("Enable at Login")
-        self.btn_service_enable.setToolTip(
-            "Enable the background capture service and start it now."
+        self._service_installed_box = QWidget()
+        installed_lay = QVBoxLayout(self._service_installed_box)
+        installed_lay.setContentsMargins(0, 0, 0, 0)
+        installed_lay.setSpacing(10)
+
+        self.btn_service_toggle = QPushButton("Start Service")
+        self.btn_service_toggle.setObjectName("btnPrimary")
+        self.btn_service_toggle.setCursor(Qt.PointingHandCursor)
+        self.btn_service_toggle.setFixedHeight(ui_theme.BUTTON_H)
+        self.btn_service_toggle.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.btn_service_toggle.clicked.connect(self._on_service_start_stop_clicked)
+        installed_lay.addWidget(self.btn_service_toggle)
+
+        self.chk_service_autostart = QCheckBox("Start at Login")
+        self.chk_service_autostart.setToolTip(
+            "Enable or disable the background capture service at user login."
         )
-        self.btn_service_enable.clicked.connect(self._service_enable)
-        service_grid.addWidget(self.btn_service_enable, 0, 1)
+        self.chk_service_autostart.toggled.connect(self._on_service_autostart_toggled)
+        self._service_autostart_row = _toggle(self.chk_service_autostart)
+        installed_lay.addWidget(self._service_autostart_row)
 
-        self.btn_service_start = _service_button("Start")
-        self.btn_service_start.clicked.connect(self._service_start)
-        service_grid.addWidget(self.btn_service_start, 1, 0)
-
-        self.btn_service_stop = _service_button("Stop")
-        self.btn_service_stop.clicked.connect(self._service_stop)
-        service_grid.addWidget(self.btn_service_stop, 1, 1)
-
-        self.btn_service_disable = _service_button("Disable")
-        self.btn_service_disable.clicked.connect(self._service_disable)
-        service_grid.addWidget(self.btn_service_disable, 2, 0)
-
-        self.btn_service_uninstall = _service_button("Uninstall")
-        self.btn_service_uninstall.setToolTip(
-            "Remove a user-installed unit. Package-owned units are left to the package manager."
-        )
-        self.btn_service_uninstall.clicked.connect(self._service_uninstall)
-        service_grid.addWidget(self.btn_service_uninstall, 2, 1)
-
-        self.btn_service_logs = _service_button("View Service Logs")
-        self.btn_service_logs.clicked.connect(self._service_logs)
-        service_grid.addWidget(self.btn_service_logs, 3, 0, 1, 2)
-        grid_int.addLayout(service_grid, 1, 0, 1, 2)
-
-        self.chk_service_v4l2 = QCheckBox(f"Service: publish to {V4L2_DEFAULT_DEVICE}")
+        self.chk_service_v4l2 = QCheckBox(f"Publish to {V4L2_DEFAULT_DEVICE}")
         self.chk_service_v4l2.setToolTip(
             "Pass --v4l2 to the background engine when the v4l2loopback node is available."
         )
         self._service_v4l2_row = _toggle(self.chk_service_v4l2)
-        grid_int.addWidget(self._service_v4l2_row, 2, 0, 1, 2)
+        installed_lay.addWidget(self._service_v4l2_row)
 
-        self.chk_service_audio_tap = QCheckBox("Service: virtual audio track")
+        self.chk_service_audio_tap = QCheckBox("Virtual Audio Track")
         self.chk_service_audio_tap.setToolTip(
             f"Publish clean HDMI audio to the '{AUDIO_TAP_NODE}' PipeWire source for OBS."
         )
-        grid_int.addWidget(_toggle(self.chk_service_audio_tap), 3, 0, 1, 2)
+        installed_lay.addWidget(_toggle(self.chk_service_audio_tap))
         # Shown for the GC573 only (_apply_card_profile).
+
+        secondary_row = QHBoxLayout()
+        secondary_row.setContentsMargins(0, 0, 0, 0)
+        secondary_row.setSpacing(6)
+        self.btn_service_logs = QPushButton("View Logs")
+        self.btn_service_logs.setObjectName("btnGhost")
+        self.btn_service_logs.setCursor(Qt.PointingHandCursor)
+        self.btn_service_logs.setFixedHeight(ui_theme.BUTTON_H)
+        self.btn_service_logs.clicked.connect(self._service_logs)
+        secondary_row.addWidget(self.btn_service_logs, 1)
+
+        self.btn_service_uninstall = QPushButton("Uninstall")
+        self.btn_service_uninstall.setObjectName("btnDangerGhost")
+        self.btn_service_uninstall.setCursor(Qt.PointingHandCursor)
+        self.btn_service_uninstall.setFixedHeight(ui_theme.BUTTON_H)
+        self.btn_service_uninstall.setToolTip(
+            "Remove a user-installed unit. Package-owned units are left to the package manager."
+        )
+        self.btn_service_uninstall.clicked.connect(self._service_uninstall)
+        secondary_row.addWidget(self.btn_service_uninstall, 1)
+        installed_lay.addLayout(secondary_row)
+
+        self._service_installed_box.setVisible(False)
+        grid_int.addWidget(self._service_installed_box, 2, 0, 1, 2)
 
         self.chk_service_v4l2.toggled.connect(lambda _checked: self._service_config_changed())
         self.chk_service_audio_tap.toggled.connect(lambda _checked: self._service_config_changed())
@@ -1041,7 +1053,7 @@ class UiPanelsMixin:
         )
         b_layout.addWidget(self.lbl_audio_fmt, 0, Qt.AlignVCenter)
 
-        self.chip_bar_capture = StatusChip("Standby • No Signal", "idle")
+        self.chip_bar_capture = StatusChip("Standby · No Signal", "idle", status_dot=True)
         self.chip_bar_capture.setVisible(True)
         b_layout.addWidget(self.chip_bar_capture, 0, Qt.AlignVCenter)
 

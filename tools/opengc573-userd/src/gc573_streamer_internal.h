@@ -536,9 +536,13 @@ void toast_destroy(void);
 void osd_destroy(void);
 void help_destroy(void);
 void osd_card_invalidate(void);
+void osd_set_cards(const char *spec, int active);
+void osd_position_changed(void);
 void osd_note_dma_age(uint64_t age_us);
 void osd_update(SDL_Renderer *renderer, SDL_Window *window,
-		unsigned int width, unsigned int height, bool interlaced,
+		unsigned int width, unsigned int height,
+		unsigned int out_w, unsigned int out_h,
+		bool interlaced,
 		uint32_t rate_x100, double fps, const char *audio_text,
 		unsigned int audio_channels, unsigned int audio_rate,
 		const char *hdr_label, const char *colorspace_label);

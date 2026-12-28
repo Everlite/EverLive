@@ -301,12 +301,29 @@ static void test_status_and_hello(void)
 	assert(n > 0);
 	assert(strstr(reply, "\"methods\"") != NULL);
 	assert(strstr(reply, "\"status.get\"") != NULL);
+	assert(strstr(reply, "\"osd.cards.set\"") != NULL);
 
 	send_line(fd, "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"status.get\"}");
 	n = read_line(fd, reply, sizeof(reply));
 	assert(n > 0);
 	assert(strstr(reply, "\"signal\"") != NULL);
 	assert(strstr(reply, "\"framegen\"") != NULL);
+
+	send_line(fd, "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"osd.cards.set\",\"params\":{\"cards\":\"0000:03:00.0|GC570D|GC570D · 03:00.0|0000:03:00.0\",\"active\":0}}");
+	n = read_line(fd, reply, sizeof(reply));
+	assert(n > 0);
+	assert(strstr(reply, "\"ok\":true") != NULL);
+	{
+		char spec[256] = "";
+		int active = -1;
+		struct gc573_ipc_cmd cmd;
+
+		gc573_ipc_copy_osd_cards(spec, sizeof(spec), &active);
+		assert(active == 0);
+		assert(strstr(spec, "0000:03:00.0|GC570D|") != NULL);
+		assert(gc573_ipc_poll_cmd(&cmd));
+		assert(cmd.kind == GC573_IPC_CMD_OSD_CARDS);
+	}
 
 	close(fd);
 }

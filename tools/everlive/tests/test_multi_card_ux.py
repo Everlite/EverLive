@@ -63,12 +63,14 @@ class PureMultiCardHelperTests(unittest.TestCase):
             is_active=True,
             recording_text="REC 00:12",
             error="encoder stalled on frame 100",
+            cards=[GC573],
         )
-        self.assertIn("GC573 · 85:00.0", text)
-        self.assertIn("VFIO (vfio-pci)", text)
+        self.assertIn("GC573 · Live Gamer 4K", text)
+        self.assertIn("85:00.0", text)
+        self.assertNotIn("VFIO (vfio-pci)", text)
+        self.assertNotIn("Doctor:", text)
         self.assertIn("● REC 00:12", text)
         self.assertIn("⚠ encoder stalled on frame 100", text)
-        self.assertIn("Doctor:", text)
         self.assertIn("Active Hub card", tip)
         self.assertIn("Bound: VFIO · Driver: vfio-pci", tip)
         self.assertIn("Recording: REC 00:12", tip)
@@ -434,11 +436,20 @@ class QtMultiCardSessionTests(unittest.TestCase):
         win = self._make_window([GC573, HWS_UNBOUND])
         self.addCleanup(win.deleteLater)
         self.assertEqual(win.combo_card.count(), 2)
-        self.assertIn("VFIO (vfio-pci)", win.combo_card.itemText(0))
-        self.assertIn("Unbound (no driver)", win.combo_card.itemText(1))
-        self.assertIn("Doctor:", win.combo_card.itemText(1))
+        self.assertEqual(win.combo_card.itemText(0), "GC573 · Live Gamer 4K · 85:00.0")
+        self.assertEqual(win.combo_card.itemText(1), "HWS UHD · 4K60 Capture · 84:00.0")
+        self.assertNotIn("VFIO (vfio-pci)", win.combo_card.itemText(0))
+        self.assertNotIn("Unbound (no driver)", win.combo_card.itemText(1))
+        self.assertNotIn("Doctor:", win.combo_card.itemText(1))
+        self.assertIn(
+            "Bound: VFIO · Driver: vfio-pci", win.combo_card.itemData(0, ev.Qt.ToolTipRole)
+        )
+        self.assertIn(
+            "Bound: Unbound · Driver: no driver", win.combo_card.itemData(1, ev.Qt.ToolTipRole)
+        )
         self.assertIn("Doctor hint:", win.combo_card.itemData(0, ev.Qt.ToolTipRole))
         self.assertIn("Doctor hint:", win.combo_card.itemData(1, ev.Qt.ToolTipRole))
+        self.assertTrue(bool(win.combo_card.itemData(1, win.combo_card.STATUS_WARN_ROLE)))
 
         win._onboarding_doctor_checks = [
             {
@@ -449,7 +460,7 @@ class QtMultiCardSessionTests(unittest.TestCase):
             }
         ]
         win._refresh_card_switcher()
-        self.assertIn("Doctor:", win.combo_card.itemText(0))
+        self.assertTrue(bool(win.combo_card.itemData(0, win.combo_card.STATUS_WARN_ROLE)))
         self.assertIn("everlive-setcap", win.combo_card.itemData(0, ev.Qt.ToolTipRole))
 
         win._card_switch_failed("Could not bind HWS UHD", pci=HWS_UNBOUND["pci"])
