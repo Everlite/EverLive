@@ -11,7 +11,7 @@
  * No display, no Vulkan, no hardware: pure CPU cadence classifier.
  */
 
-#include "gc573_user_framegen.h"
+#include "everlive_framegen.h"
 
 #include <dlfcn.h>
 #include <math.h>
@@ -89,7 +89,7 @@ static uint8_t clamp_u8(int v)
 }
 
 struct wait_probe {
-	struct gc573_framegen *fg;
+	struct everlive_framegen *fg;
 	uint8_t *frame;
 	int sent;
 };
@@ -101,7 +101,7 @@ static void *wait_producer(void *arg)
 
 	nanosleep(&delay, NULL);
 	fill_yuyv(p->frame, 100, 0);
-	gc573_framegen_input(p->fg, p->frame, 0);
+	everlive_framegen_input(p->fg, p->frame, 0);
 	p->sent = 1;
 	return NULL;
 }
@@ -124,7 +124,7 @@ static void fill_yuyv_noisy(uint8_t *buf, int bar_x, int amp)
 
 int main(void)
 {
-	struct gc573_fg_cadence cad;
+	struct everlive_fg_cadence cad;
 	uint8_t *frame;
 	uint64_t t = TEST_START_US;
 
@@ -143,21 +143,21 @@ int main(void)
 		int rejected = 0;
 		double fps;
 
-		gc573_fg_cadence_init(&cad, TEST_W, TEST_H);
+		everlive_fg_cadence_init(&cad, TEST_W, TEST_H);
 		for (int i = 0; i < 30; i++) {
 			for (int rep = 0; rep < 2; rep++) {
 				int cls;
 
 				fill_yuyv(frame, 20 + i * 9, 0);
-				cls = gc573_fg_cadence_classify(&cad, frame, t);
-				if (cls == GC573_FG_UNIQUE)
+				cls = everlive_fg_cadence_classify(&cad, frame, t);
+				if (cls == EVERLIVE_FG_UNIQUE)
 					accepted++;
 				else
 					rejected++;
 				t += TEST_FRAME_US;
 			}
 		}
-		fps = gc573_fg_cadence_unique_fps(&cad);
+		fps = everlive_fg_cadence_unique_fps(&cad);
 		printf("  raw %u, accepted %d, rejected %d, unique FPS %.2f\n",
 		       cad.raw_frames, accepted, rejected, fps);
 		{
@@ -174,7 +174,7 @@ int main(void)
 			check(fps > 28.5 && fps < 31.5,
 			      "unique cadence reported as ~30.0 FPS", d);
 		}
-		gc573_fg_cadence_free(&cad);
+		everlive_fg_cadence_free(&cad);
 	}
 
 	/* ---------------------------------------------------------------- */
@@ -184,22 +184,22 @@ int main(void)
 		int rejected = 0;
 		double fps;
 
-		gc573_fg_cadence_init(&cad, TEST_W, TEST_H);
+		everlive_fg_cadence_init(&cad, TEST_W, TEST_H);
 		g_lcg = 0x12345678u;
 		for (int i = 0; i < 30; i++) {
 			for (int rep = 0; rep < 2; rep++) {
 				int cls;
 
 				fill_yuyv_noisy(frame, 20 + (i * 9) % 260, 2);
-				cls = gc573_fg_cadence_classify(&cad, frame, t);
-				if (cls == GC573_FG_UNIQUE)
+				cls = everlive_fg_cadence_classify(&cad, frame, t);
+				if (cls == EVERLIVE_FG_UNIQUE)
 					accepted++;
 				else
 					rejected++;
 				t += TEST_FRAME_US;
 			}
 		}
-		fps = gc573_fg_cadence_unique_fps(&cad);
+		fps = everlive_fg_cadence_unique_fps(&cad);
 		printf("  raw %u, accepted %d, rejected %d, unique FPS %.2f, "
 		       "even_ema %.2f, odd_ema %.2f\n",
 		       cad.raw_frames, accepted, rejected, fps,
@@ -209,7 +209,7 @@ int main(void)
 		      "dither/grain does not break the 2:1 lock", NULL);
 		check(cad.parity_flips <= 2, "parity stays locked under noise",
 		      NULL);
-		gc573_fg_cadence_free(&cad);
+		everlive_fg_cadence_free(&cad);
 	}
 
 	/* ---------------------------------------------------------------- */
@@ -219,13 +219,13 @@ int main(void)
 		int accepted[7] = { 0 };
 		int count = 0;
 
-		gc573_fg_cadence_init(&cad, TEST_W, TEST_H);
+		everlive_fg_cadence_init(&cad, TEST_W, TEST_H);
 		for (int i = 0; i < 7; i++) {
 			int cls;
 
 			fill_yuyv(frame, bars[i], 0);
-			cls = gc573_fg_cadence_classify(&cad, frame, t);
-			accepted[i] = (cls == GC573_FG_UNIQUE);
+			cls = everlive_fg_cadence_classify(&cad, frame, t);
+			accepted[i] = (cls == EVERLIVE_FG_UNIQUE);
 			if (accepted[i])
 				count++;
 			t += TEST_FRAME_US;
@@ -256,9 +256,9 @@ int main(void)
 			for (int i = 0; i < 20; i++) {
 				for (int rep = 0; rep < 2; rep++) {
 					fill_yuyv(frame, 20 + (i * 7) % 260, 0);
-					if (gc573_fg_cadence_classify(
+					if (everlive_fg_cadence_classify(
 						    &cad, frame, t) ==
-					    GC573_FG_UNIQUE)
+					    EVERLIVE_FG_UNIQUE)
 						steady++;
 					steady_raw++;
 					t += TEST_FRAME_US;
@@ -269,7 +269,7 @@ int main(void)
 			check(steady == 20, "2:1 cadence resumes after the slip",
 			      NULL);
 		}
-		gc573_fg_cadence_free(&cad);
+		everlive_fg_cadence_free(&cad);
 	}
 
 	/* ---------------------------------------------------------------- */
@@ -279,17 +279,17 @@ int main(void)
 		int rejected = 0;
 		double fps;
 
-		gc573_fg_cadence_init(&cad, TEST_W, TEST_H);
+		everlive_fg_cadence_init(&cad, TEST_W, TEST_H);
 		fill_yuyv(frame, 40, 0);
 		for (int i = 0; i < 60; i++) {
-			if (gc573_fg_cadence_classify(&cad, frame, t) ==
-			    GC573_FG_UNIQUE)
+			if (everlive_fg_cadence_classify(&cad, frame, t) ==
+			    EVERLIVE_FG_UNIQUE)
 				accepted++;
 			else
 				rejected++;
 			t += TEST_FRAME_US;
 		}
-		fps = gc573_fg_cadence_unique_fps(&cad);
+		fps = everlive_fg_cadence_unique_fps(&cad);
 		printf("  accepted %d, rejected %d, unique FPS %.2f\n",
 		       accepted, rejected, fps);
 		check(accepted == 30 && rejected == 30,
@@ -298,68 +298,68 @@ int main(void)
 		      "frozen heartbeat stays at ~30.0 FPS", NULL);
 		check(cad.parity_flips <= 1,
 		      "frozen scene never flips the parity", NULL);
-		gc573_fg_cadence_free(&cad);
+		everlive_fg_cadence_free(&cad);
 	}
 
 	/* ---------------------------------------------------------------- */
 	printf("\n5) Ring accept/present contract\n");
 	{
-		struct gc573_fg_config cfg = {
-			.mode = GC573_FG_60_TO_120,
+		struct everlive_fg_config cfg = {
+			.mode = EVERLIVE_FG_60_TO_120,
 			.flow_scale = 1.0f,
 			.perf_mode = false,
 		};
-		struct gc573_framegen *fg = gc573_framegen_create(&cfg);
+		struct everlive_framegen *fg = everlive_framegen_create(&cfg);
 
 		if (!fg) {
 			check(0, "framegen ring allocation", NULL);
 		} else {
-			struct gc573_fg_stats st;
+			struct everlive_fg_stats st;
 			const uint8_t *out = NULL;
 			int takes = 0;
 
-			gc573_framegen_resize(fg, TEST_W, TEST_H);
-			gc573_framegen_set_source_hz(fg, 5994);
+			everlive_framegen_resize(fg, TEST_W, TEST_H);
+			everlive_framegen_set_source_hz(fg, 5994);
 			for (int i = 0; i < 3; i++) {
 				fill_yuyv(frame, 20 + i * 40, 0);
-				gc573_framegen_input(fg, frame, t);
+				everlive_framegen_input(fg, frame, t);
 				t += TEST_FRAME_US;
 			}
-			gc573_framegen_get_stats(fg, &st);
+			everlive_framegen_get_stats(fg, &st);
 			check(st.queued == 3,
 			      "60to120 queues every captured frame", NULL);
 
-			while (gc573_framegen_take(fg, &out) && takes < 10) {
+			while (everlive_framegen_take(fg, &out) && takes < 10) {
 				takes++;
-				gc573_framegen_release(fg);
+				everlive_framegen_release(fg);
 			}
 			check(takes == 1,
 			      "take() coalesces to exactly one present", NULL);
 
 			/* Fast HDMI source in 30to60: A, A, B -> two accepted. */
-			cfg.mode = GC573_FG_30_TO_60;
-			gc573_framegen_set_config(fg, &cfg);
+			cfg.mode = EVERLIVE_FG_30_TO_60;
+			everlive_framegen_set_config(fg, &cfg);
 			for (int i = 0; i < 3; i++) {
 				fill_yuyv(frame, 20 + i * 40, 0);
 				/* Frame 1 repeats frame 0. */
 				if (i == 1)
 					fill_yuyv(frame, 20, 0);
-				gc573_framegen_input(fg, frame, t);
+				everlive_framegen_input(fg, frame, t);
 				t += TEST_FRAME_US;
 			}
-			gc573_framegen_get_stats(fg, &st);
+			everlive_framegen_get_stats(fg, &st);
 			check(st.queued == 2,
 			      "30to60 drops the repeated HDMI frame", NULL);
-			gc573_framegen_destroy(fg);
+			everlive_framegen_destroy(fg);
 		}
 	}
 
 	/* ---------------------------------------------------------------- */
 	printf("\n6) Low-latency swapchain (env + profile)\n");
 	{
-		struct gc573_fg_probe probe;
-		struct gc573_fg_config cfg = {
-			.mode = GC573_FG_60_TO_120,
+		struct everlive_fg_probe probe;
+		struct everlive_fg_config cfg = {
+			.mode = EVERLIVE_FG_60_TO_120,
 			.flow_scale = 1.0f,
 			.perf_mode = false,
 			.low_latency = true,
@@ -372,7 +372,7 @@ int main(void)
 		if (home_env)
 			snprintf(home_saved, sizeof(home_saved), "%s", home_env);
 
-		(void)gc573_fg_apply_env(&cfg, &probe);
+		(void)everlive_fg_apply_env(&cfg, &probe);
 		{
 			const char *v = getenv("LSFGVK_PRESERVE_SWAPCHAIN_IMAGE_COUNT");
 
@@ -382,15 +382,15 @@ int main(void)
 		}
 
 		cfg.low_latency = false;
-		(void)gc573_fg_apply_env(&cfg, &probe);
+		(void)everlive_fg_apply_env(&cfg, &probe);
 		check(getenv("LSFGVK_PRESERVE_SWAPCHAIN_IMAGE_COUNT") == NULL,
 		      "low_latency=false unsets the variable", NULL);
 
-		cfg.mode = GC573_FG_OFF;
+		cfg.mode = EVERLIVE_FG_OFF;
 		cfg.low_latency = true;
-		(void)gc573_fg_apply_env(&cfg, &probe);
+		(void)everlive_fg_apply_env(&cfg, &probe);
 		check(getenv("LSFGVK_PRESERVE_SWAPCHAIN_IMAGE_COUNT") == NULL,
-		      "GC573_FG_OFF leaves the variable unset", NULL);
+		      "EVERLIVE_FG_OFF leaves the variable unset", NULL);
 
 		home = mkdtemp(tmpl);
 		if (!home) {
@@ -405,9 +405,9 @@ int main(void)
 			snprintf(path, sizeof(path),
 				 "%s/.config/everlive/lsfg.toml", home);
 
-			cfg.mode = GC573_FG_60_TO_120;
+			cfg.mode = EVERLIVE_FG_60_TO_120;
 			cfg.low_latency = true;
-			gc573_fg_write_toml(&cfg, &probe);
+			everlive_fg_write_toml(&cfg, &probe);
 			f = fopen(path, "r");
 			n = f ? fread(buf, 1, sizeof(buf) - 1, f) : 0;
 			if (f)
@@ -419,7 +419,7 @@ int main(void)
 			      NULL);
 
 			cfg.low_latency = false;
-			gc573_fg_write_toml(&cfg, &probe);
+			everlive_fg_write_toml(&cfg, &probe);
 			f = fopen(path, "r");
 			n = f ? fread(buf, 1, sizeof(buf) - 1, f) : 0;
 			if (f)
@@ -439,13 +439,13 @@ int main(void)
 	/* ---------------------------------------------------------------- */
 	printf("\n7) Event-driven wait() wakeup\n");
 	{
-		struct gc573_fg_config cfg = {
-			.mode = GC573_FG_60_TO_120,
+		struct everlive_fg_config cfg = {
+			.mode = EVERLIVE_FG_60_TO_120,
 			.flow_scale = 1.0f,
 			.perf_mode = false,
 			.low_latency = true,
 		};
-		struct gc573_framegen *fg = gc573_framegen_create(&cfg);
+		struct everlive_framegen *fg = everlive_framegen_create(&cfg);
 
 		if (!fg) {
 			check(0, "framegen ring for wait test", NULL);
@@ -454,11 +454,11 @@ int main(void)
 			long elapsed_ms;
 			bool ready;
 
-			gc573_framegen_resize(fg, TEST_W, TEST_H);
-			gc573_framegen_set_source_hz(fg, 5994);
+			everlive_framegen_resize(fg, TEST_W, TEST_H);
+			everlive_framegen_set_source_hz(fg, 5994);
 
 			clock_gettime(CLOCK_MONOTONIC, &a);
-			ready = gc573_framegen_wait(fg, 20000);
+			ready = everlive_framegen_wait(fg, 20000);
 			clock_gettime(CLOCK_MONOTONIC, &b);
 			elapsed_ms = (b.tv_sec - a.tv_sec) * 1000L +
 				     (b.tv_nsec - a.tv_nsec) / 1000000L;
@@ -480,7 +480,7 @@ int main(void)
 					check(0, "producer thread", NULL);
 				} else {
 					clock_gettime(CLOCK_MONOTONIC, &a);
-					ready = gc573_framegen_wait(fg, 500000);
+					ready = everlive_framegen_wait(fg, 500000);
 					clock_gettime(CLOCK_MONOTONIC, &b);
 					pthread_join(producer, NULL);
 					elapsed_ms = (b.tv_sec - a.tv_sec) * 1000L +
@@ -490,46 +490,46 @@ int main(void)
 					      "wait() wakes on a producer frame", NULL);
 					check(elapsed_ms < 200,
 					      "wakeup is prompt (< 200 ms)", NULL);
-					check(gc573_framegen_take(fg, &out) && out,
+					check(everlive_framegen_take(fg, &out) && out,
 					      "frame is takeable after wait()", NULL);
-					gc573_framegen_release(fg);
+					everlive_framegen_release(fg);
 				}
 			}
-			gc573_framegen_destroy(fg);
+			everlive_framegen_destroy(fg);
 		}
 	}
 
 	/* ---------------------------------------------------------------- */
 	printf("\n8) Vulkan present pacer target Hz & layer ABI\n");
 	{
-		struct gc573_fg_config cfg = {
-			.mode = GC573_FG_OFF,
+		struct everlive_fg_config cfg = {
+			.mode = EVERLIVE_FG_OFF,
 			.multiplier = 2,
 			.native_backend = false,
 			.flow_scale = 1.0f,
 			.low_latency = true,
 		};
 
-		check(gc573_fg_target_output_hz(&cfg, 59.94) == 0.0,
+		check(everlive_fg_target_output_hz(&cfg, 59.94) == 0.0,
 		      "OFF mode targets 0.0 Hz", NULL);
 
-		cfg.mode = GC573_FG_30_TO_60;
+		cfg.mode = EVERLIVE_FG_30_TO_60;
 		cfg.multiplier = 2;
-		check(fabs(gc573_fg_target_output_hz(&cfg, 59.94) - 59.94) < 0.05,
+		check(fabs(everlive_fg_target_output_hz(&cfg, 59.94) - 59.94) < 0.05,
 		      "30to60 2x at 59.94 Hz targets ~59.94 Hz", NULL);
 		cfg.multiplier = 3;
-		check(fabs(gc573_fg_target_output_hz(&cfg, 59.94) - 89.91) < 0.05,
+		check(fabs(everlive_fg_target_output_hz(&cfg, 59.94) - 89.91) < 0.05,
 		      "30to60 3x at 59.94 Hz targets ~89.91 Hz", NULL);
 		cfg.multiplier = 4;
-		check(fabs(gc573_fg_target_output_hz(&cfg, 59.94) - 119.88) < 0.05,
+		check(fabs(everlive_fg_target_output_hz(&cfg, 59.94) - 119.88) < 0.05,
 		      "30to60 4x at 59.94 Hz targets ~119.88 Hz", NULL);
 
-		cfg.mode = GC573_FG_60_TO_120;
+		cfg.mode = EVERLIVE_FG_60_TO_120;
 		cfg.multiplier = 2;
-		check(fabs(gc573_fg_target_output_hz(&cfg, 60.0) - 120.0) < 0.05,
+		check(fabs(everlive_fg_target_output_hz(&cfg, 60.0) - 120.0) < 0.05,
 		      "60to120 2x at 60.0 Hz targets 120.0 Hz", NULL);
 		cfg.multiplier = 4;
-		check(fabs(gc573_fg_target_output_hz(&cfg, 60.0) - 240.0) < 0.05,
+		check(fabs(everlive_fg_target_output_hz(&cfg, 60.0) - 240.0) < 0.05,
 		      "60to120 4x at 60.0 Hz targets 240.0 Hz", NULL);
 
 		static const char *const pacer_paths[] = {
@@ -601,45 +601,45 @@ int main(void)
 	/* ---------------------------------------------------------------- */
 	printf("\n9) Auto-detect 30-in-60 inside 60to120 and unlock on 60p\n");
 	{
-		struct gc573_fg_config cfg = {
-			.mode = GC573_FG_60_TO_120,
+		struct everlive_fg_config cfg = {
+			.mode = EVERLIVE_FG_60_TO_120,
 			.multiplier = 4,
 			.native_backend = false,
 			.flow_scale = 1.0f,
 			.perf_mode = false,
 			.low_latency = true,
 		};
-		struct gc573_framegen *fg = gc573_framegen_create(&cfg);
+		struct everlive_framegen *fg = everlive_framegen_create(&cfg);
 
 		if (!fg) {
 			check(0, "framegen ring for auto-dedup test", NULL);
 		} else {
-			struct gc573_fg_stats st;
+			struct everlive_fg_stats st;
 			const uint8_t *out = NULL;
 			int taken_30in60 = 0;
 			int taken_60p = 0;
 
-			gc573_framegen_resize(fg, TEST_W, TEST_H);
-			gc573_framegen_set_source_hz(fg, 5994);
-			check(!gc573_framegen_has_unread(fg),
+			everlive_framegen_resize(fg, TEST_W, TEST_H);
+			everlive_framegen_set_source_hz(fg, 5994);
+			check(!everlive_framegen_has_unread(fg),
 			      "has_unread() is false on empty ring", NULL);
 
 			for (int i = 0; i < 20; i++) {
 				for (int rep = 0; rep < 2; rep++) {
 					fill_yuyv(frame, 20 + (i * 9) % 240, 0);
-					gc573_framegen_input(fg, frame, t);
+					everlive_framegen_input(fg, frame, t);
 					if (i == 0 && rep == 0)
-						check(gc573_framegen_has_unread(fg),
+						check(everlive_framegen_has_unread(fg),
 						      "has_unread() becomes true after input",
 						      NULL);
-					if (gc573_framegen_take(fg, &out) && out) {
+					if (everlive_framegen_take(fg, &out) && out) {
 						taken_30in60++;
-						gc573_framegen_release(fg);
+						everlive_framegen_release(fg);
 					}
 					t += TEST_FRAME_US;
 				}
 			}
-			gc573_framegen_get_stats(fg, &st);
+			everlive_framegen_get_stats(fg, &st);
 			printf("  30-in-60 phase: taken %d/40, dedup=%d, dup=%u, unique_fps=%.2f\n",
 			       taken_30in60, st.deduplicator_active, st.duplicates,
 			       st.unique_fps);
@@ -655,34 +655,34 @@ int main(void)
 				for (int rep = 0; rep < 2; rep++) {
 					/* rep == 1 has slight ripple (diff ~2-3 luma) */
 					fill_yuyv(frame, 20 + (i * 9) % 240 + (rep ? 2 : 0), 0);
-					gc573_framegen_input(fg, frame, t);
-					if (gc573_framegen_take(fg, &out) && out)
-						gc573_framegen_release(fg);
+					everlive_framegen_input(fg, frame, t);
+					if (everlive_framegen_take(fg, &out) && out)
+						everlive_framegen_release(fg);
 					t += TEST_FRAME_US;
 				}
 			}
-			gc573_framegen_get_stats(fg, &st);
+			everlive_framegen_get_stats(fg, &st);
 			check(st.deduplicator_active,
 			      "30-in-60 stays locked under water/noise ripple on duplicate", NULL);
 
 			/* Switch to genuine 60p motion: unlock within <= 12 frames. */
 			for (int i = 0; i < 12; i++) {
 				fill_yuyv(frame, 20 + (i * 11) % 240, 0);
-				gc573_framegen_input(fg, frame, t);
-				if (gc573_framegen_take(fg, &out) && out)
-					gc573_framegen_release(fg);
+				everlive_framegen_input(fg, frame, t);
+				if (everlive_framegen_take(fg, &out) && out)
+					everlive_framegen_release(fg);
 				t += TEST_FRAME_US;
 			}
 			for (int i = 0; i < 10; i++) {
 				fill_yuyv(frame, 30 + (i * 11) % 240, 0);
-				gc573_framegen_input(fg, frame, t);
-				if (gc573_framegen_take(fg, &out) && out) {
+				everlive_framegen_input(fg, frame, t);
+				if (everlive_framegen_take(fg, &out) && out) {
 					taken_60p++;
-					gc573_framegen_release(fg);
+					everlive_framegen_release(fg);
 				}
 				t += TEST_FRAME_US;
 			}
-			gc573_framegen_get_stats(fg, &st);
+			everlive_framegen_get_stats(fg, &st);
 			printf("  60p unlock phase: taken %d/10, dedup=%d\n",
 			       taken_60p, st.deduplicator_active);
 			check(!st.deduplicator_active,
@@ -690,7 +690,71 @@ int main(void)
 			check(taken_60p == 10,
 			      "60p stream passes all 10/10 frames after unlock", NULL);
 
-			gc573_framegen_destroy(fg);
+			everlive_framegen_destroy(fg);
+		}
+	}
+
+	/* 10. everlive_fg_apply_env() native vs lsfg */
+	{
+		char tmpdir[] = "/tmp/everlive-fg-env-XXXXXX";
+		char *made = mkdtemp(tmpdir);
+
+		printf("\n10) everlive_fg_apply_env() native vs lsfg\n");
+		if (made) {
+			const char *orig_xdg = getenv("XDG_CONFIG_HOME");
+			char saved_xdg[512] = "";
+			struct everlive_fg_config ncfg = {
+				.mode = EVERLIVE_FG_60_TO_120,
+				.multiplier = 3,
+				.native_backend = true,
+				.flow_scale = 0.75f,
+				.perf_mode = true,
+				.low_latency = true,
+			};
+			struct everlive_fg_probe probe;
+
+			if (orig_xdg)
+				snprintf(saved_xdg, sizeof(saved_xdg), "%s", orig_xdg);
+			setenv("XDG_CONFIG_HOME", made, 1);
+
+			/* Ensure lsfg mode sets DISABLE_EVERLIVE_FG_NATIVE=1 */
+			ncfg.native_backend = false;
+			(void)everlive_fg_apply_env(&ncfg, &probe);
+			check(getenv("EVERLIVE_FG_NATIVE") == NULL,
+			      "lsfg backend unsets EVERLIVE_FG_NATIVE", NULL);
+			check(getenv("DISABLE_EVERLIVE_FG_NATIVE") != NULL &&
+			      strcmp(getenv("DISABLE_EVERLIVE_FG_NATIVE"), "1") == 0,
+			      "lsfg backend sets DISABLE_EVERLIVE_FG_NATIVE=1", NULL);
+			check(getenv("LSFGVK_MULTIPLIER") != NULL &&
+			      strcmp(getenv("LSFGVK_MULTIPLIER"), "3") == 0,
+			      "lsfg backend exports LSFGVK_MULTIPLIER=3", NULL);
+
+			/* If libeverlive-fg-native.so is built in-tree, native backend populates env */
+			ncfg.native_backend = true;
+			if (everlive_fg_apply_env(&ncfg, &probe)) {
+				check(probe.layer_found && probe.dll_found,
+				      "native backend finds libeverlive-fg-native.so", NULL);
+				check(getenv("EVERLIVE_FG_NATIVE") != NULL &&
+				      strcmp(getenv("EVERLIVE_FG_NATIVE"), "1") == 0,
+				      "native backend sets EVERLIVE_FG_NATIVE=1", NULL);
+				check(getenv("DISABLE_LSFGVK") != NULL &&
+				      strcmp(getenv("DISABLE_LSFGVK"), "1") == 0,
+				      "native backend sets DISABLE_LSFGVK=1", NULL);
+				check(getenv("EVERLIVE_FG_NATIVE_MULT") != NULL &&
+				      strcmp(getenv("EVERLIVE_FG_NATIVE_MULT"), "3") == 0,
+				      "native backend sets EVERLIVE_FG_NATIVE_MULT=3", NULL);
+				check(getenv("VK_INSTANCE_LAYERS") != NULL &&
+				      strstr(getenv("VK_INSTANCE_LAYERS"),
+					     "VK_LAYER_EVERLIVE_fg_native") != NULL,
+				      "native backend appends VK_LAYER_EVERLIVE_fg_native", NULL);
+			} else {
+				printf("  [skip] libeverlive-fg-native.so not beside test binary\n");
+			}
+
+			if (saved_xdg[0])
+				setenv("XDG_CONFIG_HOME", saved_xdg, 1);
+			else
+				unsetenv("XDG_CONFIG_HOME");
 		}
 	}
 

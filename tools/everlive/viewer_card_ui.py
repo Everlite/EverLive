@@ -41,6 +41,7 @@ from viewer_settings import (
     load_settings,
     normalize_osd_position,
     probe_lsfg_vk,
+    probe_native_fg,
     save_settings,
     ui_theme,
 )
@@ -55,6 +56,74 @@ class CardControlsMixin:
         _ev("save_settings", save_settings)({"uvc_framegen": checked})
         self.lbl_uvc_framegen.clear()
         if self.streamer.is_running:
+            self.streamer.stop()
+            self.start_gaming_screen()
+
+    def _refresh_uvc_fg_controls(self):
+        backend = (
+            self.combo_uvc_fg_backend.currentData()
+            if hasattr(self, "combo_uvc_fg_backend")
+            else self.saved_cfg.get("uvc_fg_backend", "native")
+        )
+        is_native = str(backend or "native").lower() == "native"
+        if hasattr(self, "uvc_fg_hud_wrap"):
+            self.uvc_fg_hud_wrap.setVisible(is_native)
+        lbl = getattr(self, "lbl_uvc_fg_ready", None)
+        if lbl is None:
+            return
+        if is_native:
+            probe = _ev("probe_native_fg", probe_native_fg)()
+            if probe.get("ready"):
+                lbl.setText("✓ Native Ready")
+                lbl.setStyleSheet("color: #5ED4B2; font-size: 11px; font-weight: 700;")
+                lbl.setToolTip(f"Native Vulkan Compute FG ready\n{probe.get('lib_path', '')}")
+            else:
+                lbl.setText("⚠ Build Native Lib")
+                lbl.setStyleSheet("color: #F5C84B; font-size: 11px; font-weight: 700;")
+                lbl.setToolTip("Build libeverlive-fg-native.so in tools/opengc573-userd")
+        else:
+            try:
+                probe = _ev("probe_lsfg_vk", probe_lsfg_vk)()
+            except Exception:
+                probe = {"layer_found": False, "dll_found": False}
+            if probe.get("layer_found") and probe.get("dll_found"):
+                lbl.setText("✓ Ready")
+                lbl.setStyleSheet("color: #5ED4B2; font-size: 11px; font-weight: 700;")
+                lbl.setToolTip(f"LSFG-VK Ready\n{probe.get('dll_path', '')}")
+            else:
+                lbl.setText("⚠ LSFG Missing")
+                lbl.setStyleSheet("color: #F5C84B; font-size: 11px; font-weight: 700;")
+                lbl.setToolTip("Install lsfg-vk layer and Lossless Scaling lsfg-vk Beta")
+
+    def on_uvc_fg_backend_changed(self, *_):
+        backend = self.combo_uvc_fg_backend.currentData() or "native"
+        self.saved_cfg["uvc_fg_backend"] = backend
+        _ev("save_settings", save_settings)({"uvc_fg_backend": backend})
+        self._refresh_uvc_fg_controls()
+        if self.streamer.is_running and self.chk_uvc_framegen.isChecked():
+            self.streamer.stop()
+            self.start_gaming_screen()
+
+    def on_uvc_fg_mult_changed(self, *_):
+        mult = int(self.combo_uvc_fg_mult.currentData() or 2)
+        self.saved_cfg["uvc_fg_multiplier"] = mult
+        _ev("save_settings", save_settings)({"uvc_fg_multiplier": mult})
+        if self.streamer.is_running and self.chk_uvc_framegen.isChecked():
+            self.streamer.stop()
+            self.start_gaming_screen()
+
+    def on_uvc_fg_dedup_toggled(self, checked: bool):
+        self.saved_cfg["uvc_fg_dedup"] = bool(checked)
+        _ev("save_settings", save_settings)({"uvc_fg_dedup": bool(checked)})
+        if self.streamer.is_running and self.chk_uvc_framegen.isChecked():
+            self.streamer.stop()
+            self.start_gaming_screen()
+
+    def on_uvc_fg_hud_changed(self, *_):
+        hud = self.combo_uvc_fg_hud.currentData() or "auto"
+        self.saved_cfg["fg_hud_preset"] = hud
+        _ev("save_settings", save_settings)({"fg_hud_preset": hud})
+        if self.streamer.is_running and self.chk_uvc_framegen.isChecked():
             self.streamer.stop()
             self.start_gaming_screen()
 
@@ -1003,17 +1072,6 @@ class CardControlsMixin:
             "into the 'lsfg-vk' Beta in Steam, then press Re-check."
         )
 
-    def _probe_native_fg_lib(self) -> Optional[str]:
-        tools_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-        for cand in (
-            os.path.join(tools_dir, "opengc573-userd", "libeverlive-fg-native.so"),
-            "/usr/local/lib/libeverlive-fg-native.so",
-            "/usr/lib/libeverlive-fg-native.so",
-        ):
-            if os.path.isfile(cand):
-                return cand
-        return None
-
     def _refresh_fg_readiness(self):
         """Offline probe so readiness is visible before any stream starts."""
         backend = (
@@ -1022,7 +1080,8 @@ class CardControlsMixin:
             else self.saved_cfg.get("fg_backend", "lsfg")
         )
         if str(backend or "").lower() == "native":
-            lib = self._probe_native_fg_lib()
+            probe = _ev("probe_native_fg", probe_native_fg)()
+            lib = str(probe.get("lib_path") or "") if probe.get("ready") else ""
             self._fg_ready_ok = bool(lib)
             if hasattr(self, "lbl_fg_ready"):
                 if lib:

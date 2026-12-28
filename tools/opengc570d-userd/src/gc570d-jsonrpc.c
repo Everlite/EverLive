@@ -83,9 +83,11 @@ static double rpc_port_fps(int port, uint64_t seq, uint64_t now)
 static void rpc_status(int fd, const char *id)
 {
 	struct gc570d_jsonrpc_stats st;
+	struct everlive_fg_stats fgst;
 	struct gc570d_dev *gc = g_dev;
 	char result[RPC_RESULT_MAX];
 	char path_esc[96];
+	char fg_dll_esc[192];
 	uint64_t now = rpc_now_ns();
 	int port = gc570d_everlive_port();
 	unsigned int src_w = 0;
@@ -167,6 +169,9 @@ static void rpc_status(int fd, const char *id)
 	fps = rpc_port_fps(port, st.video_seq[port], now);
 	everlive_json_escape_into(path_esc, sizeof(path_esc),
 				  gc570d_everlive_v4l2(port));
+	gc570d_everlive_get_framegen_stats(&fgst);
+	everlive_json_escape_into(fg_dll_esc, sizeof(fg_dll_esc),
+				  fgst.dll_path);
 
 	n = snprintf(result, sizeof(result),
 		     "{\"proto\":1,\"version\":\"%s\",\"pid\":%ld,"
@@ -187,13 +192,14 @@ static void rpc_status(int fd, const char *id)
 		     "\"osd\":{\"enabled\":%s,\"position\":\"%s\"},"
 		     "\"aspect\":\"%s\",\"scale\":\"%s\","
 		     "\"vsync\":false,\"fullscreen\":false,"
-		     "\"framegen\":{\"mode\":\"off\",\"present_fps\":0.00,"
-		     "\"output_fps\":0.00,\"unique_fps\":0.00,"
-		     "\"raw_fps\":0.00,\"flow_scale\":1.00,"
-		     "\"perf_mode\":false,\"low_latency\":false,"
-		     "\"layer_found\":false,\"dll_found\":false,"
-		     "\"dll_path\":\"\",\"vulkan_active\":false,"
-		     "\"deduplicator_active\":false},"
+		     "\"framegen\":{\"mode\":\"%s\",\"multiplier\":%d,"
+		     "\"present_fps\":%.2f,\"output_fps\":%.2f,"
+		     "\"unique_fps\":%.2f,\"raw_fps\":%.2f,"
+		     "\"flow_scale\":%.2f,\"perf_mode\":%s,"
+		     "\"low_latency\":%s,\"layer_found\":%s,"
+		     "\"dll_found\":%s,\"dll_path\":\"%s\","
+		     "\"vulkan_active\":%s,\"backend\":\"%s\","
+		     "\"deduplicator_active\":%s},"
 		     "\"led\":{\"r\":%u,\"g\":%u,\"b\":%u},"
 		     "\"clients\":1,\"age_ms\":0}",
 		     g_srv.version, (long)getpid(),
@@ -214,6 +220,18 @@ static void rpc_status(int fd, const char *id)
 		     gc570d_everlive_osd() ? "true" : "false",
 		     gc570d_everlive_osd_pos(),
 		     gc570d_everlive_aspect(), gc570d_everlive_scale(),
+		     everlive_fg_mode_name(fgst.mode),
+		     fgst.multiplier > 1 ? fgst.multiplier : 2,
+		     fgst.present_fps, fgst.output_fps,
+		     fgst.unique_fps, fgst.raw_fps,
+		     (double)fgst.flow_scale,
+		     fgst.perf_mode ? "true" : "false",
+		     fgst.low_latency ? "true" : "false",
+		     fgst.layer_found ? "true" : "false",
+		     fgst.dll_found ? "true" : "false", fg_dll_esc,
+		     fgst.vulkan_active ? "true" : "false",
+		     fgst.native_backend ? "native" : "lsfg",
+		     fgst.deduplicator_active ? "true" : "false",
 		     led_r, led_g, led_b);
 
 	if (n > 0 && (size_t)n < sizeof(result))
@@ -254,7 +272,7 @@ static void rpc_hello(int fd, const char *id)
 		     "\"audio.mute.set\",\"audio.channels.set\","
 		     "\"osd.set\",\"osd.position.set\",\"osd.mode.set\","
 		     "\"aspect.set\","
-		     "\"scale.set\",\"input.set\",\"pip.set\","
+		     "\"scale.set\",\"input.set\",\"pip.set\",\"framegen.set\","
 		     "\"mode.set\",\"hotplug\",\"edid.set\",\"record.state\"]}",
 		     g_srv.version, (long)getpid(), path_esc);
 	if (n > 0 && (size_t)n < sizeof(result))
@@ -605,11 +623,76 @@ static void rpc_mode(int fd, const char *id, const char *line)
 		  "{\"ok\":true,\"mode\":\"headless\"}");
 }
 
+static void rpc_framegen(int fd, const char *id, const char *line)
+{
+	char mode_str[16];
+	char backend[16];
+	int mode = -1;
+	int mult = -1;
+	int backend_native = -1;
+	int perf_mode = -1;
+	int low_latency = -1;
+	float flow_scale = -1.0f;
+	bool flag = false;
+	double val = 0.0;
+
+	if (everlive_json_get_string(line, "mode", mode_str, sizeof(mode_str))) {
+		if (!everlive_fg_parse_spec(mode_str, &mode, &mult)) {
+			rpc_error(fd, id, -32602,
+				  "unknown mode: off|2x|3x|4x|60to120|30to60");
+			return;
+		}
+		if (mode == EVERLIVE_FG_OFF)
+			mult = -1;
+	}
+	if (everlive_json_get_double(line, "multiplier", &val))
+		mult = everlive_fg_clamp_multiplier((int)(val + 0.5));
+	if (everlive_json_get_bool(line, "dedup", &flag)) {
+		if (mode != EVERLIVE_FG_OFF)
+			mode = flag ? EVERLIVE_FG_30_TO_60 : EVERLIVE_FG_60_TO_120;
+	}
+	if (everlive_json_get_double(line, "flow_scale", &val)) {
+		if (val < 0.5)
+			val = 0.5;
+		if (val > 1.0)
+			val = 1.0;
+		flow_scale = (float)val;
+	}
+	if (everlive_json_get_bool(line, "perf_mode", &flag))
+		perf_mode = flag ? 1 : 0;
+	if (everlive_json_get_bool(line, "low_latency", &flag))
+		low_latency = flag ? 1 : 0;
+	if (everlive_json_get_string(line, "backend", backend, sizeof(backend))) {
+		if (!strcasecmp(backend, "native") ||
+		    !strcasecmp(backend, "builtin"))
+			backend_native = 1;
+		else if (!strcasecmp(backend, "lsfg") ||
+			 !strcasecmp(backend, "lsfg-vk"))
+			backend_native = 0;
+		else {
+			rpc_error(fd, id, -32602,
+				  "unknown backend: lsfg|native");
+			return;
+		}
+	}
+
+	if (mode < 0 && mult < 0 && backend_native < 0 &&
+	    flow_scale < 0.0f && perf_mode < 0 && low_latency < 0) {
+		rpc_error(fd, id, -32602,
+			  "invalid params: mode, multiplier, dedup, backend, flow_scale, perf_mode or low_latency required");
+		return;
+	}
+
+	gc570d_everlive_set_framegen(mode, mult, backend_native, flow_scale,
+				     perf_mode, low_latency);
+	rpc_ok(fd, id);
+}
+
 static bool rpc_is_unsupported(const char *method)
 {
 	static const char *const unsupported[] = {
 		"v4l2.set", "hdr.set", "hdr.passthrough",
-		"hdr.exposure", "framegen.set", "toast.show",
+		"hdr.exposure", "toast.show",
 	};
 
 	for (size_t i = 0; i < ARRAY_SIZE(unsupported); i++) {
@@ -656,6 +739,8 @@ static bool rpc_dispatch(int fd, const char *id, const char *method,
 		rpc_input(fd, id, line);
 	else if (strcmp(method, "pip.set") == 0)
 		rpc_pip(fd, id, line);
+	else if (strcmp(method, "framegen.set") == 0)
+		rpc_framegen(fd, id, line);
 	else if (strcmp(method, "hotplug") == 0)
 		rpc_hotplug(fd, id, line);
 	else if (strcmp(method, "edid.set") == 0)

@@ -13,7 +13,7 @@ void publish_ipc_stats(bool have_signal, bool streaming,
 			      const struct everlive_v4l2out *sink)
 {
 	struct gc573_stats st;
-	struct gc573_fg_stats fgst;
+	struct everlive_fg_stats fgst;
 
 	memset(&st, 0, sizeof(st));
 	st.timestamp_ms = now_ms();
@@ -106,12 +106,12 @@ void publish_ipc_stats(bool have_signal, bool streaming,
 	memset(&fgst, 0, sizeof(fgst));
 	pthread_mutex_lock(&g_framegen_lock);
 	if (g_framegen)
-		gc573_framegen_get_stats(g_framegen, &fgst);
+		everlive_framegen_get_stats(g_framegen, &fgst);
 	snprintf(st.framegen_mode, sizeof(st.framegen_mode), "%s",
-		 gc573_fg_mode_name(g_fg_config.mode));
+		 everlive_fg_mode_name(g_fg_config.mode));
 	st.framegen_multiplier = fgst.multiplier > 1
 		? fgst.multiplier
-		: gc573_fg_clamp_multiplier(g_fg_config.multiplier);
+		: everlive_fg_clamp_multiplier(g_fg_config.multiplier);
 	st.framegen_flow_scale = g_fg_config.flow_scale;
 	st.framegen_perf_mode = g_fg_config.perf_mode;
 	st.framegen_low_latency = g_fg_config.low_latency;
@@ -354,13 +354,13 @@ void apply_ipc_command(const struct gc573_ipc_cmd *cmd,
 		break;
 	case GC573_IPC_CMD_FRAMEGEN: {
 		int mode = g_fg_config.mode;
-		int mult = gc573_fg_clamp_multiplier(g_fg_config.multiplier);
+		int mult = everlive_fg_clamp_multiplier(g_fg_config.multiplier);
 		float flow = g_fg_config.flow_scale;
 		bool perf = g_fg_config.perf_mode;
 		bool low_latency = g_fg_config.low_latency;
 		bool settings_changed = false;
 
-		if (cmd->a >= 0 && cmd->a <= GC573_FG_30_TO_60)
+		if (cmd->a >= 0 && cmd->a <= EVERLIVE_FG_30_TO_60)
 			mode = cmd->a;
 		if (cmd->d >= 2 && cmd->d <= 4 && cmd->d != mult) {
 			mult = cmd->d;
@@ -397,7 +397,7 @@ void apply_ipc_command(const struct gc573_ipc_cmd *cmd,
 			g_present_rebuild = true;
 		}
 		/* Swapchain/layer settings only take effect on a fresh Vulkan instance. */
-		if (settings_changed && mode != GC573_FG_OFF)
+		if (settings_changed && mode != EVERLIVE_FG_OFF)
 			g_present_rebuild = true;
 
 		pthread_mutex_lock(&g_framegen_lock);

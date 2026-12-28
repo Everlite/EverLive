@@ -3,6 +3,7 @@
 from contextlib import redirect_stdout
 import io
 import json
+import os
 from pathlib import Path
 import struct
 import sys
@@ -280,7 +281,7 @@ class TestGC553G2Control(unittest.TestCase):
         hub.lbl_kv_route.setText.assert_called_once_with("V4L2 (/dev/video4)")
         hub.lbl_drops_counter.setText.assert_called_once_with("2 player drops")
         streamer.show_uvc_fullscreen_stats.assert_called_once_with(
-            "30.0 FPS (before LSFG)  ·  GPU render 1.60 ms"
+            "30.0 FPS (before FG)  ·  GPU render 1.60 ms"
         )
 
     def test_empty_settings_replies_preserve_hdmi_status(self):
@@ -430,6 +431,92 @@ class TestGC553G2Control(unittest.TestCase):
                     self.assertIn("missing", streamer.uvc_framegen_notice)
                 with mock.patch("os.getpgid", side_effect=ProcessLookupError):
                     streamer.stop()
+
+    def test_usb_native_framegen_env_and_dedup_toggle(self):
+        hw = {"mode": "uvc", "model": everlive_viewer.MODEL_GC553G2}
+        streamer = everlive_viewer.GameStreamer(vdev="/dev/video4", adev="none", card=hw)
+        with tempfile.TemporaryDirectory() as tmpdir:
+            (Path(tmpdir) / "everlive" / "vk_layers").mkdir(parents=True)
+            for dedup in (True, False):
+                with (
+                    self.subTest(dedup=dedup),
+                    mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": tmpdir}, clear=False),
+                    mock.patch("os.path.exists", return_value=True),
+                    mock.patch("subprocess.run"),
+                    mock.patch("subprocess.Popen") as launch,
+                    mock.patch("shutil.which", return_value="/usr/bin/mpv"),
+                    mock.patch.object(streamer, "hdr_label", return_value=""),
+                    mock.patch.object(streamer, "get_active_format", return_value=(None, None)),
+                    mock.patch.object(
+                        everlive_viewer,
+                        "probe_native_fg",
+                        return_value={
+                            "ready": True,
+                            "lib_path": "/test/libeverlive-fg-native.so",
+                        },
+                    ),
+                ):
+                    self.assertTrue(
+                        streamer.start(
+                            "1920x1080 @ 60 FPS",
+                            parent_winid=84,
+                            uvc_framegen=True,
+                            uvc_fg_backend="native",
+                            uvc_fg_multiplier=3,
+                            uvc_fg_dedup=dedup,
+                        )
+                    )
+                    args = launch.call_args.args[0]
+                    env = launch.call_args.kwargs["env"]
+                    self.assertTrue(streamer.uvc_framegen)
+                    self.assertIn("--gpu-context=x11vk", args)
+                    self.assertIn("--vo=gpu-next", args)
+                    self.assertIn("--gpu-api=vulkan", args)
+                    if dedup:
+                        self.assertIn("--vf-add=lavfi=[mpdecimate=max=1,fps=30]", args)
+                    else:
+                        self.assertFalse(any("mpdecimate" in a for a in args))
+                    self.assertEqual(env["EVERLIVE_FG_NATIVE"], "1")
+                    self.assertEqual(env["EVERLIVE_FG_NATIVE_MULT"], "3")
+                    self.assertEqual(env["DISABLE_LSFGVK"], "1")
+                    self.assertIn("VK_LAYER_EVERLIVE_fg_native", env["VK_INSTANCE_LAYERS"])
+                    self.assertIn("everlive/vk_layers", env["VK_ADD_LAYER_PATH"])
+                    with mock.patch("os.getpgid", side_effect=ProcessLookupError):
+                        streamer.stop()
+
+    def test_usb_native_framegen_missing_lib_falls_back(self):
+        hw = {"mode": "uvc", "model": everlive_viewer.MODEL_GC553G2}
+        streamer = everlive_viewer.GameStreamer(vdev="/dev/video4", adev="none", card=hw)
+        with (
+            mock.patch("os.path.exists", return_value=True),
+            mock.patch("subprocess.run"),
+            mock.patch("subprocess.Popen") as launch,
+            mock.patch("shutil.which", return_value="/usr/bin/mpv"),
+            mock.patch.object(streamer, "hdr_label", return_value=""),
+            mock.patch.object(streamer, "get_active_format", return_value=(None, None)),
+            mock.patch.object(
+                everlive_viewer,
+                "probe_native_fg",
+                return_value={"ready": False, "lib_path": ""},
+            ),
+        ):
+            self.assertTrue(
+                streamer.start(
+                    "1920x1080 @ 60 FPS",
+                    parent_winid=84,
+                    uvc_framegen=True,
+                    uvc_fg_backend="native",
+                )
+            )
+            args = launch.call_args.args[0]
+            env = launch.call_args.kwargs["env"]
+            self.assertFalse(streamer.uvc_framegen)
+            self.assertIn("--gpu-context=x11egl", args)
+            self.assertIn("--untimed", args)
+            self.assertEqual(env["DISABLE_EVERLIVE_FG_NATIVE"], "1")
+            self.assertIn("Native FG library missing", streamer.uvc_framegen_notice)
+            with mock.patch("os.getpgid", side_effect=ProcessLookupError):
+                streamer.stop()
 
     def test_usb_framegen_flag_never_changes_pcie_launch(self):
         for model in ("gc573", "gc570d", "hwsuhd"):

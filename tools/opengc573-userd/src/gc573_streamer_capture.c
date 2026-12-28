@@ -708,7 +708,7 @@ static void *preview_thread(void *arg)
 			uint64_t fg_ts = gc573_user_video_frame_time_us(
 				preview->video, index);
 
-			gc573_framegen_input(
+			everlive_framegen_input(
 				g_framegen,
 				(const uint8_t *)preview->video->buffers[index].vaddr,
 				fg_ts);

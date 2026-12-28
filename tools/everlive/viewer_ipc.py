@@ -973,6 +973,26 @@ class IpcLifecycleMixin:
             if self.uvc_mode and QGuiApplication.platformName() == "xcb"
             else 0
         )
+        uvc_fg_backend = (
+            self.combo_uvc_fg_backend.currentData()
+            if hasattr(self, "combo_uvc_fg_backend")
+            else self.saved_cfg.get("uvc_fg_backend", "native")
+        )
+        uvc_fg_mult = (
+            int(self.combo_uvc_fg_mult.currentData() or 2)
+            if hasattr(self, "combo_uvc_fg_mult")
+            else int(self.saved_cfg.get("uvc_fg_multiplier", 2))
+        )
+        uvc_fg_dedup = (
+            self.chk_uvc_fg_dedup.isChecked()
+            if hasattr(self, "chk_uvc_fg_dedup")
+            else bool(self.saved_cfg.get("uvc_fg_dedup", True))
+        )
+        uvc_fg_hud = (
+            self.combo_uvc_fg_hud.currentData()
+            if hasattr(self, "combo_uvc_fg_hud")
+            else str(self.saved_cfg.get("fg_hud_preset", "auto"))
+        )
         success = self.streamer.start(
             preset_name=preset,
             fullscreen=is_fs,
@@ -983,6 +1003,10 @@ class IpcLifecycleMixin:
             uvc_framegen=(
                 self.uvc_mode and allow_uvc_framegen and self.chk_uvc_framegen.isChecked()
             ),
+            uvc_fg_backend=uvc_fg_backend,
+            uvc_fg_multiplier=uvc_fg_mult,
+            uvc_fg_dedup=uvc_fg_dedup,
+            uvc_fg_hud_preset=uvc_fg_hud,
         )
         if self.uvc_mode:
             self.lbl_uvc_framegen.setText(

@@ -866,7 +866,7 @@ int presentation_open(SDL_Window **window, SDL_Renderer **renderer,
 
 	pthread_mutex_lock(&g_framegen_lock);
 	if (g_framegen)
-		gc573_framegen_set_vulkan_active(g_framegen,
+		everlive_framegen_set_vulkan_active(g_framegen,
 						 g_present_driver ==
 						 PRESENT_DRIVER_VULKAN);
 	pthread_mutex_unlock(&g_framegen_lock);
@@ -893,10 +893,10 @@ void presentation_destroy(SDL_Window **window, SDL_Renderer **renderer,
 	g_present_driver = PRESENT_DRIVER_OPENGL;
 	pthread_mutex_lock(&g_framegen_lock);
 	if (g_framegen)
-		gc573_framegen_set_vulkan_active(g_framegen, false);
+		everlive_framegen_set_vulkan_active(g_framegen, false);
 	pthread_mutex_unlock(&g_framegen_lock);
 	if (!framegen_path_wanted())
-		gc573_fg_update_pacer_hz(0.0);
+		everlive_fg_update_pacer_hz(0.0);
 }
 
 /*
@@ -1001,7 +1001,7 @@ void sdl_present_active_frame(SDL_Window *window, SDL_Renderer *renderer,
 	if (fg_live) {
 		const uint8_t *fg_pixels = NULL;
 
-		if (gc573_framegen_take(g_framegen, &fg_pixels)) {
+		if (everlive_framegen_take(g_framegen, &fg_pixels)) {
 			if (texture && output_width && output_height) {
 				static uint64_t last_osd_update_us = 0;
 				uint64_t now_osd_us = now_us();
@@ -1046,9 +1046,9 @@ void sdl_present_active_frame(SDL_Window *window, SDL_Renderer *renderer,
 					aspect_ratio(g_aspect, video_aspect),
 					output_width, output_height);
 			}
-			gc573_framegen_release(g_framegen);
+			everlive_framegen_release(g_framegen);
 		} else {
-			(void)gc573_framegen_wait(g_framegen, 1500);
+			(void)everlive_framegen_wait(g_framegen, 1500);
 		}
 	} else if (!g_headless) {
 		ph = preview_take(&pixels);

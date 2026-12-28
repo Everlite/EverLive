@@ -31,7 +31,7 @@ ifeq ($(GC570D_DEBUGFS),1)
 USER_CFLAGS += -DGC570D_DEVELOPER_DEBUGFS
 endif
 override LDFLAGS += -pthread -Wl,-z,relro,-z,now
-USER_LDFLAGS := $(LDFLAGS) -lm -lrt
+USER_LDFLAGS := $(LDFLAGS) -lm -lrt -ldl
 
 # P2-3 / #103: these two files are kernel-derived and compare signed Linux
 # types against unsigned loop bounds; keep the suppression scoped to them.

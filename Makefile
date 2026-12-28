@@ -102,7 +102,7 @@ GC570D_RUNDIR := $(EVERLIVE_LIBDIR)/$(GC570D_DIR)
 
 L := $(DESTDIR)$(EVERLIVE_LIBDIR)
 
-.PHONY: all core gc573 gc570d hwsuhd cam test check asan tsan coverage fuzz \
+.PHONY: all core gc573 gc570d fg-native hwsuhd cam test check asan tsan coverage fuzz \
 	fuzz-build clean osd-theme lint lint-c lint-analyzer lint-tidy lint-shell \
 	lint-python release-check abi-check bench docs-check docs-check-external
 
@@ -111,10 +111,13 @@ all: core gc573 gc570d cam
 core:
 	+$(MAKE) -C $(CORE_DIR)
 
+fg-native: core
+	+$(MAKE) -C $(GC573_DIR) libeverlive-fg-native.so
+
 gc573: core
 	+$(MAKE) -C $(GC573_DIR)
 
-gc570d: core
+gc570d: core fg-native
 	+$(MAKE) -C $(GC570D_DIR)
 
 # Webcam bridge (everlive_camd + libeverlive-cam-v4l2.so) for the Hub's

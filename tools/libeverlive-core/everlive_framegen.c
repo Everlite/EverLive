@@ -1,26 +1,9 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
- * gc573_user_framegen.c — lsfg-vk glue + PS5 phase-locked 2:1 deduplicator
- *
- * Frame generation is done by the native lsfg-vk implicit Vulkan layer
- * (Lossless Scaling Frame Generation, LSFGVK_MULTIPLIER=2).  This file owns
- * everything the layer cannot do on this hardware:
- *
- *   1. Finding the installation: the implicit-layer manifest and lsfg-vk.dll,
- *      including every extra Steam library in libraryfolders.vdf.
- *   2. Exporting the LSFGVK_* environment *before* SDL creates the Vulkan
- *      instance, with locale-independent number formatting.
- *   3. The PS5 30-in-60 parity deduplicator: a 30 FPS game inside a 60 Hz HDMI
- *      container sends A, A, B, B.  Presenting every frame would give the
- *      layer 60 duplicate-heavy inputs (2x -> 120, still 30 FPS motion), so the
- *      deduplicator emits exactly one frame per game frame and lsfg-vk's 2x
- *      lands on a clean 60.0 FPS.
- *   4. A 3-slot capture ring; the render thread presents once per accepted
- *      frame and never re-presents on idle refreshes (a duplicate present
- *      would make the layer generate motion from a frozen pair).
+ * everlive_framegen.c — Shared Vulkan framegen glue + 2:1 parity deduplicator
  */
 
-#include "gc573_user_framegen.h"
+#include "everlive_framegen.h"
 
 #include <ctype.h>
 #include <dirent.h>
@@ -164,7 +147,7 @@ static void fg_mkdir_p(const char *path)
 	(void)mkdir(tmp, 0755);
 }
 
-void gc573_fg_format_scale(float flow_scale, char *buf, size_t len)
+void everlive_fg_format_scale(float flow_scale, char *buf, size_t len)
 {
 	int pct;
 
@@ -177,19 +160,19 @@ void gc573_fg_format_scale(float flow_scale, char *buf, size_t len)
 	snprintf(buf, len, "%d.%02d", pct / 100, pct % 100);
 }
 
-const char *gc573_fg_mode_name(int mode)
+const char *everlive_fg_mode_name(int mode)
 {
 	switch (mode) {
-	case GC573_FG_60_TO_120:
+	case EVERLIVE_FG_60_TO_120:
 		return "60to120";
-	case GC573_FG_30_TO_60:
+	case EVERLIVE_FG_30_TO_60:
 		return "30to60";
 	default:
 		return "off";
 	}
 }
 
-int gc573_fg_clamp_multiplier(int multiplier)
+int everlive_fg_clamp_multiplier(int multiplier)
 {
 	if (multiplier <= 1)
 		return 2;
@@ -198,7 +181,7 @@ int gc573_fg_clamp_multiplier(int multiplier)
 	return multiplier;
 }
 
-bool gc573_fg_parse_spec(const char *name, int *mode_out, int *mult_out)
+bool everlive_fg_parse_spec(const char *name, int *mode_out, int *mult_out)
 {
 	int mode = -1;
 	int mult = 2;
@@ -207,28 +190,28 @@ bool gc573_fg_parse_spec(const char *name, int *mode_out, int *mult_out)
 		return false;
 	if (!strcasecmp(name, "off") || !strcasecmp(name, "none") ||
 	    !strcasecmp(name, "native") || !strcmp(name, "0")) {
-		mode = GC573_FG_OFF;
+		mode = EVERLIVE_FG_OFF;
 	} else if (!strcasecmp(name, "60to120") || !strcasecmp(name, "2x") ||
 		   !strcasecmp(name, "60") || !strcasecmp(name, "120")) {
-		mode = GC573_FG_60_TO_120;
+		mode = EVERLIVE_FG_60_TO_120;
 		mult = 2;
 	} else if (!strcasecmp(name, "3x") || !strcasecmp(name, "60to180") ||
 		   !strcasecmp(name, "180")) {
-		mode = GC573_FG_60_TO_120;
+		mode = EVERLIVE_FG_60_TO_120;
 		mult = 3;
 	} else if (!strcasecmp(name, "4x") || !strcasecmp(name, "60to240") ||
 		   !strcasecmp(name, "240")) {
-		mode = GC573_FG_60_TO_120;
+		mode = EVERLIVE_FG_60_TO_120;
 		mult = 4;
 	} else if (!strcasecmp(name, "30to60") || !strcasecmp(name, "30") ||
 		   !strcasecmp(name, "ps5")) {
-		mode = GC573_FG_30_TO_60;
+		mode = EVERLIVE_FG_30_TO_60;
 		mult = 2;
 	} else if (!strcasecmp(name, "30to90") || !strcasecmp(name, "90")) {
-		mode = GC573_FG_30_TO_60;
+		mode = EVERLIVE_FG_30_TO_60;
 		mult = 3;
 	} else if (!strcasecmp(name, "30to120")) {
-		mode = GC573_FG_30_TO_60;
+		mode = EVERLIVE_FG_30_TO_60;
 		mult = 4;
 	} else {
 		return false;
@@ -241,11 +224,11 @@ bool gc573_fg_parse_spec(const char *name, int *mode_out, int *mult_out)
 	return true;
 }
 
-int gc573_fg_mode_parse(const char *name)
+int everlive_fg_mode_parse(const char *name)
 {
 	int mode = -1;
 
-	if (!gc573_fg_parse_spec(name, &mode, NULL))
+	if (!everlive_fg_parse_spec(name, &mode, NULL))
 		return -1;
 	return mode;
 }
@@ -254,7 +237,6 @@ int gc573_fg_mode_parse(const char *name)
 /* lsfg-vk installation probe                                          */
 /* ------------------------------------------------------------------ */
 
-/* Load up to 64 KiB of a file into a caller buffer (NUL terminated). */
 static bool fg_slurp(const char *path, char *buf, size_t len)
 {
 	FILE *f;
@@ -271,11 +253,6 @@ static bool fg_slurp(const char *path, char *buf, size_t len)
 	return true;
 }
 
-/*
- * A Vulkan implicit-layer directory matches when a *.json manifest is named
- * after lsfg or mentions it inside (the CachyOS package ships
- * VkLayer_LSFGVK_frame_generation.json).
- */
 static bool fg_dir_has_lsfg(const char *dir, char *out, size_t out_len)
 {
 	DIR *d;
@@ -317,12 +294,6 @@ static bool fg_dir_has_lsfg(const char *dir, char *out, size_t out_len)
 	return false;
 }
 
-/*
- * Resolve a candidate shader DLL path for lsfg-vk 2.x.  If a stale config or
- * env var still points at the Windows DirectX Lossless.dll, prefer a sibling
- * lsfg-vk.dll (shipped by Steam's 'lsfg-vk' beta branch) and reject bare
- * Lossless.dll which lacks the precompiled Vulkan SPIR-V shaders ('mipmaps').
- */
 static bool fg_resolve_lsfg_dll(const char *cand, char *out, size_t out_len)
 {
 	const char *slash;
@@ -354,7 +325,6 @@ static bool fg_resolve_lsfg_dll(const char *cand, char *out, size_t out_len)
 	return false;
 }
 
-/* dll = "/path/to/lsfg-vk.dll" out of lsfg-vk's own conf.toml. */
 static bool fg_conf_toml_dll(const char *path, char *out, size_t out_len)
 {
 	char buf[65536];
@@ -388,11 +358,6 @@ static bool fg_conf_toml_dll(const char *path, char *out, size_t out_len)
 	return false;
 }
 
-/*
- * Walk a libraryfolders.vdf for "path" entries and test each library for the
- * Lossless Scaling 'lsfg-vk' beta install (lsfg-vk.dll).  Backslashes are
- * unescaped to '/'.
- */
 static bool fg_libraryfolders_dll(const char *vdf, char *out, size_t out_len)
 {
 	char buf[65536];
@@ -465,7 +430,7 @@ static bool fg_steam_roots_dll(char *out, size_t out_len)
 	return false;
 }
 
-void gc573_fg_probe_system(struct gc573_fg_probe *out)
+void everlive_fg_probe_system(struct everlive_fg_probe *out)
 {
 	char home[PATH_MAX];
 	char xdg[PATH_MAX];
@@ -534,8 +499,8 @@ static void fg_env_append_token(const char *env_name, const char *token);
 static void fg_env_remove_token(const char *env_name, const char *token);
 static void fg_write_json_escaped(FILE *f, const char *s);
 
-static bool fg_prepare_native_layer(const struct gc573_fg_config *cfg,
-				    struct gc573_fg_probe *out)
+static bool fg_prepare_native_layer(const struct everlive_fg_config *cfg,
+				    struct everlive_fg_probe *out)
 {
 	char lib_path[PATH_MAX];
 	char layer_dir[PATH_MAX];
@@ -544,7 +509,7 @@ static bool fg_prepare_native_layer(const struct gc573_fg_config *cfg,
 	char scale[16];
 	char mult_str[8];
 	const char *xdg_cfg = getenv("XDG_CONFIG_HOME");
-	int mult = gc573_fg_clamp_multiplier(cfg->multiplier);
+	int mult = everlive_fg_clamp_multiplier(cfg->multiplier);
 	FILE *f;
 
 	memset(out, 0, sizeof(*out));
@@ -583,7 +548,7 @@ static bool fg_prepare_native_layer(const struct gc573_fg_config *cfg,
 	fclose(f);
 
 	snprintf(mult_str, sizeof(mult_str), "%d", mult);
-	gc573_fg_format_scale(cfg->flow_scale, scale, sizeof(scale));
+	everlive_fg_format_scale(cfg->flow_scale, scale, sizeof(scale));
 	setenv("EVERLIVE_FG_NATIVE_MULT", mult_str, 1);
 	setenv("EVERLIVE_FG_NATIVE_FLOW_SCALE", scale, 1);
 	setenv("EVERLIVE_FG_NATIVE_PERF", cfg->perf_mode ? "1" : "0", 1);
@@ -607,10 +572,10 @@ static bool fg_prepare_native_layer(const struct gc573_fg_config *cfg,
 	return true;
 }
 
-bool gc573_fg_apply_env(const struct gc573_fg_config *cfg,
-			struct gc573_fg_probe *out)
+bool everlive_fg_apply_env(const struct everlive_fg_config *cfg,
+			   struct everlive_fg_probe *out)
 {
-	struct gc573_fg_probe local;
+	struct everlive_fg_probe local;
 	char scale[16];
 	char mult_str[8];
 	int mult;
@@ -628,37 +593,27 @@ bool gc573_fg_apply_env(const struct gc573_fg_config *cfg,
 	fg_env_remove_token("VK_INSTANCE_LAYERS", "VK_LAYER_EVERLIVE_fg_native");
 
 	/* Re-probe: the user may have just installed lsfg-vk or the game. */
-	gc573_fg_probe_system(out);
+	everlive_fg_probe_system(out);
 
 	/* Never let a stale "disable" poison the instance we are about to make. */
 	unsetenv("DISABLE_LSFGVK");
 	/* FP16 acceleration stays enabled. */
 	unsetenv("LSFGVK_NO_FP16");
 
-	mult = gc573_fg_clamp_multiplier(cfg->multiplier);
+	mult = everlive_fg_clamp_multiplier(cfg->multiplier);
 	snprintf(mult_str, sizeof(mult_str), "%d", mult);
 	setenv("LSFGVK_ENV", "1", 1);
 	setenv("LSFGVK_MULTIPLIER", mult_str, 1);
 
-	gc573_fg_format_scale(cfg->flow_scale, scale, sizeof(scale));
+	everlive_fg_format_scale(cfg->flow_scale, scale, sizeof(scale));
 	setenv("LSFGVK_FLOW_SCALE", scale, 1);
 
-	/*
-	 * Presence-based check: "0" would still count as enabled, so the
-	 * variable must be absent when performance mode is off.
-	 */
 	if (cfg->perf_mode)
 		setenv("LSFGVK_PERFORMANCE_MODE", "1", 1);
 	else
 		unsetenv("LSFGVK_PERFORMANCE_MODE");
 
-	/*
-	 * Low-latency swapchain. With frame generation off no lsfg-vk instance
-	 * exists at all, so leave the variable unset.
-	 * At 120 Hz input on 240 Hz panels (or 3x/4x), LSFG-VK needs extra
-	 * swapchain images to pace companion frames without acquire stalls.
-	 */
-	if (cfg->mode == GC573_FG_OFF || !cfg->low_latency || mult >= 3 || cfg->multiplier >= 2)
+	if (cfg->mode == EVERLIVE_FG_OFF || !cfg->low_latency || mult >= 3 || cfg->multiplier >= 2)
 		unsetenv("LSFGVK_PRESERVE_SWAPCHAIN_IMAGE_COUNT");
 	else
 		setenv("LSFGVK_PRESERVE_SWAPCHAIN_IMAGE_COUNT", "1", 1);
@@ -669,8 +624,8 @@ bool gc573_fg_apply_env(const struct gc573_fg_config *cfg,
 	return out->layer_found && out->dll_found;
 }
 
-void gc573_fg_write_toml(const struct gc573_fg_config *cfg,
-			 const struct gc573_fg_probe *probe)
+void everlive_fg_write_toml(const struct everlive_fg_config *cfg,
+			    const struct everlive_fg_probe *probe)
 {
 	char home[PATH_MAX];
 	char dir[PATH_MAX];
@@ -690,7 +645,7 @@ void gc573_fg_write_toml(const struct gc573_fg_config *cfg,
 	if (!f)
 		return;
 
-	gc573_fg_format_scale(cfg->flow_scale, scale, sizeof(scale));
+	everlive_fg_format_scale(cfg->flow_scale, scale, sizeof(scale));
 
 	fprintf(f, "# Managed by EverLive - reference profile.\n");
 	fprintf(f, "# The engine drives lsfg-vk through LSFGVK_* environment\n");
@@ -701,8 +656,8 @@ void gc573_fg_write_toml(const struct gc573_fg_config *cfg,
 		fprintf(f, "dll = \"%s\"\n", probe->dll_path);
 	fprintf(f, "\n[[profile]]\n");
 	fprintf(f, "name = \"everlive\"\n");
-	fprintf(f, "active_in = [\"gc573_user_streamer\"]\n");
-	fprintf(f, "multiplier = %d\n", gc573_fg_clamp_multiplier(cfg->multiplier));
+	fprintf(f, "active_in = [\"gc573_user_streamer\", \"opengc570d-userd\"]\n");
+	fprintf(f, "multiplier = %d\n", everlive_fg_clamp_multiplier(cfg->multiplier));
 	fprintf(f, "flow_scale = %s\n", scale);
 	fprintf(f, "performance_mode = %s\n",
 		cfg->perf_mode ? "true" : "false");
@@ -812,19 +767,25 @@ static bool fg_resolve_layer_lib(const char *soname, char *out, size_t out_len)
 	char cand2[PATH_MAX] = "";
 	char cand3[PATH_MAX] = "";
 	char cand4[PATH_MAX] = "";
+	char cand5[PATH_MAX] = "";
+	char cand6[PATH_MAX] = "";
 
 	if (exe_dir[0]) {
 		fg_path(cand1, sizeof(cand1), exe_dir, "/", soname);
-		fg_path(cand2, sizeof(cand2), exe_dir, "/../lib/", soname);
+		fg_path(cand2, sizeof(cand2), exe_dir, "/../opengc573-userd/", soname);
+		fg_path(cand3, sizeof(cand3), exe_dir, "/../libeverlive-core/", soname);
+		fg_path(cand4, sizeof(cand4), exe_dir, "/../lib/", soname);
 	}
-	fg_path(cand3, sizeof(cand3), "/usr/local/lib/", soname, NULL);
-	fg_path(cand4, sizeof(cand4), "/usr/lib/", soname, NULL);
+	fg_path(cand5, sizeof(cand5), "/usr/local/lib/", soname, NULL);
+	fg_path(cand6, sizeof(cand6), "/usr/lib/", soname, NULL);
 
 	const char *candidates[] = {
 		cand1[0] ? cand1 : NULL,
 		cand2[0] ? cand2 : NULL,
-		cand3,
-		cand4,
+		cand3[0] ? cand3 : NULL,
+		cand4[0] ? cand4 : NULL,
+		cand5,
+		cand6,
 	};
 
 	for (size_t i = 0; i < sizeof(candidates) / sizeof(candidates[0]); i++) {
@@ -854,18 +815,18 @@ static void fg_write_json_escaped(FILE *f, const char *s)
 	}
 }
 
-double gc573_fg_target_output_hz(const struct gc573_fg_config *cfg,
-				 double source_hz)
+double everlive_fg_target_output_hz(const struct everlive_fg_config *cfg,
+				    double source_hz)
 {
 	double base_hz;
 
-	if (!cfg || cfg->mode == GC573_FG_OFF)
+	if (!cfg || cfg->mode == EVERLIVE_FG_OFF)
 		return 0.0;
 
 	base_hz = (source_hz >= 20.0 && source_hz <= 250.0) ? source_hz : 60.0;
-	if (cfg->mode == GC573_FG_30_TO_60 && base_hz > 45.0)
+	if (cfg->mode == EVERLIVE_FG_30_TO_60 && base_hz > 45.0)
 		base_hz *= 0.5;
-	return base_hz * (double)gc573_fg_clamp_multiplier(cfg->multiplier);
+	return base_hz * (double)everlive_fg_clamp_multiplier(cfg->multiplier);
 }
 
 static void *fg_native_sym(const char *name)
@@ -876,6 +837,8 @@ static void *fg_native_sym(const char *name)
 		char exe_path[PATH_MAX];
 		char exe_dir[PATH_MAX] = "";
 		char cand[PATH_MAX];
+		char cand_gc573[PATH_MAX] = "";
+		char cand_core[PATH_MAX] = "";
 		ssize_t n = readlink("/proc/self/exe", exe_path, sizeof(exe_path) - 1);
 
 		if (n > 0) {
@@ -884,10 +847,16 @@ static void *fg_native_sym(const char *name)
 			if (slash) {
 				*slash = '\0';
 				fg_copy(exe_dir, sizeof(exe_dir), exe_path);
+				fg_path(cand_gc573, sizeof(cand_gc573), exe_dir,
+					"/../opengc573-userd", NULL);
+				fg_path(cand_core, sizeof(cand_core), exe_dir,
+					"/../libeverlive-core", NULL);
 			}
 		}
 		const char *bases[] = {
 			exe_dir[0] ? exe_dir : NULL,
+			cand_gc573[0] ? cand_gc573 : NULL,
+			cand_core[0] ? cand_core : NULL,
 			"/usr/local/lib",
 			"/usr/lib",
 		};
@@ -902,22 +871,22 @@ static void *fg_native_sym(const char *name)
 	return s_handle ? dlsym(s_handle, name) : dlsym(RTLD_DEFAULT, name);
 }
 
-void gc573_fg_update_native_config(const struct gc573_fg_config *cfg)
+void everlive_fg_update_native_config(const struct everlive_fg_config *cfg)
 {
 	if (!cfg || !cfg->native_backend)
 		return;
 	void (*set_cfg)(int, float, int) =
 		(void (*)(int, float, int))fg_native_sym("everlive_fg_native_set_config");
 	if (set_cfg) {
-		int mult = (cfg->mode == GC573_FG_OFF)
+		int mult = (cfg->mode == EVERLIVE_FG_OFF)
 				   ? 1
-				   : gc573_fg_clamp_multiplier(cfg->multiplier);
+				   : everlive_fg_clamp_multiplier(cfg->multiplier);
 		set_cfg(mult, cfg->flow_scale, cfg->perf_mode ? 1 : 0);
 	}
 }
 
-void gc573_fg_update_native_ext(int upscale_mode, float sharpness,
-				int hud_preset, int bypass, int freeze)
+void everlive_fg_update_native_ext(int upscale_mode, float sharpness,
+				   int hud_preset, int bypass, int freeze)
 {
 	void (*set_ext)(int, float, int, int, int) =
 		(void (*)(int, float, int, int, int))fg_native_sym("everlive_fg_native_set_ext");
@@ -925,7 +894,7 @@ void gc573_fg_update_native_ext(int upscale_mode, float sharpness,
 		set_ext(upscale_mode, sharpness, hud_preset, bypass, freeze);
 }
 
-void gc573_fg_update_native_source_hz(double source_hz)
+void everlive_fg_update_native_source_hz(double source_hz)
 {
 	char buf[32];
 
@@ -941,7 +910,7 @@ void gc573_fg_update_native_source_hz(double source_hz)
 		set_hz(source_hz);
 }
 
-void gc573_fg_update_pacer_hz(double target_hz)
+void everlive_fg_update_pacer_hz(double target_hz)
 {
 	char buf[32];
 
@@ -961,22 +930,22 @@ void gc573_fg_update_pacer_hz(double target_hz)
 		set_hz(target_hz);
 }
 
-bool gc573_fg_prepare_pacer(const struct gc573_fg_config *cfg,
-			    double source_hz)
+bool everlive_fg_prepare_pacer(const struct everlive_fg_config *cfg,
+			       double source_hz)
 {
 	char lib_path[PATH_MAX];
 	char layer_dir[PATH_MAX];
 	char json_path[PATH_MAX];
 	char xdg_fallback[PATH_MAX];
 	const char *xdg_cfg = getenv("XDG_CONFIG_HOME");
-	double target_hz = gc573_fg_target_output_hz(cfg, source_hz);
+	double target_hz = everlive_fg_target_output_hz(cfg, source_hz);
 	FILE *f;
 
 	if (cfg && cfg->native_backend) {
-		gc573_fg_update_pacer_hz(0.0);
+		everlive_fg_update_pacer_hz(0.0);
 		return false;
 	}
-	gc573_fg_update_pacer_hz(target_hz);
+	everlive_fg_update_pacer_hz(target_hz);
 	if (target_hz <= 0.0)
 		return false;
 
@@ -1024,22 +993,16 @@ bool gc573_fg_prepare_pacer(const struct gc573_fg_config *cfg,
 /* Phase-locked 2:1 HDMI parity deduplicator                           */
 /* ------------------------------------------------------------------ */
 
-/*
- * Sample one grid cell as the average of a 4x2 luma block: four adjacent YUYV
- * macropixels (8 luma samples) across two rows, clamped inside the frame.
- * Averaging cancels the temporal/spatial dithering the console capture chain
- * adds to otherwise identical HDMI repeats.
- */
-static void fg_cadence_sample(const struct gc573_fg_cadence *cad,
+static void fg_cadence_sample(const struct everlive_fg_cadence *cad,
 			      const uint8_t *yuyv, uint8_t *out)
 {
 	const uint32_t stride = cad->width * 2U;
-	const uint32_t top = cad->height * GC573_FG_GRID_MARGIN_PCT / 100U;
+	const uint32_t top = cad->height * EVERLIVE_FG_GRID_MARGIN_PCT / 100U;
 	const uint32_t active = cad->height - top * 2U;
 
-	for (uint32_t gy = 0; gy < GC573_FG_GRID_H; gy++) {
+	for (uint32_t gy = 0; gy < EVERLIVE_FG_GRID_H; gy++) {
 		uint32_t y = top + (active * (gy * 2U + 1U)) /
-				   (uint32_t)(GC573_FG_GRID_H * 2U);
+				   (uint32_t)(EVERLIVE_FG_GRID_H * 2U);
 		uint32_t y1;
 		const uint8_t *row0;
 		const uint8_t *row1;
@@ -1050,9 +1013,9 @@ static void fg_cadence_sample(const struct gc573_fg_cadence *cad,
 		row0 = yuyv + (size_t)y * stride;
 		row1 = yuyv + (size_t)y1 * stride;
 
-		for (uint32_t gx = 0; gx < GC573_FG_GRID_W; gx++) {
+		for (uint32_t gx = 0; gx < EVERLIVE_FG_GRID_W; gx++) {
 			uint32_t x = (cad->width * (gx * 2U + 1U)) /
-				     (uint32_t)(GC573_FG_GRID_W * 2U);
+				     (uint32_t)(EVERLIVE_FG_GRID_W * 2U);
 			uint32_t sum = 0;
 
 			if (x >= cad->width)
@@ -1068,16 +1031,15 @@ static void fg_cadence_sample(const struct gc573_fg_cadence *cad,
 				sum += row1[px * 2U] + row1[px * 2U + 2U];
 			}
 
-			/* 4 macropixels x 2 luma x 2 rows = 16 samples. */
-			out[gy * GC573_FG_GRID_W + gx] =
+			out[gy * EVERLIVE_FG_GRID_W + gx] =
 				(uint8_t)((sum + 8U) / 16U);
 		}
 	}
 }
 
-static float fg_cadence_measure(const struct gc573_fg_cadence *cad)
+static float fg_cadence_measure(const struct everlive_fg_cadence *cad)
 {
-	const uint32_t cells = (uint32_t)GC573_FG_GRID_W * GC573_FG_GRID_H;
+	const uint32_t cells = (uint32_t)EVERLIVE_FG_GRID_W * EVERLIVE_FG_GRID_H;
 	uint64_t total = 0;
 
 	for (uint32_t i = 0; i < cells; i++) {
@@ -1089,8 +1051,8 @@ static float fg_cadence_measure(const struct gc573_fg_cadence *cad)
 	return (float)total / (float)cells;
 }
 
-void gc573_fg_cadence_init(struct gc573_fg_cadence *cad,
-			   uint32_t width, uint32_t height)
+void everlive_fg_cadence_init(struct everlive_fg_cadence *cad,
+			      uint32_t width, uint32_t height)
 {
 	if (!cad)
 		return;
@@ -1102,13 +1064,13 @@ void gc573_fg_cadence_init(struct gc573_fg_cadence *cad,
 	if (width < 2U || height < 2U)
 		return;
 
-	cad->prev_raw = calloc((size_t)GC573_FG_GRID_W * GC573_FG_GRID_H, 1);
-	cad->scratch = calloc((size_t)GC573_FG_GRID_W * GC573_FG_GRID_H, 1);
+	cad->prev_raw = calloc((size_t)EVERLIVE_FG_GRID_W * EVERLIVE_FG_GRID_H, 1);
+	cad->scratch = calloc((size_t)EVERLIVE_FG_GRID_W * EVERLIVE_FG_GRID_H, 1);
 	if (!cad->prev_raw || !cad->scratch)
-		gc573_fg_cadence_free(cad);
+		everlive_fg_cadence_free(cad);
 }
 
-void gc573_fg_cadence_reset(struct gc573_fg_cadence *cad)
+void everlive_fg_cadence_reset(struct everlive_fg_cadence *cad)
 {
 	if (!cad)
 		return;
@@ -1130,7 +1092,7 @@ void gc573_fg_cadence_reset(struct gc573_fg_cadence *cad)
 	cad->smoothed_dt_us = 0.0;
 }
 
-void gc573_fg_cadence_free(struct gc573_fg_cadence *cad)
+void everlive_fg_cadence_free(struct everlive_fg_cadence *cad)
 {
 	if (!cad)
 		return;
@@ -1140,16 +1102,15 @@ void gc573_fg_cadence_free(struct gc573_fg_cadence *cad)
 	cad->scratch = NULL;
 }
 
-/* Choose the parity that carries the large (new-frame) transitions. */
-static void fg_cadence_relock(struct gc573_fg_cadence *cad)
+static void fg_cadence_relock(struct everlive_fg_cadence *cad)
 {
 	int want;
 
-	if (cad->even_mad_ema > cad->odd_mad_ema * GC573_FG_LOCK_RATIO +
-				       GC573_FG_LOCK_BIAS)
+	if (cad->even_mad_ema > cad->odd_mad_ema * EVERLIVE_FG_LOCK_RATIO +
+				       EVERLIVE_FG_LOCK_BIAS)
 		want = 0;
-	else if (cad->odd_mad_ema > cad->even_mad_ema * GC573_FG_LOCK_RATIO +
-					 GC573_FG_LOCK_BIAS)
+	else if (cad->odd_mad_ema > cad->even_mad_ema * EVERLIVE_FG_LOCK_RATIO +
+					 EVERLIVE_FG_LOCK_BIAS)
 		want = 1;
 	else
 		return;
@@ -1161,40 +1122,33 @@ static void fg_cadence_relock(struct gc573_fg_cadence *cad)
 	cad->locked = true;
 }
 
-int gc573_fg_cadence_classify(struct gc573_fg_cadence *cad,
-			      const uint8_t *yuyv, uint64_t now_us)
+int everlive_fg_cadence_classify(struct everlive_fg_cadence *cad,
+				 const uint8_t *yuyv, uint64_t now_us)
 {
 	uint32_t parity;
 	float mad;
 
 	if (!cad || !yuyv || !cad->scratch || !cad->prev_raw)
-		return GC573_FG_DUPLICATE;
+		return EVERLIVE_FG_DUPLICATE;
 
 	fg_cadence_sample(cad, yuyv, cad->scratch);
 
 	if (!cad->have_prev) {
-		/* Seed: the very first raw frame is always a new frame. */
 		memcpy(cad->prev_raw, cad->scratch,
-		       (size_t)GC573_FG_GRID_W * GC573_FG_GRID_H);
+		       (size_t)EVERLIVE_FG_GRID_W * EVERLIVE_FG_GRID_H);
 		cad->have_prev = true;
 		cad->raw_frames = 1;
 		cad->active_parity = 0;
 		cad->locked = false;
 		cad->last_unique_us = now_us;
 		cad->unique_frames++;
-		return GC573_FG_UNIQUE;
+		return EVERLIVE_FG_UNIQUE;
 	}
 
 	parity = cad->raw_frames & 1U;
 	mad = fg_cadence_measure(cad);
 	cad->last_mad = mad;
 
-	/*
-	 * In true 60p, adjacent transitions have comparable motion:
-	 * max_m < min_m * 2.5f + 0.6f.
-	 * In 30-in-60 (A, A, B, B), one transition is high motion and the other is
-	 * a duplicate frame with noise/water (ratio max/min >> 3.0).
-	 */
 	{
 		float min_m = fminf(mad, cad->prev_raw_mad);
 		float max_m = fmaxf(mad, cad->prev_raw_mad);
@@ -1205,21 +1159,14 @@ int gc573_fg_cadence_classify(struct gc573_fg_cadence *cad,
 			cad->consecutive_60p = 0;
 	}
 
-	/*
-	 * Instantaneous phase slip (A, A, A, B, B): a frame that arrives on the
-	 * expected-duplicate parity but is clearly more different than the
-	 * previous transition means the console dropped/reordered a frame.
-	 * Flip immediately so B is never delayed or lost.
-	 */
 	if ((int)parity != cad->active_parity &&
-	    mad > cad->prev_raw_mad * GC573_FG_SLIP_MAD_FACTOR &&
-	    mad > GC573_FG_SLIP_MAD_MIN) {
+	    mad > cad->prev_raw_mad * EVERLIVE_FG_SLIP_MAD_FACTOR &&
+	    mad > EVERLIVE_FG_SLIP_MAD_MIN) {
 		float tmp = cad->even_mad_ema;
 
 		cad->active_parity = (int)parity;
 		cad->parity_flips++;
 
-		/* The two EMAs are off by one phase: swap and nudge the new one. */
 		cad->even_mad_ema = cad->odd_mad_ema;
 		cad->odd_mad_ema = tmp;
 		if (parity == 0 && cad->even_mad_ema < mad * 0.5f)
@@ -1228,13 +1175,12 @@ int gc573_fg_cadence_classify(struct gc573_fg_cadence *cad,
 			cad->odd_mad_ema = mad * 0.5f;
 	}
 
-	/* Per-parity motion EMA. */
 	if (parity == 0)
-		cad->even_mad_ema = cad->even_mad_ema * (1.0f - GC573_FG_MAD_EMA_ALPHA) +
-				    mad * GC573_FG_MAD_EMA_ALPHA;
+		cad->even_mad_ema = cad->even_mad_ema * (1.0f - EVERLIVE_FG_MAD_EMA_ALPHA) +
+				    mad * EVERLIVE_FG_MAD_EMA_ALPHA;
 	else
-		cad->odd_mad_ema = cad->odd_mad_ema * (1.0f - GC573_FG_MAD_EMA_ALPHA) +
-				   mad * GC573_FG_MAD_EMA_ALPHA;
+		cad->odd_mad_ema = cad->odd_mad_ema * (1.0f - EVERLIVE_FG_MAD_EMA_ALPHA) +
+				   mad * EVERLIVE_FG_MAD_EMA_ALPHA;
 
 	fg_cadence_relock(cad);
 
@@ -1253,17 +1199,13 @@ int gc573_fg_cadence_classify(struct gc573_fg_cadence *cad,
 		}
 	}
 
-	/*
-	 * Emit strictly on the locked parity - also when the scene is frozen
-	 * (both EMAs ~0), which keeps the 2:1 heartbeat at a steady 30.00 Hz.
-	 */
 	if ((int)parity != cad->active_parity) {
 		cad->duplicates++;
 		cad->raw_frames++;
 		cad->prev_raw_mad = mad;
 		memcpy(cad->prev_raw, cad->scratch,
-		       (size_t)GC573_FG_GRID_W * GC573_FG_GRID_H);
-		return GC573_FG_DUPLICATE;
+		       (size_t)EVERLIVE_FG_GRID_W * EVERLIVE_FG_GRID_H);
+		return EVERLIVE_FG_DUPLICATE;
 	}
 
 	if (cad->last_unique_us && now_us > cad->last_unique_us) {
@@ -1289,11 +1231,11 @@ int gc573_fg_cadence_classify(struct gc573_fg_cadence *cad,
 	cad->raw_frames++;
 	cad->prev_raw_mad = mad;
 	memcpy(cad->prev_raw, cad->scratch,
-	       (size_t)GC573_FG_GRID_W * GC573_FG_GRID_H);
-	return GC573_FG_UNIQUE;
+	       (size_t)EVERLIVE_FG_GRID_W * EVERLIVE_FG_GRID_H);
+	return EVERLIVE_FG_UNIQUE;
 }
 
-double gc573_fg_cadence_unique_fps(const struct gc573_fg_cadence *cad)
+double everlive_fg_cadence_unique_fps(const struct everlive_fg_cadence *cad)
 {
 	if (!cad || cad->smoothed_dt_us <= 0.0)
 		return 0.0;
@@ -1304,14 +1246,13 @@ double gc573_fg_cadence_unique_fps(const struct gc573_fg_cadence *cad)
 /* Capture ring                                                        */
 /* ------------------------------------------------------------------ */
 
-struct gc573_framegen {
+struct everlive_framegen {
 	pthread_mutex_t lock;
 	bool lock_ready;
-	/* Signalled by the DMA thread when an accepted frame is queued. */
 	pthread_cond_t ready_cond;
 	bool cond_ready;
 
-	struct gc573_fg_config cfg;
+	struct everlive_fg_config cfg;
 	uint32_t width;
 	uint32_t height;
 	size_t slot_bytes;
@@ -1324,18 +1265,17 @@ struct gc573_framegen {
 	unsigned int tail;
 	unsigned int count;
 	int taken_slot;
-	/* Wait() predicate: a queued frame exists and none is being presented. */
 	bool has_unread;
 	bool in_flight;
 
-	struct gc573_fg_cadence cadence;
+	struct everlive_fg_cadence cadence;
 	unsigned int source_hz_x100;
 	bool source_fast;
 	uint64_t prev_raw_ts;
 
-	struct gc573_fg_probe probe;
+	struct everlive_fg_probe probe;
 	bool vulkan_active;
-	gc573_fg_frame_filter filter;
+	everlive_fg_frame_filter filter;
 	void *filter_opaque;
 
 	uint32_t input_dropped;
@@ -1349,26 +1289,25 @@ struct gc573_framegen {
 	double raw_fps;
 };
 
-static bool fg_source_is_fast(struct gc573_framegen *fg, uint64_t now)
+static bool fg_source_is_fast(struct everlive_framegen *fg, uint64_t now)
 {
 	bool fast;
 
 	if (fg->source_hz_x100) {
-		fast = (fg->source_hz_x100 > GC573_FG_DEDUP_MIN_HZ_X100 &&
-			fg->source_hz_x100 <= GC573_FG_DEDUP_MAX_HZ_X100);
+		fast = (fg->source_hz_x100 > EVERLIVE_FG_DEDUP_MIN_HZ_X100 &&
+			fg->source_hz_x100 <= EVERLIVE_FG_DEDUP_MAX_HZ_X100);
 	} else if (fg->prev_raw_ts && now > fg->prev_raw_ts) {
 		uint64_t dt = now - fg->prev_raw_ts;
-		/* Between 11 ms (90 Hz) and 24 ms (41 Hz) */
 		fast = (dt >= 11000ULL && dt < 24000ULL);
 	} else {
-		fast = true;	/* unknown: assume a 60 Hz container */
+		fast = true;
 	}
 
 	fg->prev_raw_ts = now;
 	return fast;
 }
 
-static void fg_slot_free_all_locked(struct gc573_framegen *fg)
+static void fg_slot_free_all_locked(struct everlive_framegen *fg)
 {
 	for (unsigned int i = 0; i < FG_INPUT_SLOTS; i++) {
 		free(fg->slots[i]);
@@ -1385,15 +1324,16 @@ static void fg_slot_free_all_locked(struct gc573_framegen *fg)
 	fg->in_flight = false;
 }
 
-struct gc573_framegen *gc573_framegen_create(const struct gc573_fg_config *cfg)
+struct everlive_framegen *
+everlive_framegen_create(const struct everlive_fg_config *cfg)
 {
-	struct gc573_framegen *fg;
+	struct everlive_framegen *fg;
 
 	fg = calloc(1, sizeof(*fg));
 	if (!fg)
 		return NULL;
 
-	fg->cfg.mode = GC573_FG_OFF;
+	fg->cfg.mode = EVERLIVE_FG_OFF;
 	fg->cfg.multiplier = 2;
 	fg->cfg.flow_scale = 1.0f;
 	fg->cfg.perf_mode = false;
@@ -1401,11 +1341,11 @@ struct gc573_framegen *gc573_framegen_create(const struct gc573_fg_config *cfg)
 	if (cfg) {
 		int mode = cfg->mode;
 
-		if (mode < GC573_FG_OFF || mode > GC573_FG_30_TO_60)
-			mode = GC573_FG_OFF;
+		if (mode < EVERLIVE_FG_OFF || mode > EVERLIVE_FG_30_TO_60)
+			mode = EVERLIVE_FG_OFF;
 		fg->cfg = *cfg;
 		fg->cfg.mode = mode;
-		fg->cfg.multiplier = gc573_fg_clamp_multiplier(cfg->multiplier);
+		fg->cfg.multiplier = everlive_fg_clamp_multiplier(cfg->multiplier);
 		if (fg->cfg.flow_scale < 0.5f)
 			fg->cfg.flow_scale = 0.5f;
 		if (fg->cfg.flow_scale > 1.0f)
@@ -1423,7 +1363,6 @@ struct gc573_framegen *gc573_framegen_create(const struct gc573_fg_config *cfg)
 		int err = pthread_condattr_init(&attr);
 
 		if (err == 0) {
-			/* SDL_Delay-free wakeups need a monotonic timed wait. */
 			(void)pthread_condattr_setclock(&attr, CLOCK_MONOTONIC);
 			err = pthread_cond_init(&fg->ready_cond, &attr);
 			pthread_condattr_destroy(&attr);
@@ -1441,7 +1380,7 @@ struct gc573_framegen *gc573_framegen_create(const struct gc573_fg_config *cfg)
 	return fg;
 }
 
-void gc573_framegen_destroy(struct gc573_framegen *fg)
+void everlive_framegen_destroy(struct everlive_framegen *fg)
 {
 	if (!fg)
 		return;
@@ -1449,7 +1388,7 @@ void gc573_framegen_destroy(struct gc573_framegen *fg)
 	if (fg->lock_ready)
 		pthread_mutex_lock(&fg->lock);
 	fg_slot_free_all_locked(fg);
-	gc573_fg_cadence_free(&fg->cadence);
+	everlive_fg_cadence_free(&fg->cadence);
 	if (fg->lock_ready)
 		pthread_mutex_unlock(&fg->lock);
 
@@ -1464,19 +1403,19 @@ void gc573_framegen_destroy(struct gc573_framegen *fg)
 	free(fg);
 }
 
-void gc573_framegen_set_config(struct gc573_framegen *fg,
-			       const struct gc573_fg_config *cfg)
+void everlive_framegen_set_config(struct everlive_framegen *fg,
+				  const struct everlive_fg_config *cfg)
 {
-	struct gc573_fg_config next;
+	struct everlive_fg_config next;
 	int previous_mode;
 
 	if (!fg || !cfg)
 		return;
 
 	next = *cfg;
-	if (next.mode < GC573_FG_OFF || next.mode > GC573_FG_30_TO_60)
-		next.mode = GC573_FG_OFF;
-	next.multiplier = gc573_fg_clamp_multiplier(next.multiplier);
+	if (next.mode < EVERLIVE_FG_OFF || next.mode > EVERLIVE_FG_30_TO_60)
+		next.mode = EVERLIVE_FG_OFF;
+	next.multiplier = everlive_fg_clamp_multiplier(next.multiplier);
 	if (next.flow_scale < 0.5f)
 		next.flow_scale = 0.5f;
 	if (next.flow_scale > 1.0f)
@@ -1495,23 +1434,24 @@ void gc573_framegen_set_config(struct gc573_framegen *fg,
 		fg->taken_slot = -1;
 		fg->has_unread = false;
 		fg->in_flight = false;
-		gc573_fg_cadence_reset(&fg->cadence);
+		everlive_fg_cadence_reset(&fg->cadence);
 		fg->source_fast = true;
 		fg->prev_raw_ts = 0;
 		pthread_mutex_unlock(&fg->lock);
 	}
 }
 
-void gc573_framegen_get_config(const struct gc573_framegen *fg,
-			       struct gc573_fg_config *cfg)
+void everlive_framegen_get_config(const struct everlive_framegen *fg,
+				  struct everlive_fg_config *cfg)
 {
 	if (!fg || !cfg)
 		return;
 	*cfg = fg->cfg;
 }
 
-void gc573_framegen_set_frame_filter(struct gc573_framegen *fg,
-				     gc573_fg_frame_filter fn, void *opaque)
+void everlive_framegen_set_frame_filter(struct everlive_framegen *fg,
+					everlive_fg_frame_filter fn,
+					void *opaque)
 {
 	if (!fg)
 		return;
@@ -1519,8 +1459,8 @@ void gc573_framegen_set_frame_filter(struct gc573_framegen *fg,
 	fg->filter_opaque = opaque;
 }
 
-void gc573_framegen_set_source_hz(struct gc573_framegen *fg,
-				  unsigned int hz_x100)
+void everlive_framegen_set_source_hz(struct everlive_framegen *fg,
+				     unsigned int hz_x100)
 {
 	if (!fg)
 		return;
@@ -1529,8 +1469,8 @@ void gc573_framegen_set_source_hz(struct gc573_framegen *fg,
 	pthread_mutex_unlock(&fg->lock);
 }
 
-void gc573_framegen_set_probe(struct gc573_framegen *fg,
-			      const struct gc573_fg_probe *probe)
+void everlive_framegen_set_probe(struct everlive_framegen *fg,
+				 const struct everlive_fg_probe *probe)
 {
 	if (!fg || !probe)
 		return;
@@ -1539,7 +1479,8 @@ void gc573_framegen_set_probe(struct gc573_framegen *fg,
 	pthread_mutex_unlock(&fg->lock);
 }
 
-void gc573_framegen_set_vulkan_active(struct gc573_framegen *fg, bool active)
+void everlive_framegen_set_vulkan_active(struct everlive_framegen *fg,
+					 bool active)
 {
 	if (!fg)
 		return;
@@ -1548,8 +1489,8 @@ void gc573_framegen_set_vulkan_active(struct gc573_framegen *fg, bool active)
 	pthread_mutex_unlock(&fg->lock);
 }
 
-int gc573_framegen_resize(struct gc573_framegen *fg,
-			  uint32_t width, uint32_t height)
+int everlive_framegen_resize(struct everlive_framegen *fg,
+			     uint32_t width, uint32_t height)
 {
 	size_t bytes;
 
@@ -1589,8 +1530,8 @@ int gc573_framegen_resize(struct gc573_framegen *fg,
 	fg->count = 0;
 	fg->input_dropped = 0;
 
-	gc573_fg_cadence_free(&fg->cadence);
-	gc573_fg_cadence_init(&fg->cadence, width, height);
+	everlive_fg_cadence_free(&fg->cadence);
+	everlive_fg_cadence_init(&fg->cadence, width, height);
 	fg->source_fast = true;
 	fg->prev_raw_ts = 0;
 
@@ -1598,8 +1539,8 @@ int gc573_framegen_resize(struct gc573_framegen *fg,
 	return 0;
 }
 
-void gc573_framegen_input(struct gc573_framegen *fg, const uint8_t *yuyv,
-			  uint64_t frame_us)
+void everlive_framegen_input(struct everlive_framegen *fg, const uint8_t *yuyv,
+			     uint64_t frame_us)
 {
 	uint64_t now;
 	unsigned int slot;
@@ -1630,13 +1571,13 @@ void gc573_framegen_input(struct gc573_framegen *fg, const uint8_t *yuyv,
 	fg->source_fast = fg_source_is_fast(fg, now);
 
 	if (fg->source_fast &&
-	    (fg->cfg.mode == GC573_FG_30_TO_60 ||
-	     fg->cfg.mode == GC573_FG_60_TO_120)) {
-		int cls = gc573_fg_cadence_classify(&fg->cadence, yuyv, now);
+	    (fg->cfg.mode == EVERLIVE_FG_30_TO_60 ||
+	     fg->cfg.mode == EVERLIVE_FG_60_TO_120)) {
+		int cls = everlive_fg_cadence_classify(&fg->cadence, yuyv, now);
 
-		if (fg->cfg.mode == GC573_FG_30_TO_60 ||
+		if (fg->cfg.mode == EVERLIVE_FG_30_TO_60 ||
 		    fg->cadence.auto_locked)
-			accept = (cls == GC573_FG_UNIQUE);
+			accept = (cls == EVERLIVE_FG_UNIQUE);
 	}
 
 	if (!accept) {
@@ -1649,7 +1590,6 @@ void gc573_framegen_input(struct gc573_framegen *fg, const uint8_t *yuyv,
 			break;
 	}
 	if (slot == FG_INPUT_SLOTS) {
-		/* Ring full: drop the oldest queued frame. */
 		unsigned int old = fg->queue[fg->tail];
 
 		fg->slot_used[old] = false;
@@ -1671,14 +1611,14 @@ void gc573_framegen_input(struct gc573_framegen *fg, const uint8_t *yuyv,
 	fg->count++;
 	fg->has_unread = true;
 
-	/* Wake the render thread immediately (PCIe MSI completion is ~now). */
 	if (fg->cond_ready)
 		pthread_cond_signal(&fg->ready_cond);
 
 	pthread_mutex_unlock(&fg->lock);
 }
 
-bool gc573_framegen_take(struct gc573_framegen *fg, const uint8_t **pixels)
+bool everlive_framegen_take(struct everlive_framegen *fg,
+			    const uint8_t **pixels)
 {
 	uint64_t now;
 	unsigned int slot;
@@ -1693,11 +1633,6 @@ bool gc573_framegen_take(struct gc573_framegen *fg, const uint8_t **pixels)
 		return false;
 	}
 
-	/*
-	 * When the presentation loop runs at full speed, count stays 0 or 1.
-	 * If presentation slows down, coalesce immediately to the newest frame
-	 * so stale frames do not accumulate latency.
-	 */
 	while (fg->count > 1U) {
 		unsigned int old = fg->queue[fg->tail];
 
@@ -1715,7 +1650,6 @@ bool gc573_framegen_take(struct gc573_framegen *fg, const uint8_t **pixels)
 	fg->has_unread = false;
 	*pixels = fg->slots[slot];
 
-	/* This take will be exactly one SDL_RenderPresent. */
 	now = fg_now_us();
 	fg->present_win_count++;
 	if (!fg->present_win_start)
@@ -1731,7 +1665,7 @@ bool gc573_framegen_take(struct gc573_framegen *fg, const uint8_t **pixels)
 	return true;
 }
 
-void gc573_framegen_release(struct gc573_framegen *fg)
+void everlive_framegen_release(struct everlive_framegen *fg)
 {
 	if (!fg || !fg->lock_ready)
 		return;
@@ -1749,7 +1683,7 @@ void gc573_framegen_release(struct gc573_framegen *fg)
 	pthread_mutex_unlock(&fg->lock);
 }
 
-bool gc573_framegen_has_unread(struct gc573_framegen *fg)
+bool everlive_framegen_has_unread(struct everlive_framegen *fg)
 {
 	bool unread;
 
@@ -1762,7 +1696,8 @@ bool gc573_framegen_has_unread(struct gc573_framegen *fg)
 	return unread;
 }
 
-bool gc573_framegen_wait(struct gc573_framegen *fg, unsigned int timeout_us)
+bool everlive_framegen_wait(struct everlive_framegen *fg,
+			    unsigned int timeout_us)
 {
 	struct timespec deadline;
 	uint64_t deadline_us;
@@ -1790,7 +1725,6 @@ bool gc573_framegen_wait(struct gc573_framegen *fg, unsigned int timeout_us)
 
 		if (err == ETIMEDOUT)
 			break;
-		/* rc == 0 (or EINTR): re-check the predicate. */
 	}
 
 	ready = fg->has_unread && !fg->in_flight;
@@ -1798,8 +1732,8 @@ bool gc573_framegen_wait(struct gc573_framegen *fg, unsigned int timeout_us)
 	return ready;
 }
 
-void gc573_framegen_get_stats(struct gc573_framegen *fg,
-			      struct gc573_fg_stats *out)
+void everlive_framegen_get_stats(struct everlive_framegen *fg,
+				 struct everlive_fg_stats *out)
 {
 	if (!out)
 		return;
@@ -1810,32 +1744,27 @@ void gc573_framegen_get_stats(struct gc573_framegen *fg,
 	pthread_mutex_lock(&fg->lock);
 
 	out->mode = fg->cfg.mode;
-	out->multiplier = gc573_fg_clamp_multiplier(fg->cfg.multiplier);
+	out->multiplier = everlive_fg_clamp_multiplier(fg->cfg.multiplier);
 	out->native_backend = fg->cfg.native_backend;
 	out->layer_found = fg->probe.layer_found;
 	out->dll_found = fg->probe.dll_found;
 	snprintf(out->dll_path, sizeof(out->dll_path), "%s", fg->probe.dll_path);
 	out->vulkan_active = fg->vulkan_active;
 	out->deduplicator_active = fg->source_fast &&
-				   (fg->cfg.mode == GC573_FG_30_TO_60 ||
+				   (fg->cfg.mode == EVERLIVE_FG_30_TO_60 ||
 				    fg->cadence.auto_locked);
 	out->flow_scale = fg->cfg.flow_scale;
 	out->perf_mode = fg->cfg.perf_mode;
 	out->low_latency = fg->cfg.low_latency;
 	out->present_fps = fg->present_fps;
 	out->raw_fps = fg->raw_fps;
-	out->unique_fps = gc573_fg_cadence_unique_fps(&fg->cadence);
+	out->unique_fps = everlive_fg_cadence_unique_fps(&fg->cadence);
 	out->unique_frames = fg->cadence.unique_frames;
 	out->duplicates = fg->cadence.duplicates;
 	out->parity_flips = fg->cadence.parity_flips;
 	out->input_dropped = fg->input_dropped;
 	out->queued = fg->count;
 
-	/*
-	 * lsfg-vk only doubles presents it actually intercepts.  Claim 2x only when
-	 * the layer, the DLL and the live Vulkan renderer are all present;
-	 * otherwise report the raw present rate so the UI can warn instead of lie.
-	 */
 	if (fg->probe.layer_found && (fg->probe.dll_found || fg->cfg.native_backend) &&
 	    fg->vulkan_active)
 		out->output_fps = fg->present_fps * (double)out->multiplier;

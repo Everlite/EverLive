@@ -266,6 +266,9 @@ DEFAULT_SETTINGS = {
     "fg_perf_mode": False,
     "fg_low_latency": True,
     "uvc_framegen": False,
+    "uvc_fg_backend": "native",
+    "uvc_fg_multiplier": 2,
+    "uvc_fg_dedup": True,
     "uvc_fullscreen_stats": True,
     "minimize_to_tray": True,
     "duo_input": 0,
@@ -350,6 +353,16 @@ def load_settings() -> dict:
         settings["fg_perf_mode"] = False
     if not isinstance(settings.get("fg_low_latency"), bool):
         settings["fg_low_latency"] = True
+    if str(settings.get("uvc_fg_backend", "native")).lower() not in ("native", "lsfg"):
+        settings["uvc_fg_backend"] = "native"
+    else:
+        settings["uvc_fg_backend"] = str(settings.get("uvc_fg_backend", "native")).lower()
+    try:
+        settings["uvc_fg_multiplier"] = max(2, min(4, int(settings.get("uvc_fg_multiplier", 2))))
+    except (TypeError, ValueError):
+        settings["uvc_fg_multiplier"] = 2
+    if not isinstance(settings.get("uvc_fg_dedup"), bool):
+        settings["uvc_fg_dedup"] = True
     # The OpenGL shader pipeline (HUD protection, CAS) no longer exists.
     for stale in ("framegen_hud_protect", "cas_enabled", "cas_strength"):
         settings.pop(stale, None)
@@ -476,7 +489,7 @@ def _lsfg_dll_from_libraryfolders(path: str) -> Tuple[str, bool]:
 def probe_lsfg_vk() -> Dict[str, object]:
     """Locate the lsfg-vk Vulkan layer and lsfg-vk.dll without running tools.
 
-    Mirrors ``gc573_fg_probe_system()`` in ``gc573_user_framegen.c`` so the Hub
+    Mirrors ``everlive_fg_probe_system()`` in ``everlive_framegen.c`` so the Hub
     can show readiness before a stream is even started, and after the user
     installs the layer or enables the Steam beta while the Hub stays open.
     """
@@ -541,6 +554,77 @@ def probe_lsfg_vk() -> Dict[str, object]:
         "layer_dir": layer_dir,
         "dll_path": dll_path,
     }
+
+
+def probe_native_fg() -> Dict[str, object]:
+    """Locate EverLive's built-in Vulkan compute framegen layer library."""
+    tools_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    candidates = (
+        os.path.join(tools_dir, "opengc573-userd", "libeverlive-fg-native.so"),
+        os.path.join(tools_dir, "libeverlive-core", "libeverlive-fg-native.so"),
+        "/usr/local/lib/libeverlive-fg-native.so",
+        "/usr/lib/libeverlive-fg-native.so",
+    )
+    for cand in candidates:
+        if os.path.isfile(cand) and os.access(cand, os.R_OK):
+            return {"ready": True, "lib_path": os.path.realpath(cand)}
+    return {"ready": False, "lib_path": ""}
+
+
+def _env_append_token(env: Dict[str, str], name: str, token: str) -> None:
+    if not token:
+        return
+    cur = env.get(name, "")
+    parts = [p for p in cur.split(":") if p]
+    if token not in parts:
+        parts.append(token)
+    env[name] = ":".join(parts)
+
+
+def prepare_native_fg_env(
+    env: Dict[str, str],
+    *,
+    lib_path: str,
+    multiplier: int = 2,
+    flow_scale: float = 1.0,
+    perf_mode: bool = False,
+    hud_preset: str = "auto",
+) -> str:
+    """Write the native FG Vulkan layer manifest and populate ``env``."""
+    home = os.path.expanduser("~")
+    xdg_cfg = env.get("XDG_CONFIG_HOME") or os.path.join(home, ".config")
+    layer_dir = os.path.join(xdg_cfg, "everlive", "vk_layers")
+    os.makedirs(layer_dir, exist_ok=True)
+    json_path = os.path.join(layer_dir, "VkLayer_EVERLIVE_fg_native.json")
+    manifest = {
+        "file_format_version": "1.1.0",
+        "layer": {
+            "name": "VK_LAYER_EVERLIVE_fg_native",
+            "description": "EverLive Native Vulkan Compute Frame Generation",
+            "implementation_version": "1",
+            "library_path": lib_path,
+            "type": "GLOBAL",
+            "api_version": "1.1.0",
+        },
+    }
+    with open(json_path, "w", encoding="utf-8") as fh:
+        json.dump(manifest, fh, indent=2)
+        fh.write("\n")
+
+    mult = max(2, min(4, int(multiplier)))
+    scale = max(0.5, min(1.0, float(flow_scale)))
+    hud_map = {"auto": "0", "crosshair": "1", "subtitles": "2", "corners": "3", "all": "4"}
+
+    env.pop("DISABLE_EVERLIVE_FG_NATIVE", None)
+    env["DISABLE_LSFGVK"] = "1"
+    env["EVERLIVE_FG_NATIVE"] = "1"
+    env["EVERLIVE_FG_NATIVE_MULT"] = str(mult)
+    env["EVERLIVE_FG_NATIVE_FLOW_SCALE"] = f"{scale:.2f}"
+    env["EVERLIVE_FG_NATIVE_PERF"] = "1" if perf_mode else "0"
+    env["EVERLIVE_FG_HUD_PRESET"] = hud_map.get(str(hud_preset).lower(), "0")
+    _env_append_token(env, "VK_ADD_LAYER_PATH", layer_dir)
+    _env_append_token(env, "VK_INSTANCE_LAYERS", "VK_LAYER_EVERLIVE_fg_native")
+    return layer_dir
 
 
 def _read_uvc_frame_differences(fd, differences):

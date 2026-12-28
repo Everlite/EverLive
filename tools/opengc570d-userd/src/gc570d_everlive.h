@@ -15,6 +15,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "everlive_framegen.h"
+
 struct gc570d_dev;
 struct everlive_framestore;
 
@@ -34,6 +36,7 @@ struct gc570d_everlive_options {
 	const char *osd_pos;      /* top|bottom */
 	const char *v4l2[2];      /* optional /dev/video10 and /dev/video11 */
 	const char *title;
+	struct everlive_fg_config fg;
 };
 
 int gc570d_everlive_start(struct everlive_framestore *framestore,
@@ -52,6 +55,10 @@ void gc570d_everlive_set_aspect(const char *aspect);
 void gc570d_everlive_set_scale(const char *scale);
 void gc570d_everlive_set_volume(int volume_pct);
 void gc570d_everlive_set_mute(bool muted);
+void gc570d_everlive_set_framegen(int mode, int multiplier, int backend_native,
+				  float flow_scale, int perf_mode,
+				  int low_latency);
+void gc570d_everlive_get_framegen_stats(struct everlive_fg_stats *out);
 void gc570d_everlive_push_audio(int port, const uint8_t *pcm, size_t bytes);
 
 /*

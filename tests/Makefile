@@ -255,8 +255,8 @@ PACER_LIB := $(GC573_DIR)/libeverlive-vk-pacer.so
 $(PACER_LIB): FORCE
 	$(MAKE) -C $(GC573_DIR) libeverlive-vk-pacer.so
 
-test_framegen: test_framegen.c $(GC573_DIR)/src/gc573_user_framegen.c $(PACER_LIB)
-	$(CC) $(CFLAGS) $(INCLUDES) -o $@ test_framegen.c $(GC573_DIR)/src/gc573_user_framegen.c -pthread -lm -ldl
+test_framegen: test_framegen.c $(CORE_LIB) $(PACER_LIB)
+	$(CC) $(CFLAGS) $(INCLUDES) -o $@ test_framegen.c $(CORE_LIB) -pthread -lm -ldl
 
 # --- VFIO lifecycle ------------------------------------------------------
 test_vfio: test_vfio_teardown.c $(CORE_LIB)

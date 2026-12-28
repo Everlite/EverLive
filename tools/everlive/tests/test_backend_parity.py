@@ -162,6 +162,26 @@ class BackendParityTests(unittest.TestCase):
                     )
                     self.assertIsNotNone(VERSION_RE.match(res.stdout.strip()))
 
+    def test_gc570d_accepts_framegen_cli_flags(self) -> None:
+        exe = self._require_engine_binary(ENGINES["gc570d"])
+        res = self._run_engine(
+            exe,
+            [
+                "--framegen",
+                "2x",
+                "--fg-mult=3",
+                "--fg-backend=native",
+                "--fg-dedup",
+                "--fg-flow-scale=0.75",
+                "--fg-perf",
+                "--fg-low-latency",
+                "--version",
+            ],
+        )
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertEqual(res.stderr.strip(), "")
+        self.assertIsNotNone(VERSION_RE.match(res.stdout.strip()))
+
     def test_architecture_parity_table_documents_defaults(self) -> None:
         text = ARCHITECTURE_MD.read_text(encoding="utf-8")
         section_marker = "## Backend Defaults & Parity"

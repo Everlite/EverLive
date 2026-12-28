@@ -1382,17 +1382,81 @@ class UiStageMixin:
         lay_video.addWidget(card_fg)
         if self.uvc_mode:
             usb_fg, grid_usb_fg = _section("FRAME GENERATION", "#F287A7")
-            self.chk_uvc_framegen = QCheckBox("30 → 60 FPS (LSFG-VK · Experimental)")
+            self.chk_uvc_framegen = QCheckBox("Frame Generation (Vulkan · Experimental)")
             self.chk_uvc_framegen.setChecked(self.saved_cfg.get("uvc_framegen") is True)
             self.chk_uvc_framegen.setToolTip(
-                "For 30 FPS console games in a 60 Hz HDMI signal. "
-                "Use Cinema Fullscreen on a 4K display for 4K output."
+                "Enable Vulkan frame generation for USB UVC playback (EverLive Native or LSFG-VK)."
             )
             self.chk_uvc_framegen.toggled.connect(self.on_uvc_framegen_toggled)
-            grid_usb_fg.addWidget(_toggle(self.chk_uvc_framegen), 0, 0)
+            grid_usb_fg.addWidget(_toggle(self.chk_uvc_framegen), 0, 0, 1, 2)
+
+            self.combo_uvc_fg_backend = _shrinkable(QComboBox())
+            self.combo_uvc_fg_backend.addItem("EverLive Native (Vulkan Compute)", "native")
+            self.combo_uvc_fg_backend.addItem("LSFG-VK (External)", "lsfg")
+            uvc_be = str(self.saved_cfg.get("uvc_fg_backend", "native")).lower()
+            uvc_be_idx = self.combo_uvc_fg_backend.findData(uvc_be)
+            if uvc_be_idx >= 0:
+                self.combo_uvc_fg_backend.setCurrentIndex(uvc_be_idx)
+            self.combo_uvc_fg_backend.currentIndexChanged.connect(self.on_uvc_fg_backend_changed)
+
+            self.lbl_uvc_fg_ready = QLabel("")
+            uvc_be_row = QWidget()
+            uvc_be_lay = QHBoxLayout(uvc_be_row)
+            uvc_be_lay.setContentsMargins(0, 0, 0, 0)
+            uvc_be_lay.setSpacing(8)
+            uvc_be_lay.addWidget(self.combo_uvc_fg_backend, 1)
+            uvc_be_lay.addWidget(self.lbl_uvc_fg_ready, 0, Qt.AlignVCenter)
+            grid_usb_fg.addWidget(
+                _stacked_field("Backend", uvc_be_row),
+                1,
+                0,
+                1,
+                2,
+            )
+
+            self.combo_uvc_fg_mult = _shrinkable(QComboBox())
+            for mult_val in (2, 3, 4):
+                self.combo_uvc_fg_mult.addItem(f"{mult_val}×", mult_val)
+            uvc_mult_idx = self.combo_uvc_fg_mult.findData(
+                int(self.saved_cfg.get("uvc_fg_multiplier", 2))
+            )
+            if uvc_mult_idx >= 0:
+                self.combo_uvc_fg_mult.setCurrentIndex(uvc_mult_idx)
+            self.combo_uvc_fg_mult.currentIndexChanged.connect(self.on_uvc_fg_mult_changed)
+            grid_usb_fg.addWidget(
+                _stacked_field("Multiplier", self.combo_uvc_fg_mult),
+                2,
+                0,
+            )
+
+            self.chk_uvc_fg_dedup = QCheckBox("30 FPS Dedup")
+            self.chk_uvc_fg_dedup.setChecked(self.saved_cfg.get("uvc_fg_dedup", True) is not False)
+            self.chk_uvc_fg_dedup.setToolTip(
+                "Drop repeated frames in 30-in-60 console feeds before frame generation. "
+                "Disable for native 60 FPS sources (60 → 120/180)."
+            )
+            self.chk_uvc_fg_dedup.toggled.connect(self.on_uvc_fg_dedup_toggled)
+            grid_usb_fg.addWidget(_toggle(self.chk_uvc_fg_dedup), 2, 1)
+
+            self.combo_uvc_fg_hud = _shrinkable(QComboBox())
+            for text, key in HUD_PROTECT_OPTIONS:
+                self.combo_uvc_fg_hud.addItem(text, key)
+            uvc_hud_idx = self.combo_uvc_fg_hud.findData(
+                self.saved_cfg.get("fg_hud_preset", "auto")
+            )
+            if uvc_hud_idx >= 0:
+                self.combo_uvc_fg_hud.setCurrentIndex(uvc_hud_idx)
+            self.combo_uvc_fg_hud.currentIndexChanged.connect(self.on_uvc_fg_hud_changed)
+            self.uvc_fg_hud_wrap = _stacked_field(
+                "HUD Protection (Native)",
+                self.combo_uvc_fg_hud,
+            )
+            grid_usb_fg.addWidget(self.uvc_fg_hud_wrap, 3, 0, 1, 2)
+
             self.lbl_uvc_framegen = QLabel()
             self.lbl_uvc_framegen.setWordWrap(True)
-            grid_usb_fg.addWidget(self.lbl_uvc_framegen, 1, 0)
+            grid_usb_fg.addWidget(self.lbl_uvc_framegen, 4, 0, 1, 2)
+            self._refresh_uvc_fg_controls()
             lay_video.addWidget(usb_fg)
 
         ui_ctx["lay_video"] = lay_video

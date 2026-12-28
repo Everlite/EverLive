@@ -20,7 +20,7 @@ import everlive_viewer  # noqa: E402
 
 
 EXPECTED_CONTROLS = {
-    "gc570d": {"edid", "edid_policy", "dual_input", "rgb_led", "v4l2_loopback"},
+    "gc570d": {"edid", "edid_policy", "dual_input", "framegen", "rgb_led", "v4l2_loopback"},
     "gc573": {
         "edid",
         "edid_presets",

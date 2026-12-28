@@ -2887,6 +2887,24 @@ static void on_signal(int sig)
 	atomic_store(&g_daemon_quit, true);
 }
 
+static bool fg_parse_unit_float(const char *s, float *out)
+{
+	char *end = NULL;
+	double val;
+
+	if (!s || !*s || !out)
+		return false;
+	val = strtod(s, &end);
+	if (end == s || *end != '\0')
+		return false;
+	if (val < 0.0)
+		val = 0.0;
+	if (val > 1.0)
+		val = 1.0;
+	*out = (float)val;
+	return true;
+}
+
 static void print_usage(const char *prog)
 {
 	printf("Usage: %s [PCI_ADDRESS] [OPTIONS]\n", prog);
@@ -2914,7 +2932,15 @@ static void print_usage(const char *prog)
 	printf("  --scale MODE       fit|integer (default: fit)\n");
 	printf("  -v, --volume VOL   Initial SDL2 audio volume (0.0-1.5 or 0-150)\n");
 	printf("  --title TEXT       Window title (default: EverLive DUO)\n");
-	printf("  --fg-backend MODE  Frame generation backend (ignored on GC570D)\n");
+	printf("  --framegen MODE    Framegen: off|2x|3x|4x|60to120|30to60 (default: off)\n");
+	printf("  --fg-mult N        Framegen multiplier: 2|3|4 (default: 2)\n");
+	printf("  --fg-backend MODE  Framegen backend: lsfg|native (default: lsfg)\n");
+	printf("  --fg-dedup         Enable 30-in-60 parity deduplication\n");
+	printf("  --fg-flow-scale N  Flow scale 0.50-1.00 (default: 1.00)\n");
+	printf("  --fg-perf          Enable framegen performance mode\n");
+	printf("  --no-fg-perf       Disable framegen performance mode\n");
+	printf("  --fg-low-latency   Preserve minimal Vulkan swapchain depth\n");
+	printf("  --no-fg-low-latency Allow deeper swapchain buffering\n");
 	printf("\n");
 	printf("Audio & Control:\n");
 	printf("  --audio-tap [NAME] Mirror active input audio into a PipeWire sink\n");
@@ -2959,6 +2985,14 @@ int main(int argc, char **argv)
 		.osd_pos = "top",
 		.v4l2 = { NULL, NULL },
 		.title = "EverLive DUO",
+		.fg = {
+			.mode = EVERLIVE_FG_OFF,
+			.multiplier = 2,
+			.native_backend = false,
+			.flow_scale = 1.0f,
+			.perf_mode = false,
+			.low_latency = true,
+		},
 	};
 #ifdef HAVE_SDL2
 	bool headless = false;
@@ -3106,10 +3140,76 @@ int main(int argc, char **argv)
 		} else if (strncmp(arg, "--audio-tap=", 12) == 0) {
 			audio_tap_node = arg + 12;
 			audio_tap_use_default = false;
+		} else if (strcmp(arg, "--framegen") == 0 && i + 1 < argc) {
+			int mode = EVERLIVE_FG_OFF;
+			int mult = 2;
+
+			if (!everlive_fg_parse_spec(argv[++i], &mode, &mult))
+				fprintf(stderr,
+					"[gc570d WARN] Unknown framegen mode '%s'; using off\n",
+					argv[i]);
+			else {
+				live.fg.mode = mode;
+				if (mode != EVERLIVE_FG_OFF)
+					live.fg.multiplier = mult;
+			}
+		} else if (strncmp(arg, "--framegen=", 11) == 0) {
+			int mode = EVERLIVE_FG_OFF;
+			int mult = 2;
+
+			if (!everlive_fg_parse_spec(arg + 11, &mode, &mult))
+				fprintf(stderr,
+					"[gc570d WARN] Unknown framegen mode '%s'; using off\n",
+					arg + 11);
+			else {
+				live.fg.mode = mode;
+				if (mode != EVERLIVE_FG_OFF)
+					live.fg.multiplier = mult;
+			}
+		} else if (strcmp(arg, "--fg-mult") == 0 && i + 1 < argc) {
+			live.fg.multiplier =
+				everlive_fg_clamp_multiplier(atoi(argv[++i]));
+		} else if (strncmp(arg, "--fg-mult=", 10) == 0) {
+			live.fg.multiplier =
+				everlive_fg_clamp_multiplier(atoi(arg + 10));
 		} else if (strcmp(arg, "--fg-backend") == 0 && i + 1 < argc) {
-			++i; /* accepted for parity; GC570D has no framegen */
+			live.fg.native_backend =
+				(strcasecmp(argv[++i], "native") == 0);
 		} else if (strncmp(arg, "--fg-backend=", 13) == 0) {
-			/* accepted for parity; GC570D has no framegen */
+			live.fg.native_backend =
+				(strcasecmp(arg + 13, "native") == 0);
+		} else if (strcmp(arg, "--fg-dedup") == 0) {
+			if (live.fg.mode == EVERLIVE_FG_60_TO_120)
+				live.fg.mode = EVERLIVE_FG_30_TO_60;
+		} else if (strcmp(arg, "--fg-flow-scale") == 0 &&
+			   i + 1 < argc) {
+			float scale = 1.0f;
+
+			if (fg_parse_unit_float(argv[++i], &scale))
+				live.fg.flow_scale =
+					scale < 0.5f ? 0.5f : scale;
+			else
+				fprintf(stderr,
+					"[gc570d WARN] Invalid flow scale '%s'; using 1.00\n",
+					argv[i]);
+		} else if (strncmp(arg, "--fg-flow-scale=", 16) == 0) {
+			float scale = 1.0f;
+
+			if (fg_parse_unit_float(arg + 16, &scale))
+				live.fg.flow_scale =
+					scale < 0.5f ? 0.5f : scale;
+			else
+				fprintf(stderr,
+					"[gc570d WARN] Invalid flow scale '%s'; using 1.00\n",
+					arg + 16);
+		} else if (strcmp(arg, "--fg-perf") == 0) {
+			live.fg.perf_mode = true;
+		} else if (strcmp(arg, "--no-fg-perf") == 0) {
+			live.fg.perf_mode = false;
+		} else if (strcmp(arg, "--fg-low-latency") == 0) {
+			live.fg.low_latency = true;
+		} else if (strcmp(arg, "--no-fg-low-latency") == 0) {
+			live.fg.low_latency = false;
 		} else if (strcmp(arg, "--version") == 0 ||
 			   strcmp(arg, "-V") == 0) {
 			everlive_print_version("opengc570d-userd", "gc570d",

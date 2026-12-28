@@ -59,8 +59,7 @@ STREAM_OBJS := \
 	src/gc573_user_bitstream.o \
 	src/gc573_user_ipc.o \
 	src/gc573_user_hdr.o \
-	src/gc573_camera.o \
-	src/gc573_user_framegen.o
+	src/gc573_camera.o
 
 STREAMER_OBJS := \
 	src/gc573_streamer_capture.o \
@@ -203,7 +202,7 @@ LIBDIR     ?= $(PREFIX)/lib
 install-bin: all
 	install -d $(DESTDIR)$(BINDIR) $(DESTDIR)$(LIBDIR)
 	install -m 0755 gc573_user_streamer everlive_userd gc573_user_probe gc573_user_diag $(DESTDIR)$(BINDIR)/
-	install -m 0644 libgc573-v4l2.so libeverlive-vk-pacer.so libeverlive-fg-native.so $(DESTDIR)$(LIBDIR)/
+	install -m 0644 libgc573-v4l2.so libeverlive-vk-pacer.so $(DESTDIR)$(LIBDIR)/
 
 uninstall-bin:
 	rm -f $(DESTDIR)$(BINDIR)/gc573_user_streamer \
@@ -211,8 +210,7 @@ uninstall-bin:
 		$(DESTDIR)$(BINDIR)/gc573_user_probe \
 		$(DESTDIR)$(BINDIR)/gc573_user_diag \
 		$(DESTDIR)$(LIBDIR)/libgc573-v4l2.so \
-		$(DESTDIR)$(LIBDIR)/libeverlive-vk-pacer.so \
-		$(DESTDIR)$(LIBDIR)/libeverlive-fg-native.so
+		$(DESTDIR)$(LIBDIR)/libeverlive-vk-pacer.so
 
 print-install-files:
 	@printf '%s\n' \
@@ -221,7 +219,6 @@ print-install-files:
 		$(BINDIR)/gc573_user_probe \
 		$(BINDIR)/gc573_user_diag \
 		$(LIBDIR)/libgc573-v4l2.so \
-		$(LIBDIR)/libeverlive-vk-pacer.so \
-		$(LIBDIR)/libeverlive-fg-native.so
+		$(LIBDIR)/libeverlive-vk-pacer.so
 
 .PHONY: all test selftest framegen-selftest clean install-bin uninstall-bin print-install-files
