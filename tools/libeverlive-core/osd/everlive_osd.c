@@ -965,7 +965,6 @@ bool everlive_osd_build_card(SDL_Renderer *renderer,
 	int control_pad;
 	int control_gap;
 	int radius_card;
-	int radius_group;
 	int radius_control;
 	int title_tracking;
 	int dot_size;
@@ -1068,7 +1067,6 @@ bool everlive_osd_build_card(SDL_Renderer *renderer,
 	control_pad = uscale(EVERLIVE_OSD_CONTROL_PAD_X, u);
 	control_gap = uscale(EVERLIVE_OSD_CONTROL_GAP, u);
 	radius_card = uscale(EVERLIVE_OSD_RADIUS_CARD, u);
-	radius_group = uscale(EVERLIVE_OSD_RADIUS_GROUP, u);
 	radius_control = uscale(EVERLIVE_OSD_RADIUS_CONTROL, u);
 	title_tracking = uscale(EVERLIVE_OSD_TITLE_TRACKING, u);
 	dot_size = uscale(EVERLIVE_OSD_DOT_SIZE, u);
@@ -1101,8 +1099,6 @@ bool everlive_osd_build_card(SDL_Renderer *renderer,
 		control_gap = 5;
 	if (radius_card < 6)
 		radius_card = 6;
-	if (radius_group < 3)
-		radius_group = 3;
 	if (radius_control < 4)
 		radius_control = 4;
 	if (dot_size < 5)
@@ -2141,7 +2137,6 @@ bool everlive_osd_build_tooltip(SDL_Renderer *renderer,
 	int label_h;
 	int detail_w = 0;
 	int detail_h = 0;
-	int key_w;
 	int key_h;
 	int cap_h;
 	int cap_w;
@@ -2187,12 +2182,12 @@ bool everlive_osd_build_tooltip(SDL_Renderer *renderer,
 		detail_h = text_height(g_font_regular, label_size);
 	}
 	if (shortcut) {
-		key_w = text_width(shortcut, g_font_mono, key_size);
+		int key_w = text_width(shortcut, g_font_mono, key_size);
+
 		key_h = text_height(g_font_mono, key_size);
 		cap_h = key_h + uscale(4.0f, u);
 		cap_w = key_w + key_pad * 2;
 	} else {
-		key_w = 0;
 		key_h = 0;
 		cap_h = 0;
 		cap_w = 0;

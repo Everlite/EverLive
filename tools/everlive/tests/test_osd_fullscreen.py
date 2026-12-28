@@ -42,6 +42,7 @@ class OsdFullscreenIpcTests(unittest.TestCase):
         self.assertEqual(parts[0], "0000:03:00.0|GC570D|GC570D · 03:00.0 test x|0000:03:00.0")
         self.assertEqual(parts[1], "0000:85:00.0|GC573|GC573 · 85:00.0|0000:85:00.0")
 
+    @unittest.skipUnless(ev.HAS_QT, "PySide6 is not installed")
     def test_set_osd_cards_preserves_utf8_without_ascii_escaping(self) -> None:
         client = everlive_client.EverLiveIpcClient()
         sent: list[bytes] = []
@@ -75,7 +76,25 @@ class OsdFullscreenIpcTests(unittest.TestCase):
         streamer._parse_streamer_line("[HUB] SWITCH_CARD 0000:85:00.0")
         self.assertEqual(streamer._pending_hub_actions, [("switch_card", "0000:85:00.0")])
 
+    def test_card_picker_label_and_slot_tag_formats(self) -> None:
+        usb_card = {
+            "pci": None,
+            "usb_port": "1-2",
+            "model": "gc553g2",
+            "driver": "uvcvideo",
+            "mode": "uvc",
+            "bus": "usb",
+        }
+        self.assertEqual(ev.card_picker_label(usb_card), "GC553G2 · Live Gamer ULTRA 2.1")
+        self.assertEqual(ev.card_slot_tag(usb_card), "USB")
 
+        c1 = {"pci": "0000:06:00.0", "model": "gc570d", "mode": "vfio"}
+        c2 = {"pci": "0001:85:00.0", "model": "gc573", "mode": "vfio"}
+        self.assertEqual(ev.card_slot_tag(c1, [c1]), "06:00.0")
+        self.assertEqual(ev.card_slot_tag(c1, [c1, c2]), "0000:06:00.0")
+
+
+@unittest.skipUnless(ev.HAS_QT, "PySide6 is not installed")
 class FullscreenCardSwitchPreservationTests(unittest.TestCase):
     def test_switch_card_from_osd_preserves_cinema_fullscreen(self) -> None:
         class DummyHost(ev.MainWindow):
@@ -232,23 +251,6 @@ class FullscreenCardSwitchPreservationTests(unittest.TestCase):
         self.assertEqual(entries[0]["id"], "0000:03:00.0")
         self.assertEqual(entries[0]["bus"], "03:00.0")
         self.assertEqual(entries[0]["display_name"], "GC570D · Live Gamer DUO")
-
-    def test_card_picker_label_and_slot_tag_formats(self) -> None:
-        usb_card = {
-            "pci": None,
-            "usb_port": "1-2",
-            "model": "gc553g2",
-            "driver": "uvcvideo",
-            "mode": "uvc",
-            "bus": "usb",
-        }
-        self.assertEqual(ev.card_picker_label(usb_card), "GC553G2 · Live Gamer ULTRA 2.1")
-        self.assertEqual(ev.card_slot_tag(usb_card), "USB")
-
-        c1 = {"pci": "0000:06:00.0", "model": "gc570d", "mode": "vfio"}
-        c2 = {"pci": "0001:85:00.0", "model": "gc573", "mode": "vfio"}
-        self.assertEqual(ev.card_slot_tag(c1, [c1]), "06:00.0")
-        self.assertEqual(ev.card_slot_tag(c1, [c1, c2]), "0000:06:00.0")
 
     def test_osd_position_change_propagates_top_and_bottom_over_ipc(self) -> None:
         class DummyPos(ev.MainWindow):
