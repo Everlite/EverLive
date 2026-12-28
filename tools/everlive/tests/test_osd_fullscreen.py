@@ -109,7 +109,12 @@ class FullscreenCardSwitchPreservationTests(unittest.TestCase):
                 self._switch_resume_gaming = False
                 self._switch_preserve_fullscreen = False
                 self._capture_cards = [
-                    {"pci": "0000:03:00.0", "model": "gc570d", "mode": "vfio", "driver": "vfio-pci"},
+                    {
+                        "pci": "0000:03:00.0",
+                        "model": "gc570d",
+                        "mode": "vfio",
+                        "driver": "vfio-pci",
+                    },
                     {"pci": "0000:85:00.0", "model": "gc573", "mode": "vfio", "driver": "vfio-pci"},
                 ]
                 self.streamer = mock.Mock(
@@ -182,9 +187,7 @@ class FullscreenCardSwitchPreservationTests(unittest.TestCase):
 
         host = DummyHost()
         with (
-            mock.patch.object(
-                ev, "detect_capture_cards", return_value=host._capture_cards
-            ),
+            mock.patch.object(ev, "detect_capture_cards", return_value=host._capture_cards),
             mock.patch("viewer_card_ui.detect_capture_cards", return_value=host._capture_cards),
             mock.patch("viewer_card_ui.GameStreamer") as mock_gs,
             mock.patch("viewer_card_ui.save_settings"),
@@ -211,7 +214,12 @@ class FullscreenCardSwitchPreservationTests(unittest.TestCase):
         class DummySync(ev.MainWindow):
             def __init__(self):
                 self._capture_cards = [
-                    {"pci": "0000:03:00.0", "model": "gc570d", "mode": "vfio", "driver": "vfio-pci"},
+                    {
+                        "pci": "0000:03:00.0",
+                        "model": "gc570d",
+                        "mode": "vfio",
+                        "driver": "vfio-pci",
+                    },
                     {"pci": "0000:85:00.0", "model": "gc573", "mode": "vfio", "driver": "vfio-pci"},
                 ]
                 self.streamer = mock.Mock(hw_info=self._capture_cards[1])
@@ -235,7 +243,12 @@ class FullscreenCardSwitchPreservationTests(unittest.TestCase):
         class DummySingle(ev.MainWindow):
             def __init__(self):
                 self._capture_cards = [
-                    {"pci": "0000:03:00.0", "model": "gc570d", "mode": "vfio", "driver": "vfio-pci"},
+                    {
+                        "pci": "0000:03:00.0",
+                        "model": "gc570d",
+                        "mode": "vfio",
+                        "driver": "vfio-pci",
+                    },
                 ]
                 self.streamer = mock.Mock(hw_info=self._capture_cards[0])
                 self._ipc = mock.Mock(connected=True)

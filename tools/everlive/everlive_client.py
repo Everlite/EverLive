@@ -548,9 +548,9 @@ if QSocketNotifier is not None:
             if self._sock is None:
                 return False
             try:
-                payload = json.dumps(
-                    message, ensure_ascii=False, separators=(",", ":")
-                ).encode("utf-8")
+                payload = json.dumps(message, ensure_ascii=False, separators=(",", ":")).encode(
+                    "utf-8"
+                )
             except (TypeError, ValueError):
                 return False
 

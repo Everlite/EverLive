@@ -54,7 +54,9 @@ class UiPolishTests(unittest.TestCase):
 
         cls.app = QApplication.instance() or QApplication([])
 
-    def _make_window(self, cards: list[dict], *, ui_mode: str = "advanced", duo_edid_bridge: bool = True):
+    def _make_window(
+        self, cards: list[dict], *, ui_mode: str = "advanced", duo_edid_bridge: bool = True
+    ):
         streamer = mock.MagicMock()
         streamer.get_stats.return_value = {}
         streamer.get_signal_info.return_value = {
@@ -151,9 +153,7 @@ class UiPolishTests(unittest.TestCase):
             self.addCleanup(win_empty.deleteLater)
             self.assertTrue(win_empty._card_cam_ctrl.isHidden())
 
-        fake_ctrls = {
-            "brightness": {"type": "int", "min": 0, "max": 255, "step": 1, "value": 128}
-        }
+        fake_ctrls = {"brightness": {"type": "int", "min": 0, "max": 255, "step": 1, "value": 128}}
         with mock.patch.object(everlive_cam, "query_camera_controls", return_value=fake_ctrls):
             win_uvc = self._make_window([GC553G2])
             self.addCleanup(win_uvc.deleteLater)

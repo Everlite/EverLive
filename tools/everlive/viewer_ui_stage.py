@@ -128,9 +128,7 @@ if QComboBox is not None and QStyledItemDelegate is not None:
                 painter.drawRoundedRect(r, 5.0, 5.0)
 
             dot_color = (
-                ui_theme.WARN
-                if is_warn
-                else (ui_theme.MINT if is_active else ui_theme.TEXT_DIM)
+                ui_theme.WARN if is_warn else (ui_theme.MINT if is_active else ui_theme.TEXT_DIM)
             )
             dot_y = r.top() + (r.height() - 7.0) / 2.0
             painter.setPen(Qt.NoPen)
@@ -292,7 +290,9 @@ if QComboBox is not None and QStyledItemDelegate is not None:
                     and container is not self.window()
                     and not self._popup_configured
                 ):
-                    flags = container.windowFlags() | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint
+                    flags = (
+                        container.windowFlags() | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint
+                    )
                     container.setWindowFlags(flags)
                     container.setAttribute(Qt.WA_TranslucentBackground, True)
                     container.setStyleSheet("background: transparent; border: none;")
@@ -321,7 +321,9 @@ if QComboBox is not None and QStyledItemDelegate is not None:
                         if screen is not None:
                             avail = screen.availableGeometry()
                             if pos.x() + popup_size.width() > avail.right() - 8:
-                                pos.setX(max(avail.left() + 8, avail.right() - popup_size.width() - 8))
+                                pos.setX(
+                                    max(avail.left() + 8, avail.right() - popup_size.width() - 8)
+                                )
                             if pos.y() + popup_size.height() > avail.bottom() - 8:
                                 top_y = (
                                     parent.mapToGlobal(QPoint(0, 0)).y()

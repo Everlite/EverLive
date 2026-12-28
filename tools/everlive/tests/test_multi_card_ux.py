@@ -441,8 +441,12 @@ class QtMultiCardSessionTests(unittest.TestCase):
         self.assertNotIn("VFIO (vfio-pci)", win.combo_card.itemText(0))
         self.assertNotIn("Unbound (no driver)", win.combo_card.itemText(1))
         self.assertNotIn("Doctor:", win.combo_card.itemText(1))
-        self.assertIn("Bound: VFIO · Driver: vfio-pci", win.combo_card.itemData(0, ev.Qt.ToolTipRole))
-        self.assertIn("Bound: Unbound · Driver: no driver", win.combo_card.itemData(1, ev.Qt.ToolTipRole))
+        self.assertIn(
+            "Bound: VFIO · Driver: vfio-pci", win.combo_card.itemData(0, ev.Qt.ToolTipRole)
+        )
+        self.assertIn(
+            "Bound: Unbound · Driver: no driver", win.combo_card.itemData(1, ev.Qt.ToolTipRole)
+        )
         self.assertIn("Doctor hint:", win.combo_card.itemData(0, ev.Qt.ToolTipRole))
         self.assertIn("Doctor hint:", win.combo_card.itemData(1, ev.Qt.ToolTipRole))
         self.assertTrue(bool(win.combo_card.itemData(1, win.combo_card.STATUS_WARN_ROLE)))

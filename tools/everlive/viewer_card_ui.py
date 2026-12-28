@@ -478,10 +478,7 @@ class CardControlsMixin:
             return
         entries, active_index = self._osd_cards_payload()
         key = (
-            tuple(
-                (e["id"], e["short_label"], e["display_name"], e["bus"])
-                for e in entries
-            ),
+            tuple((e["id"], e["short_label"], e["display_name"], e["bus"]) for e in entries),
             active_index,
         )
         if not force and getattr(self, "_last_osd_cards_payload", None) == key:
@@ -765,7 +762,11 @@ class CardControlsMixin:
         self._switch_resume_gaming = False
         preserve_fs = bool(getattr(self, "_switch_preserve_fullscreen", False))
         self._switch_preserve_fullscreen = False
-        if preserve_fs and getattr(self, "_cinema_fullscreen", False) and not self.streamer.is_running:
+        if (
+            preserve_fs
+            and getattr(self, "_cinema_fullscreen", False)
+            and not self.streamer.is_running
+        ):
             self._set_cinema_fullscreen(False)
         if pci:
             self._card_errors[pci] = detail
