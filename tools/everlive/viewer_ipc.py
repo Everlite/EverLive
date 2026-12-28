@@ -28,13 +28,16 @@ from viewer_settings import (
     _start_duo_service,
     _stop_duo_service,
     _stop_vfio_daemon,
+    _terminate_vfio_streamers,
     _vfio_streamer_running,
     card_display_name,
     everlive_onboarding,
     handoff_paused_state,
+    ipc_probe,
     load_settings,
     normalize_osd_position,
     save_settings,
+    service_manager,
 )
 from viewer_audio import (
     LED_COLORS,
@@ -175,6 +178,8 @@ class IpcLifecycleMixin:
         else:
             self._ipc_timer.stop()
             self._remote_status = {}
+            self._dock_pending_until = 0.0
+            self._reset_remote_takeback_button()
             if was_remote:
                 self._set_remote_ui(False)
             self._remote = False
@@ -182,8 +187,14 @@ class IpcLifecycleMixin:
             if not self._ipc_shutdown and not self.streamer.is_running:
                 QTimer.singleShot(2500, self, self._ipc_try_attach)
 
+    def _reset_remote_takeback_button(self):
+        if hasattr(self, "btn_remote_takeback"):
+            self.btn_remote_takeback.setText("Take Back Capture")
+            self.btn_remote_takeback.setEnabled(True)
+
     def _set_remote_ui(self, remote: bool):
         """Mirror the hub between local control and remote observation."""
+        self._reset_remote_takeback_button()
         if remote:
             if hasattr(self, "lbl_pill"):
                 self.lbl_pill.setText("● Remote Session")
@@ -220,12 +231,18 @@ class IpcLifecycleMixin:
         """Attach the external engine's SDL window to the Hub viewport."""
         if not self._remote or self._remote_docked or self._ipc is None or not self._ipc.connected:
             return
+        if self._dock_pending_until > time.time():
+            return
         parent_wid = self._target_parent_winid()
         if parent_wid < 0:
             parent_wid = 0
         self._dock_pending_until = time.time() + 3.0
+        if hasattr(self, "btn_remote_takeback"):
+            self.btn_remote_takeback.setText("Docking…")
+            self.btn_remote_takeback.setEnabled(False)
         if not self._ipc.set_mode_async("gaming", parent_wid, self._on_dock_reply):
             self._dock_pending_until = 0.0
+            self._reset_remote_takeback_button()
             self._remote_takeover("Control socket closed while docking")
             return
         self._set_vfio_notice(
@@ -233,6 +250,28 @@ class IpcLifecycleMixin:
             "Attaching the running capture engine to the Hub viewport…",
             seconds=3.0,
         )
+
+    def _confirm_remote_docked(self):
+        """Finalize UI state once the remote engine confirms it left headless mode."""
+        self._dock_pending_until = 0.0
+        self._remote_docked = True
+        self._launch_mode = "gaming"
+        self._last_launch_mode = "gaming"
+        self._reset_remote_takeback_button()
+        if hasattr(self, "video_standby_overlay"):
+            self.video_standby_overlay.setVisible(False)
+        if hasattr(self, "btn_launch"):
+            self.btn_launch.set_icon("compress")
+            self.btn_launch.setToolTip(
+                "Close Preview — detach the video and keep the engine capturing headless."
+            )
+        self._refresh_stage_overlay()
+        self._set_vfio_notice(
+            "Video Docked",
+            "Capture kept running — DMA, OBS and audio are uninterrupted",
+            seconds=5.0,
+        )
+        print("[*] Remote engine docked into the Hub viewport")
 
     def _on_dock_reply(self, message: Dict):
         if not isinstance(message, dict):
@@ -248,25 +287,12 @@ class IpcLifecycleMixin:
             )
             print(f"[!] mode.set failed: {reason}")
             self._dock_pending_until = 0.0
+            self._reset_remote_takeback_button()
             self._remote_takeover(reason)
             return
-        self._dock_pending_until = 0.0
-        self._remote_docked = True
-        self._launch_mode = "gaming"
-        self._last_launch_mode = "gaming"
-        if hasattr(self, "video_standby_overlay"):
-            self.video_standby_overlay.setVisible(False)
-        if hasattr(self, "btn_launch"):
-            self.btn_launch.set_icon("compress")
-            self.btn_launch.setToolTip(
-                "Close Preview — detach the video and keep the engine capturing headless."
-            )
-        self._set_vfio_notice(
-            "Video Docked",
-            "Capture kept running — DMA, OBS and audio are uninterrupted",
-            seconds=5.0,
-        )
-        print("[*] Remote engine docked into the Hub viewport")
+        # The engine queues mode.set for its render thread and replies early;
+        # wait for status.get to report headless=False before confirming.
+        QTimer.singleShot(250, self._poll_remote_status)
 
     def _remote_undock(self):
         """Return a docked external engine to headless capture."""
@@ -292,6 +318,10 @@ class IpcLifecycleMixin:
         """Stop the external engine and restart capture inside the Hub."""
         if self._takeover_pending:
             return
+        self._reset_remote_takeback_button()
+        self._takeover_remote_pid = (
+            self._remote_status.get("pid") if isinstance(self._remote_status, dict) else None
+        )
         self._takeover_pending = True
         self._takeover_tries = 0
         self._dock_pending_until = 0.0
@@ -304,9 +334,22 @@ class IpcLifecycleMixin:
         QTimer.singleShot(50, self._stop_remote_engine)
 
     def _stop_remote_engine(self):
+        svc_active = bool(getattr(self, "_background_service_active", False))
+        if not svc_active:
+            try:
+                svc_active = bool(service_manager.status().active)
+            except Exception:
+                svc_active = False
+        if svc_active:
+            self._background_service_was_active = True
+            self._background_service_active = False
+            service_manager.stop()
+            print("[*] Stopped everlive.service to take over capture in the Hub.")
         if self.duo_mode and _duo_service_active():  # nosec B110
             self._service_was_active = True
             _stop_duo_service()
+        if self._ipc is not None and self._ipc.connected:
+            self._ipc.close()
         self._takeover_tries = 0
         QTimer.singleShot(200, self._finish_takeover)
 
@@ -316,22 +359,29 @@ class IpcLifecycleMixin:
             self._takeover_tries += 1
             if self._takeover_tries == 8:
                 # A manually-started engine: ask it to release the card.
+                _terminate_vfio_streamers(getattr(self, "_takeover_remote_pid", None))
                 _stop_vfio_daemon(wait_s=0.0)
             QTimer.singleShot(125, self._finish_takeover)
             return
 
         self._takeover_tries = 0
         self._takeover_pending = False
+        self._takeover_remote_pid = None
         self._remote_docked = False
         self._launch_mode = None
+        self._remote = False
         if self._ipc is not None:
             self._ipc.close()
         if _vfio_streamer_running():
             self._set_vfio_notice(
                 "Handover Failed", "The external engine still owns the VFIO device", seconds=8.0
             )
+            self._restore_service_after_failed_start()
             return
+        self._background_service_active = False
         self.start_gaming_screen()
+        if hasattr(self, "_refresh_service_status"):
+            self._refresh_service_status()
 
     def _poll_remote_status(self):
         if self._ipc is not None and self._ipc.connected:
@@ -342,12 +392,17 @@ class IpcLifecycleMixin:
         self._remote_status = status
         remote_headless = bool(status.get("headless"))
         if self._remote and not self.streamer.is_running:
-            if self._dock_pending_until and time.time() > self._dock_pending_until:
-                self._dock_pending_until = 0.0
-                if remote_headless:
+            if self._dock_pending_until:
+                if not remote_headless:
+                    self._confirm_remote_docked()
+                elif time.time() > self._dock_pending_until:
+                    self._dock_pending_until = 0.0
+                    self._reset_remote_takeback_button()
                     self._remote_takeover("Engine could not open a preview window")
                     return
-            if self._remote_docked and remote_headless:
+                else:
+                    QTimer.singleShot(250, self._poll_remote_status)
+            elif self._remote_docked and remote_headless:
                 self._remote_docked = False
                 self._launch_mode = "studio"
                 if hasattr(self, "btn_launch"):
@@ -745,10 +800,19 @@ class IpcLifecycleMixin:
     def start_gaming_screen(self, *, allow_uvc_framegen=True):
         if self._ipc_shutdown or self.streamer.is_running:
             return
+        if not self._takeover_pending:
+            if self._remote:
+                self._remote_dock()
+                return
+            if self.vfio_mode and (self._background_service_active or ipc_probe() is not None):
+                self._ipc_try_attach()
+                if self._remote and self._ipc is not None and self._ipc.connected:
+                    self._remote_dock()
+                    return
+                if self._background_service_active:
+                    self._remote_takeover("Background capture service is active")
+                    return
         if self._background_service_blocks_local_start():
-            return
-        if self._remote and not self._takeover_pending:
-            self._remote_dock()
             return
 
         if self.vfio_mode:
@@ -1373,7 +1437,11 @@ class IpcLifecycleMixin:
         self._remote_docked = False
 
     def _restore_headless_service(self):
-        """Restart the DUO unit if this Hub session stopped it."""
+        """Restart the background unit if this Hub session stopped it."""
+        if getattr(self, "_background_service_was_active", False):
+            self._background_service_was_active = False
+            print("[*] Restarting everlive.service for background capture.")
+            service_manager.start()
         if not self._service_was_active:
             return
         self._service_was_active = False
@@ -1382,16 +1450,23 @@ class IpcLifecycleMixin:
 
     def _restore_service_after_failed_start(self):
         """Undo a service stop when the local engine could not start."""
-        if not getattr(self.streamer, "_stopped_duo_service", False):
+        stopped_duo = bool(getattr(self.streamer, "_stopped_duo_service", False))
+        stopped_bg = bool(getattr(self, "_background_service_was_active", False))
+        if not stopped_duo and not stopped_bg:
             return
-        self.streamer._stopped_duo_service = False
-        self._service_was_active = True
+        if stopped_duo:
+            self.streamer._stopped_duo_service = False
+            self._service_was_active = True
 
         def _try():
             if _vfio_streamer_running():
                 QTimer.singleShot(500, _try)
                 return
-            self._service_was_active = False
-            _start_duo_service()
+            if getattr(self, "_background_service_was_active", False):
+                self._background_service_was_active = False
+                service_manager.start()
+            if self._service_was_active:
+                self._service_was_active = False
+                _start_duo_service()
 
         QTimer.singleShot(500, _try)

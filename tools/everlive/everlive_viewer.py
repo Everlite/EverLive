@@ -149,6 +149,7 @@ from viewer_settings import (
     _start_duo_service,
     _stop_duo_service,
     _stop_vfio_daemon,
+    _terminate_vfio_streamers,
     _trusted_helper,
     _vfio_streamer_running,
     app_integrations,
@@ -300,9 +301,11 @@ if HAS_QT:
             # EverLive universal background service (separate from the legacy
             # DUO unit above).
             self._background_service_active = False
+            self._background_service_was_active = False
             self._background_service_status = None
             self._takeover_pending = False
             self._takeover_tries = 0
+            self._takeover_remote_pid: Optional[int] = None
             self._vfio_notice_until = 0.0
             self._vfio_volume_applies = 0
             self._launch_mode: Optional[str] = None

@@ -71,7 +71,8 @@ class CardControlsMixin:
         _ev("save_settings", save_settings)({"duo_edid_bridge": bool(bridge)})
         self._set_edid_mode_text("Built-in Bridge" if bridge else "Downstream Copy")
         self._update_vdev_label()
-        if not self.streamer.is_running:
+        active = self.streamer.is_running or (self._ipc is not None and self._ipc.connected)
+        if not active:
             self._set_vfio_notice("EDID Policy Saved", "Start the engine to apply it", seconds=4.0)
             return
         ok = self.streamer.duo_edid_policy(bridge)
@@ -82,7 +83,8 @@ class CardControlsMixin:
         )
 
     def _duo_hpd_action(self):
-        if not self.duo_mode or not self.streamer.is_running:
+        active = self.streamer.is_running or (self._ipc is not None and self._ipc.connected)
+        if not self.duo_mode or not active:
             self._set_vfio_notice(
                 "HPD Unavailable", "Start the engine before pulsing hot-plug", seconds=4.0
             )
@@ -620,7 +622,8 @@ class CardControlsMixin:
         self.streamer.set_duo_input(port)
         self._update_edid_port_label()
         label = "HDMI 1" if port == 0 else "HDMI 2"
-        if self.streamer.is_running:
+        active = self.streamer.is_running or (self._ipc is not None and self._ipc.connected)
+        if active:
             self._set_vfio_notice(
                 f"DUO Input: {label}", "Switch applied to the running engine", seconds=4.0
             )

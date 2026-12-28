@@ -30,7 +30,7 @@ USER_UNIT_DIR = Path(os.path.expanduser("~/.config/systemd/user"))
 _RESTART_POLICY = """\
 [Unit]
 Description=EverLive Universal Userspace Capture Service
-After=pipewire.service wireplumber.service
+After=graphical-session.target pipewire.service wireplumber.service
 Wants=pipewire.service
 StartLimitIntervalSec=60
 StartLimitBurst=5
@@ -40,14 +40,12 @@ Type=simple
 ExecStart={exec_start}
 Restart=on-failure
 RestartSec=2
-# Safe user-unit hardening.  Keep NoNewPrivileges=, ProtectSystem=,
-# ProtectHome= and PrivateTmp= off until the VFIO memlock path no longer
-# depends on cap_ipc_lock=+ep on the installed engine.
-RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
-SystemCallArchitectures=native
-SystemCallFilter=@system-service
-LockPersonality=yes
-RestrictSUIDSGID=yes
+# In an unprivileged systemd --user manager, seccomp filters and
+# RestrictSUIDSGID= implicitly set PR_SET_NO_NEW_PRIVS=1 in the kernel,
+# stripping cap_ipc_lock=+ep on execve() and breaking VFIO_IOMMU_MAP_DMA.
+# Keep NoNewPrivileges=, seccomp/SUID directives, and filesystem namespaces
+# (ProtectSystem=, ProtectHome=, PrivateTmp=) off until the VFIO memlock
+# path no longer depends on file capabilities.
 
 [Install]
 WantedBy=default.target
