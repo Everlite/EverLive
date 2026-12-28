@@ -18,8 +18,9 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-import everlive_viewer as ev  # noqa: E402
 import service_manager  # noqa: E402
+import viewer_dialogs  # noqa: E402
+import viewer_engine  # noqa: E402
 import viewer_ipc  # noqa: E402
 import viewer_settings  # noqa: E402
 
@@ -121,7 +122,8 @@ class _FakeHost:
 class RemoteTakeoverTests(unittest.TestCase):
     def test_dock_waits_for_status_confirmation_before_marking_docked(self) -> None:
         host = _FakeHost()
-        with mock.patch.object(viewer_ipc.QTimer, "singleShot") as single_shot:
+        single_shot = mock.Mock()
+        with mock.patch.object(viewer_ipc, "QTimer", SimpleNamespace(singleShot=single_shot)):
             host._remote_dock()
             self.assertGreater(host._dock_pending_until, time.time())
             self.assertFalse(host._remote_docked)
@@ -160,7 +162,7 @@ class RemoteTakeoverTests(unittest.TestCase):
 
         with (
             mock.patch.object(service_manager, "stop", return_value=(True, "stopped")) as sm_stop,
-            mock.patch.object(viewer_ipc.QTimer, "singleShot"),
+            mock.patch.object(viewer_ipc, "QTimer", SimpleNamespace(singleShot=mock.Mock())),
         ):
             host._stop_remote_engine()
 
@@ -188,7 +190,7 @@ class RemoteTakeoverTests(unittest.TestCase):
             mock.patch.object(viewer_ipc, "_vfio_streamer_running", return_value=True),
             mock.patch.object(viewer_ipc, "_terminate_vfio_streamers") as term_mock,
             mock.patch.object(viewer_ipc, "_stop_vfio_daemon") as stop_daemon,
-            mock.patch.object(viewer_ipc.QTimer, "singleShot"),
+            mock.patch.object(viewer_ipc, "QTimer", SimpleNamespace(singleShot=mock.Mock())),
         ):
             host._finish_takeover()
 
@@ -244,7 +246,7 @@ class RemoteTakeoverTests(unittest.TestCase):
         host._takeover_pending = True
         host._background_service_active = False
         st = service_manager.ServiceStatus(installed=True, enabled=True, active=True)
-        ev.MainWindow._apply_service_status(host, st)
+        viewer_dialogs.DialogsMixin._apply_service_status(host, st)
         self.assertFalse(host._background_service_active)
 
     def test_vfio_streamer_running_includes_hws_and_terminate_skips_multiview(self) -> None:
@@ -273,13 +275,11 @@ class RemoteTakeoverTests(unittest.TestCase):
         kill_mock.assert_called_once_with(202, signal.SIGTERM)
 
     def test_set_duo_input_uses_ipc_when_attached_remotely(self) -> None:
-        streamer = ev.GameStreamer.__new__(ev.GameStreamer)
+        streamer = viewer_engine.GameStreamer.__new__(viewer_engine.GameStreamer)
         streamer.duo_mode = True
         streamer.is_running = False
         streamer.duo_input = 0
         streamer.ipc = SimpleNamespace(connected=True, request=mock.Mock(return_value=True))
-
-        import viewer_engine
 
         with mock.patch.object(viewer_engine, "save_settings") as save_mock:
             ok = streamer.set_duo_input(1)
