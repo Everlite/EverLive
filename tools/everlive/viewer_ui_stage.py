@@ -34,7 +34,6 @@ from viewer_settings import (
     QPixmap,
     QPoint,
     QPushButton,
-    QRect,
     QRectF,
     QScrollArea,
     QSize,

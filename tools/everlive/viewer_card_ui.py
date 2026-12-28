@@ -39,7 +39,6 @@ from viewer_settings import (
     everlive_onboarding,
     format_card_switch_prompt,
     format_card_switcher_item,
-    load_settings,
     normalize_osd_position,
     probe_lsfg_vk,
     save_settings,
