@@ -374,6 +374,9 @@ QFrame#sourceGroup {
     background-color: @SURFACE@;
     border: 1px solid @GROUP_BORDER@;
     border-radius: 8px;
+    min-height: 34px;
+    max-height: 34px;
+    padding: 0px;
 }
 QComboBox#sourceBreadcrumbCard {
     background: transparent;
@@ -395,6 +398,23 @@ QComboBox#sourceBreadcrumbCard::down-arrow {
     image: none;
     width: 0px;
     height: 0px;
+}
+QListView#sourceBreadcrumbPopup {
+    background-color: @SURFACE_RAISED@;
+    color: @TEXT@;
+    border: 1px solid @BLUE_HOVER@;
+    border-radius: 6px;
+    padding: 5px;
+    margin: 0px;
+    outline: none;
+}
+QListView#sourceBreadcrumbPopup::item {
+    min-height: 32px;
+    max-height: 32px;
+    padding: 0px;
+    margin: 0px;
+    border: none;
+    background: transparent;
 }
 QPushButton#sourceBindBtn {
     background-color: @BLUE@;
@@ -716,6 +736,11 @@ QComboBox {
     padding: 0px 8px 0px 12px;
     font-size: 14px;
 }
+QComboBox#headerModeCombo {
+    min-height: 34px;
+    max-height: 34px;
+    padding: 0px 8px 0px 12px;
+}
 QComboBox:hover, QComboBox:focus {
     border-color: @BLUE_HOVER@;
     background-color: @SURFACE_HOVER@;
@@ -817,6 +842,9 @@ QWidget#actionGroup {
     background: transparent;
     border: 1px solid @GROUP_BORDER@;
     border-radius: 6px;
+    min-height: 34px;
+    max-height: 34px;
+    padding: 0px;
 }
 QPushButton#actionButton,
 QPushButton#actionStart,
@@ -824,6 +852,8 @@ QPushButton#actionRecord {
     border: none;
     border-radius: 0px;
     padding: 0px;
+    min-height: 34px;
+    max-height: 34px;
 }
 QPushButton#actionButton[actionPos="first"],
 QPushButton#actionStart[actionPos="first"],

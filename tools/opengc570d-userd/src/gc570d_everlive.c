@@ -51,6 +51,10 @@ static pthread_mutex_t g_audio_tap_lock = PTHREAD_MUTEX_INITIALIZER;
 #endif
 #endif
 
+#ifndef EVERLIVE_OSD_VOLUME_MAX
+#define EVERLIVE_OSD_VOLUME_MAX 100
+#endif
+
 #define EVERLIVE_FRAME_BYTES (1920U * 1080U * 2U)
 #define EVERLIVE_V4L2_RETRY_NS (2ULL * 1000000000ULL)
 #define EVERLIVE_STATUS_NS (1ULL * 1000000000ULL)
@@ -162,6 +166,17 @@ static int copy_osd_cards(struct everlive_state *st,
 	if (active_out)
 		*active_out = st->osd_card_active;
 	pthread_mutex_unlock(&g_cards_lock);
+	if (count == 0 && out) {
+		memset(&out[0], 0, sizeof(out[0]));
+		snprintf(out[0].id, sizeof(out[0].id), "gc570d");
+		snprintf(out[0].short_label, sizeof(out[0].short_label),
+			 "GC570D");
+		snprintf(out[0].display_name, sizeof(out[0].display_name),
+			 "GC570D \xC2\xB7 Live Gamer DUO");
+		count = 1;
+		if (active_out)
+			*active_out = 0;
+	}
 	return count;
 }
 #endif
@@ -580,6 +595,7 @@ struct everlive_sdl {
 	enum everlive_osd_popup_kind popup_kind;
 	bool popup_open;
 	bool popup_dragging;
+	bool volume_dragging;
 	bool popup_dirty;
 	bool popup_above;
 	float popup_scale;
@@ -629,6 +645,7 @@ static void sdl_quicknav_hide(struct everlive_sdl *sdl)
 	sdl->quicknav_wake_ns = 0;
 	sdl->popup_open = false;
 	sdl->popup_dragging = false;
+	sdl->volume_dragging = false;
 	sdl->popup_kind = EVERLIVE_OSD_POPUP_NONE;
 	sdl->popup_hover = -1;
 	sdl->stats_hover_action = EVERLIVE_OSD_ACTION_NONE;
@@ -640,7 +657,8 @@ static bool sdl_quicknav_is_active(struct everlive_sdl *sdl)
 {
 	if (!sdl->quicknav_enabled)
 		return false;
-	if (sdl->popup_open || sdl->popup_dragging || g_hover_action != EVERLIVE_OSD_ACTION_NONE)
+	if (sdl->popup_open || sdl->popup_dragging || sdl->volume_dragging ||
+	    g_hover_action != EVERLIVE_OSD_ACTION_NONE)
 		return true;
 	return (now_ns() - sdl->quicknav_wake_ns < 3000000000ULL);
 }
@@ -1598,8 +1616,10 @@ static void sdl_apply_volume(struct everlive_state *st,
 	(void)st;
 	if (pct < 0)
 		pct = 0;
-	if (pct > 150)
-		pct = 150;
+	if (pct > EVERLIVE_OSD_VOLUME_MAX)
+		pct = EVERLIVE_OSD_VOLUME_MAX;
+	if (pct > 0 && atomic_load_explicit(&st->muted, __ATOMIC_RELAXED))
+		gc570d_everlive_set_mute(false);
 	gc570d_everlive_set_volume(pct);
 	sdl->popup_volume = pct;
 	sdl->popup_dirty = true;
@@ -1797,7 +1817,8 @@ static void sdl_render_tooltip(struct everlive_sdl *sdl, int win_w, int win_h,
 	const struct everlive_osd_hitbox *anchor;
 	SDL_Rect screen;
 
-	if (sdl->popup_open || g_hover_action == EVERLIVE_OSD_ACTION_NONE)
+	if (sdl->popup_open || sdl->volume_dragging ||
+	    g_hover_action == EVERLIVE_OSD_ACTION_NONE)
 		return;
 	anchor = sdl_card_hit(sdl, g_hover_action);
 	if (!anchor)
@@ -1820,6 +1841,27 @@ static void sdl_render_tooltip(struct everlive_sdl *sdl, int win_w, int win_h,
 					    &screen, win_w, win_h);
 }
 
+static void sdl_inline_volume_event(struct everlive_state *st,
+				    struct everlive_sdl *sdl, int x, bool press)
+{
+	SDL_Rect track = sdl->card.volume_track;
+	int rel;
+	int pct;
+
+	if (track.w <= 0)
+		return;
+	rel = x - (sdl->card_dest.x + track.x);
+	if (rel < 0)
+		rel = 0;
+	if (rel > track.w)
+		rel = track.w;
+	pct = (rel * EVERLIVE_OSD_VOLUME_MAX + track.w / 2) / track.w;
+	if (press)
+		sdl->volume_dragging = true;
+	if (sdl->volume_dragging)
+		sdl_apply_volume(st, sdl, pct);
+}
+
 static void sdl_volume_track_event(struct everlive_state *st,
 				   struct everlive_sdl *sdl, int x, bool press)
 {
@@ -1834,7 +1876,8 @@ static void sdl_volume_track_event(struct everlive_state *st,
 		rel = 0;
 	if (rel > track.w)
 		rel = track.w;
-	pct = track.w > 0 ? (rel * 150 + track.w / 2) / track.w : 0;
+	pct = track.w > 0 ?
+		(rel * EVERLIVE_OSD_VOLUME_MAX + track.w / 2) / track.w : 0;
 	if (press)
 		sdl->popup_dragging = true;
 	if (sdl->popup_dragging)
@@ -1953,10 +1996,17 @@ static bool sdl_handle_mouse(struct everlive_state *st,
 
 	if (event->type == SDL_MOUSEBUTTONUP &&
 	    event->button.button == SDL_BUTTON_LEFT) {
+		bool was_dragging = sdl->popup_dragging || sdl->volume_dragging;
+
 		sdl->popup_dragging = false;
-		return true;
+		sdl->volume_dragging = false;
+		return was_dragging;
 	}
 	if (event->type == SDL_MOUSEMOTION) {
+		if (sdl->volume_dragging) {
+			sdl_inline_volume_event(st, sdl, event->motion.x, false);
+			return true;
+		}
 		if (sdl->popup_dragging)
 			sdl_volume_track_event(st, sdl, event->motion.x, false);
 		return false;
@@ -2131,12 +2181,7 @@ static bool sdl_handle_mouse(struct everlive_state *st,
 		break;
 	}
 	case EVERLIVE_OSD_ACTION_VOLUME:
-		sdl->popup_volume = atomic_load_explicit(&st->volume_pct,
-							 __ATOMIC_RELAXED);
-		sdl->popup_above = atomic_load_explicit(&st->osd_pos,
-							__ATOMIC_RELAXED) ==
-				   EVERLIVE_OSD_BOTTOM;
-		sdl_open_popup(sdl, EVERLIVE_OSD_POPUP_VOLUME);
+		sdl_inline_volume_event(st, sdl, x, true);
 		break;
 	case EVERLIVE_OSD_ACTION_MUTE:
 		sdl_apply_mute(st, sdl,
@@ -2399,8 +2444,8 @@ static bool sdl_handle_events(struct everlive_state *st,
 		case SDL_SCANCODE_KP_PLUS: {
 			int v = atomic_load_explicit(&st->volume_pct,
 						     __ATOMIC_RELAXED) + 5;
-			if (v > 150)
-				v = 150;
+			if (v > EVERLIVE_OSD_VOLUME_MAX)
+				v = EVERLIVE_OSD_VOLUME_MAX;
 			atomic_store_explicit(&st->muted, false, __ATOMIC_RELAXED);
 			gc570d_everlive_set_volume(v);
 			sdl->stats_built_ns = 0;
@@ -2770,8 +2815,8 @@ int gc570d_everlive_start(struct everlive_framestore *framestore,
 	vol = options->volume_pct;
 	if (vol < 0)
 		vol = 0;
-	if (vol > 150)
-		vol = 150;
+	if (vol > EVERLIVE_OSD_VOLUME_MAX)
+		vol = EVERLIVE_OSD_VOLUME_MAX;
 	atomic_init(&g_everlive.started, false);
 	atomic_init(&g_everlive.running, false);
 	atomic_init(&g_everlive.quit, false);
@@ -2974,10 +3019,11 @@ void gc570d_everlive_set_volume(int volume_pct)
 		return;
 	if (volume_pct < 0)
 		volume_pct = 0;
-	if (volume_pct > 150)
-		volume_pct = 150;
+	if (volume_pct > EVERLIVE_OSD_VOLUME_MAX)
+		volume_pct = EVERLIVE_OSD_VOLUME_MAX;
 	atomic_store_explicit(&g_everlive.volume_pct, volume_pct,
 			      __ATOMIC_RELAXED);
+	atomic_store_explicit(&g_everlive.osd_dirty, true, __ATOMIC_RELAXED);
 }
 
 void gc570d_everlive_set_mute(bool muted)
@@ -2985,6 +3031,7 @@ void gc570d_everlive_set_mute(bool muted)
 	if (!atomic_load_explicit(&g_everlive.started, __ATOMIC_ACQUIRE))
 		return;
 	atomic_store_explicit(&g_everlive.muted, muted, __ATOMIC_RELAXED);
+	atomic_store_explicit(&g_everlive.osd_dirty, true, __ATOMIC_RELAXED);
 #ifdef HAVE_SDL2
 	if (muted) {
 		unsigned int dev = atomic_load_explicit(&g_everlive.audio_dev,

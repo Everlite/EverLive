@@ -30,8 +30,10 @@ from viewer_settings import (
     _trusted_helper,
     card_display_name,
     card_doctor_hint,
+    card_picker_label,
     card_profile,
     card_selection_id,
+    card_slot_tag,
     detect_capture_cards,
     detect_card_profile,
     everlive_onboarding,
@@ -378,6 +380,7 @@ class CardControlsMixin:
                 error=err_text,
                 doctor_hint=hint_text,
                 doctor_checks=doctor_checks,
+                cards=self._capture_cards,
             )
             combo.setItemText(idx, text)
             combo.setItemData(idx, tip, Qt.ToolTipRole)
@@ -396,18 +399,26 @@ class CardControlsMixin:
                 is_warn = bool(
                     err_text or is_unbound or card.get("mode") == "unknown" or bool(hint_text)
                 )
+                primary = card_picker_label(card)
+                if rec_text:
+                    primary = f"{primary} · ● {rec_text}"
+                if err_text:
+                    short_err = err_text if len(err_text) <= 36 else f"{err_text[:35]}…"
+                    primary = f"{primary} · ⚠ {short_err}"
+                slot_tag = card_slot_tag(card, cards=self._capture_cards)
                 combo.set_item_meta(
-                    idx, card_profile.card_short_name(card.get("model")), warn=is_warn
+                    idx,
+                    card_profile.card_short_name(card.get("model")),
+                    warn=is_warn,
+                    primary_label=primary,
+                    slot_tag=slot_tag,
+                    is_active=is_active,
                 )
             if is_active:
                 active_tip = tip
         combo.blockSignals(False)
         combo.updateGeometry()
         combo.update()
-
-        view = combo.view()
-        if view is not None:
-            view.setMinimumWidth(440)
 
         base_tip = (
             "Capture card used by the Console Hub. Inspector and bottom-bar "
@@ -449,14 +460,14 @@ class CardControlsMixin:
                 continue
             model = str(card.get("model") or "")
             short_label = card_profile.card_short_name(model) or model.upper() or cid
-            bus = str(card.get("pci") or card.get("usb_port") or "")
+            bus = card_slot_tag(card, cards=cards)
             if cid == current_id:
                 active_index = len(entries)
             entries.append(
                 {
                     "id": cid,
                     "short_label": short_label,
-                    "display_name": card_display_name(card),
+                    "display_name": card_picker_label(card),
                     "bus": bus,
                 }
             )

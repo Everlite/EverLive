@@ -212,6 +212,77 @@ class FullscreenCardSwitchPreservationTests(unittest.TestCase):
         host._sync_osd_cards()
         self.assertEqual(host._ipc.set_osd_cards.call_count, 1)
 
+    def test_sync_osd_cards_pushes_single_card_on_attach(self) -> None:
+        class DummySingle(ev.MainWindow):
+            def __init__(self):
+                self._capture_cards = [
+                    {"pci": "0000:03:00.0", "model": "gc570d", "mode": "vfio", "driver": "vfio-pci"},
+                ]
+                self.streamer = mock.Mock(hw_info=self._capture_cards[0])
+                self._ipc = mock.Mock(connected=True)
+                self._ipc.set_osd_cards.return_value = True
+                self._last_osd_cards_payload = None
+
+        host = DummySingle()
+        host._sync_osd_cards()
+        host._ipc.set_osd_cards.assert_called_once()
+        entries, active_idx = host._ipc.set_osd_cards.call_args[0]
+        self.assertEqual(len(entries), 1)
+        self.assertEqual(active_idx, 0)
+        self.assertEqual(entries[0]["id"], "0000:03:00.0")
+        self.assertEqual(entries[0]["bus"], "03:00.0")
+        self.assertEqual(entries[0]["display_name"], "GC570D · Live Gamer DUO")
+
+    def test_card_picker_label_and_slot_tag_formats(self) -> None:
+        usb_card = {
+            "pci": None,
+            "usb_port": "1-2",
+            "model": "gc553g2",
+            "driver": "uvcvideo",
+            "mode": "uvc",
+            "bus": "usb",
+        }
+        self.assertEqual(ev.card_picker_label(usb_card), "GC553G2 · Live Gamer ULTRA 2.1")
+        self.assertEqual(ev.card_slot_tag(usb_card), "USB")
+
+        c1 = {"pci": "0000:06:00.0", "model": "gc570d", "mode": "vfio"}
+        c2 = {"pci": "0001:85:00.0", "model": "gc573", "mode": "vfio"}
+        self.assertEqual(ev.card_slot_tag(c1, [c1]), "06:00.0")
+        self.assertEqual(ev.card_slot_tag(c1, [c1, c2]), "0000:06:00.0")
+
+    def test_osd_position_change_propagates_top_and_bottom_over_ipc(self) -> None:
+        class DummyPos(ev.MainWindow):
+            def __init__(self):
+                self.saved_cfg = {"osd_position": "top"}
+                self._ipc = mock.Mock(connected=True)
+                self.streamer = mock.Mock(is_running=True)
+                self._pos_idx = 0
+                self._pos_values = ("top", "bottom")
+
+            def _current_pos(self):
+                return self._pos_values[self._pos_idx]
+
+        host = DummyPos()
+        host.combo_osd_pos = mock.Mock()
+        host.combo_osd_pos.count.return_value = 2
+        host.combo_osd_pos.currentIndex.side_effect = lambda: host._pos_idx
+        host.combo_osd_pos.currentData.side_effect = lambda: host._current_pos()
+
+        def _set_idx(idx: int):
+            host._pos_idx = idx
+            host.on_osd_pos_changed()
+
+        host.combo_osd_pos.setCurrentIndex.side_effect = _set_idx
+
+        with mock.patch("viewer_card_ui.save_settings"), mock.patch.object(ev, "save_settings"):
+            host._cycle_osd_position()
+            host._ipc.set_osd_position.assert_called_with("bottom")
+            self.assertEqual(host.saved_cfg["osd_position"], "bottom")
+
+            host._cycle_osd_position()
+            host._ipc.set_osd_position.assert_called_with("top")
+            self.assertEqual(host.saved_cfg["osd_position"], "top")
+
 
 if __name__ == "__main__":
     unittest.main()

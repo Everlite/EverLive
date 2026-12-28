@@ -112,6 +112,7 @@ static struct everlive_osd_stats g_stats;
 static struct everlive_osd_popup g_popup;
 static bool g_popup_open;
 static bool g_popup_dragging;
+static bool g_volume_dragging;
 static bool g_popup_dirty;
 static enum everlive_osd_popup_kind g_popup_kind;
 static int g_popup_selected;
@@ -177,6 +178,7 @@ static void quicknav_hide(void)
 	g_quicknav_wake_ms = 0;
 	g_popup_open = false;
 	g_popup_dragging = false;
+	g_volume_dragging = false;
 	g_popup_kind = EVERLIVE_OSD_POPUP_NONE;
 	g_popup_hover = -1;
 	g_hover_action = EVERLIVE_OSD_ACTION_NONE;
@@ -188,7 +190,8 @@ static bool quicknav_is_active(void)
 {
 	if (!g_quicknav_enabled)
 		return false;
-	if (g_popup_open || g_popup_dragging || g_hover_action != EVERLIVE_OSD_ACTION_NONE)
+	if (g_popup_open || g_popup_dragging || g_volume_dragging ||
+	    g_hover_action != EVERLIVE_OSD_ACTION_NONE)
 		return true;
 	return (now_ms() - g_quicknav_wake_ms < 3000ULL);
 }
@@ -353,11 +356,26 @@ static void apply_cmd(const struct hws_ipc_cmd *cmd)
 	char msg[96];
 
 	switch (cmd->kind) {
-	case HWS_IPC_CMD_AUDIO_GAIN:
-		atomic_store(&g_gain, cmd->f < 0.f ? 0.f : cmd->f > 1.5f ? 1.5f : cmd->f);
+	case HWS_IPC_CMD_AUDIO_GAIN: {
+		float max_gain = (float)EVERLIVE_OSD_VOLUME_MAX / 100.0f;
+
+		atomic_store(&g_gain,
+			     cmd->f < 0.f ? 0.f :
+			     cmd->f > max_gain ? max_gain : cmd->f);
+		if (cmd->f > 0.f)
+			atomic_store(&g_muted, false);
+#ifdef HAVE_SDL2
+		g_stats_dirty = true;
+#endif
+		hws_card_invalidate();
 		break;
+	}
 	case HWS_IPC_CMD_AUDIO_MUTE:
 		atomic_store(&g_muted, cmd->a != 0);
+#ifdef HAVE_SDL2
+		g_stats_dirty = true;
+#endif
+		hws_card_invalidate();
 		break;
 	case HWS_IPC_CMD_AUDIO_CHANNELS:
 		break;	/* stereo is the only layout */
@@ -880,6 +898,29 @@ static void hws_card_update(SDL_Renderer *r, SDL_Window *win,
 				win_w, win_h, &g_card);
 }
 
+static int hws_effective_cards(const struct everlive_osd_card_entry **out,
+			       int *active_out)
+{
+	static const struct everlive_osd_card_entry fallback = {
+		.id = "hwsuhd",
+		.short_label = "HWS UHD",
+		.display_name = "HWS UHD \xC2\xB7 4K60 Capture",
+	};
+
+	if (g_osd_card_count > 0) {
+		if (out)
+			*out = g_osd_cards;
+		if (active_out)
+			*active_out = g_osd_card_active;
+		return g_osd_card_count;
+	}
+	if (out)
+		*out = &fallback;
+	if (active_out)
+		*active_out = 0;
+	return 1;
+}
+
 static void hws_popup_build(SDL_Renderer *r, float scale)
 {
 	if (!g_popup_open)
@@ -893,6 +934,8 @@ static void hws_popup_build(SDL_Renderer *r, float scale)
 					: EVERLIVE_OSD_ACTION_NONE);
 		const struct everlive_osd_hitbox *anchor = NULL;
 		int min_width = 0;
+		const struct everlive_osd_card_entry *cards = NULL;
+		int card_count = 0;
 
 		if (anchor_action != EVERLIVE_OSD_ACTION_NONE) {
 			for (int i = 0; i < g_card.hit_count; i++) {
@@ -904,11 +947,12 @@ static void hws_popup_build(SDL_Renderer *r, float scale)
 		}
 		if (anchor)
 			min_width = anchor->rect.w;
+		if (g_popup_kind == EVERLIVE_OSD_POPUP_CARDS)
+			card_count = hws_effective_cards(&cards, NULL);
 		everlive_osd_build_popup(r, g_popup_kind, g_popup_selected,
 					 g_popup_hover, g_popup_volume,
 					 atomic_load(&g_muted),
-					 g_osd_card_count > 0 ? g_osd_cards : NULL,
-					 g_osd_card_count, min_width,
+					 cards, card_count, min_width,
 					 g_osd_pos == HWS_IPC_OSD_BOTTOM,
 					 scale, &g_popup);
 	}
@@ -979,14 +1023,18 @@ static void hws_draw_card(SDL_Renderer *r, SDL_Window *win,
 	(void)out_h;
 }
 
+#ifndef EVERLIVE_OSD_VOLUME_MAX
+#define EVERLIVE_OSD_VOLUME_MAX 100
+#endif
+
 static void hws_apply_volume(SDL_Renderer *r, SDL_Window *win, int pct)
 {
 	(void)r;
 	(void)win;
 	if (pct < 0)
 		pct = 0;
-	if (pct > 150)
-		pct = 150;
+	if (pct > EVERLIVE_OSD_VOLUME_MAX)
+		pct = EVERLIVE_OSD_VOLUME_MAX;
 	atomic_store(&g_gain, (float)pct / 100.0f);
 	if (pct > 0)
 		atomic_store(&g_muted, false);
@@ -1123,7 +1171,8 @@ static void hws_render_tooltip(SDL_Renderer *r, int win_w, int win_h,
 	const struct everlive_osd_hitbox *anchor;
 	SDL_Rect screen;
 
-	if (g_popup_open || g_hover_action == EVERLIVE_OSD_ACTION_NONE)
+	if (g_popup_open || g_volume_dragging ||
+	    g_hover_action == EVERLIVE_OSD_ACTION_NONE)
 		return;
 	anchor = hws_card_hit(g_hover_action);
 	if (!anchor)
@@ -1143,6 +1192,26 @@ static void hws_render_tooltip(SDL_Renderer *r, int win_w, int win_h,
 					    win_w, win_h);
 }
 
+static void hws_inline_volume_event(SDL_Window *win, int x, bool press)
+{
+	SDL_Rect track = g_card.volume_track;
+	int rel;
+	int pct;
+
+	if (track.w <= 0)
+		return;
+	rel = x - (g_card_dest.x + track.x);
+	if (rel < 0)
+		rel = 0;
+	if (rel > track.w)
+		rel = track.w;
+	pct = (rel * EVERLIVE_OSD_VOLUME_MAX + track.w / 2) / track.w;
+	if (press)
+		g_volume_dragging = true;
+	if (g_volume_dragging)
+		hws_apply_volume(NULL, win, pct);
+}
+
 static void hws_mouse_track(SDL_Window *win, int x, bool press)
 {
 	SDL_Rect track = g_popup.volume_track;
@@ -1155,7 +1224,8 @@ static void hws_mouse_track(SDL_Window *win, int x, bool press)
 		rel = 0;
 	if (rel > track.w)
 		rel = track.w;
-	pct = track.w > 0 ? (rel * 150 + track.w / 2) / track.w : 0;
+	pct = track.w > 0 ?
+		(rel * EVERLIVE_OSD_VOLUME_MAX + track.w / 2) / track.w : 0;
 	if (press)
 		g_popup_dragging = true;
 	if (g_popup_dragging)
@@ -1255,10 +1325,17 @@ static bool hws_handle_mouse(SDL_Event *event, SDL_Window *win)
 
 	if (event->type == SDL_MOUSEBUTTONUP &&
 	    event->button.button == SDL_BUTTON_LEFT) {
+		bool was_dragging = g_popup_dragging || g_volume_dragging;
+
 		g_popup_dragging = false;
-		return true;
+		g_volume_dragging = false;
+		return was_dragging;
 	}
 	if (event->type == SDL_MOUSEMOTION) {
+		if (g_volume_dragging) {
+			hws_inline_volume_event(win, event->motion.x, false);
+			return true;
+		}
 		if (g_popup_dragging)
 			hws_mouse_track(win, event->motion.x, false);
 		return false;
@@ -1393,9 +1470,12 @@ static bool hws_handle_mouse(SDL_Event *event, SDL_Window *win)
 			g_popup_hover = -1;
 			everlive_osd_destroy_popup(&g_popup);
 		} else {
+			int active_card = 0;
+
+			(void)hws_effective_cards(NULL, &active_card);
 			hws_set_hover(EVERLIVE_OSD_ACTION_NONE);
 			g_popup_kind = EVERLIVE_OSD_POPUP_CARDS;
-			g_popup_selected = g_osd_card_active;
+			g_popup_selected = active_card;
 			g_popup_hover = -1;
 			g_popup_open = true;
 			g_popup_dirty = true;
@@ -1416,14 +1496,7 @@ static bool hws_handle_mouse(SDL_Event *event, SDL_Window *win)
 		hws_card_invalidate();
 		break;
 	case EVERLIVE_OSD_ACTION_VOLUME:
-		hws_set_hover(EVERLIVE_OSD_ACTION_NONE);
-		g_popup_kind = EVERLIVE_OSD_POPUP_VOLUME;
-		g_popup_selected = 0;
-		g_popup_hover = -1;
-		g_popup_volume = (int)lrintf(atomic_load(&g_gain) * 100.0f);
-		g_popup_open = true;
-		g_popup_dirty = true;
-		everlive_osd_destroy_popup(&g_popup);
+		hws_inline_volume_event(win, x, true);
 		break;
 	case EVERLIVE_OSD_ACTION_MUTE:
 		handle_key(win, SDLK_m, 0);
@@ -1741,13 +1814,16 @@ static void handle_key(SDL_Window *win, SDL_Keycode k, Uint16 mod)
 	case SDLK_PLUS:
 	case SDLK_EQUALS:
 	case SDLK_DOWN:
-	case SDLK_MINUS:
+	case SDLK_MINUS: {
+		float max_gain = (float)EVERLIVE_OSD_VOLUME_MAX / 100.0f;
+
 		gain = atomic_load(&g_gain) + ((k == SDLK_DOWN || k == SDLK_MINUS) ? -0.05f : 0.05f);
-		gain = gain < 0.f ? 0.f : gain > 1.5f ? 1.5f : gain;
+		gain = gain < 0.f ? 0.f : gain > max_gain ? max_gain : gain;
 		atomic_store(&g_gain, gain);
 		snprintf(msg, sizeof(msg), "Volume %d%%", (int)lrintf(gain * 100.f));
 		toast(msg);
 		break;
+	}
 	case SDLK_m:
 		atomic_store(&g_muted, !atomic_load(&g_muted));
 		toast(atomic_load(&g_muted) ? "Muted" : "Unmuted");
@@ -2123,8 +2199,9 @@ int main(int argc, char **argv)
 		case OPT_INTEGER: g_scale_integer = true; break;
 		case 'v': {
 			float g = strtof(optarg, NULL);
+			float max_gain = (float)EVERLIVE_OSD_VOLUME_MAX / 100.0f;
 
-			atomic_store(&g_gain, g < 0.f ? 0.f : g > 1.5f ? 1.5f : g);
+			atomic_store(&g_gain, g < 0.f ? 0.f : g > max_gain ? max_gain : g);
 			break;
 		}
 		case OPT_MUTE: atomic_store(&g_muted, true); break;

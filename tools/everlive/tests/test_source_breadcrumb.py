@@ -208,6 +208,35 @@ class SourceBreadcrumbTests(unittest.TestCase):
         self.assertTrue(win.lbl_source_slash.isHidden())
         self.assertTrue(win.combo_duo_input.isHidden())
 
+    def test_breadcrumb_popup_sizing_and_delegate(self) -> None:
+        win = self._make_window([GC570D])
+        self.addCleanup(win.deleteLater)
+        view = win.combo_card.view()
+        self.assertIsNotNone(view)
+        self.assertEqual(view.objectName(), "sourceBreadcrumbPopup")
+        sz = win.combo_card.popup_content_size()
+        self.assertEqual(sz.height(), 32 + 12)
+        self.assertLess(sz.width(), 440)
+        win.combo_card.showPopup()
+        self.assertTrue(view.isVisible())
+        win.combo_card.hidePopup()
+
+    def test_header_controls_share_equal_height_and_vertical_alignment(self) -> None:
+        win = self._make_window([GC570D])
+        self.addCleanup(win.deleteLater)
+        win.show()
+        self.app.processEvents()
+
+        self.assertEqual(win.source_group.height(), ui_theme.CONTROL_H)
+        self.assertEqual(win.action_group.height(), ui_theme.CONTROL_H)
+        self.assertEqual(win.combo_ui_mode.height(), ui_theme.CONTROL_H)
+        self.assertEqual(win.source_group.y(), win.action_group.y())
+        self.assertEqual(win.action_group.y(), win.combo_ui_mode.y())
+        self.assertEqual(win.combo_duo_input.height(), 28)
+        self.assertEqual(win.combo_duo_input._buttons[0].height(), 24)
+        self.assertEqual(win.btn_launch.height(), ui_theme.CONTROL_H - 2)
+        self.assertEqual(win.btn_launch.y(), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -18,6 +18,7 @@
 #include "everlive_osd_theme.h"
 
 #define EVERLIVE_OSD_MAX_CARDS	8
+#define EVERLIVE_OSD_VOLUME_MAX	100
 
 /* Font Awesome Free 6 solid codepoints. */
 #define EVERLIVE_OSD_ICON_CHEVRON	0xF078
@@ -128,6 +129,7 @@ struct everlive_osd_card {
 	int input_index;
 	int aspect_index;
 	bool scale_integer;
+	SDL_Rect volume_track;
 	struct everlive_osd_hitbox hits[EVERLIVE_OSD_ACTION_COUNT];
 	int hit_count;
 };

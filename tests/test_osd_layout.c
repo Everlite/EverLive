@@ -19,27 +19,27 @@ static void test_top_and_bottom_placement(void)
 	int win_w = 1920;
 	int win_h = 1080;
 
-	/* Top position: Quick Nav Bar Top-Left, Stats Card Top-Right */
+	/* Top position: Quick Nav Bar centered, Stats Card Top-Right */
 	everlive_osd_place_card(&card_dest, &card, false, 1.0f, win_w, win_h);
 	everlive_osd_place_stats(&stats_dest, &stats, false, &card_dest, true,
 				 1.0f, win_w, win_h);
-	assert(card_dest.x == 34);
+	assert(card_dest.x == (win_w - card.width) / 2);
 	assert(card_dest.y == 34);
 	assert(stats_dest.x == win_w - 34 - stats.width);
 	assert(stats_dest.y == 34);
 	assert(card_dest.x + card_dest.w < stats_dest.x);
 
-	/* Bottom position: Quick Nav Bar Bottom-Left, Stats Card Bottom-Right */
+	/* Bottom position: Quick Nav Bar centered, Stats Card Bottom-Right */
 	everlive_osd_place_card(&card_dest, &card, true, 1.0f, win_w, win_h);
 	everlive_osd_place_stats(&stats_dest, &stats, true, &card_dest, true,
 				 1.0f, win_w, win_h);
-	assert(card_dest.x == 34);
+	assert(card_dest.x == (win_w - card.width) / 2);
 	assert(card_dest.y == win_h - 34 - card.height);
 	assert(stats_dest.x == win_w - 34 - stats.width);
 	assert(stats_dest.y == win_h - 34 - stats.height);
 	assert(card_dest.x + card_dest.w < stats_dest.x);
 
-	/* Max width leaves room for left-anchored card + margins + gap */
+	/* Max width leaves room for centered card + right margin + gap */
 	int max_w = everlive_osd_stats_max_width(win_w, card.width, 1.0f);
 	assert(max_w >= 160 && max_w <= win_w / 2);
 }
@@ -51,22 +51,34 @@ static void test_popup_direction(void)
 		.height = 128,
 		.kind = EVERLIVE_OSD_POPUP_CARDS,
 	};
-	SDL_Rect card_top = { .x = 34, .y = 34, .w = 620, .h = 48 };
-	SDL_Rect card_bot = { .x = 34, .y = 1080 - 34 - 48, .w = 620, .h = 48 };
+	SDL_Rect card_top = { .x = (1920 - 620) / 2, .y = 34, .w = 620, .h = 48 };
+	SDL_Rect card_bot = { .x = (1920 - 620) / 2, .y = 1080 - 34 - 48, .w = 620, .h = 48 };
 	SDL_Rect anchor = { .x = 12, .y = 8, .w = 120, .h = 32 };
 	SDL_Rect dst = { 0 };
 
-	/* osd_position == top -> opens downward */
+	/* osd_position == top -> floating 6px below Quick Navigation Bar */
 	everlive_osd_place_popup(&dst, &popup, &card_top, &anchor, false, 1.0f,
 				 1920, 1080);
 	assert(dst.x == card_top.x + anchor.x);
-	assert(dst.y == card_top.y + anchor.y + anchor.h);
+	assert(dst.y == card_top.y + card_top.h + 6);
 
-	/* osd_position == bottom -> opens upward */
+	/* osd_position == bottom -> floating 6px above Quick Navigation Bar */
 	everlive_osd_place_popup(&dst, &popup, &card_bot, &anchor, true, 1.0f,
 				 1920, 1080);
 	assert(dst.x == card_bot.x + anchor.x);
-	assert(dst.y + dst.h == card_bot.y + anchor.y);
+	assert(dst.y + dst.h == card_bot.y - 6);
+
+	/* Aspect popup floats identically with 6px gap outside Quick Navigation Bar */
+	popup.kind = EVERLIVE_OSD_POPUP_ASPECT;
+	everlive_osd_place_popup(&dst, &popup, &card_top, &anchor, false, 1.0f,
+				 1920, 1080);
+	assert(dst.x == card_top.x + anchor.x);
+	assert(dst.y == card_top.y + card_top.h + 6);
+
+	everlive_osd_place_popup(&dst, &popup, &card_bot, &anchor, true, 1.0f,
+				 1920, 1080);
+	assert(dst.x == card_bot.x + anchor.x);
+	assert(dst.y + dst.h == card_bot.y - 6);
 }
 
 static void test_parse_cards(void)
@@ -85,6 +97,14 @@ static void test_parse_cards(void)
 	assert(strcmp(entries[0].bus, "0000:03:00.0") == 0);
 	assert(strcmp(entries[1].id, "0000:85:00.0") == 0);
 	assert(strcmp(entries[1].short_label, "GC573") == 0);
+
+	/* Single-card spec parses cleanly */
+	n = everlive_osd_parse_cards(
+		"0000:03:00.0|GC570D|Live Gamer DUO · 03:00.0|0000:03:00.0",
+		entries, EVERLIVE_OSD_MAX_CARDS);
+	assert(n == 1);
+	assert(strcmp(entries[0].id, "0000:03:00.0") == 0);
+	assert(strcmp(entries[0].display_name, "Live Gamer DUO · 03:00.0") == 0);
 
 	assert(everlive_osd_parse_cards("", entries, EVERLIVE_OSD_MAX_CARDS) == 0);
 	assert(everlive_osd_parse_cards(NULL, entries, EVERLIVE_OSD_MAX_CARDS) == 0);
@@ -127,12 +147,17 @@ static void test_stats_formatting(void)
 	assert(strstr(buf, "Muted") != NULL);
 	assert(strstr(buf, "Vol Muted") == NULL);
 
-	/* Row 2: Live includes YUYV, Integer, Vol 80% */
+	/* Row 2: Live includes YUYV, Integer, Vol 80%, and clamps >100% to Vol 100% */
 	everlive_osd_format_stats_row2(buf, sizeof(buf), true, "YUYV",
 				       "16:9", true, 2, false, 80, NULL);
 	assert(strstr(buf, "YUYV") != NULL);
 	assert(strstr(buf, "Integer") != NULL);
 	assert(strstr(buf, "Vol 80%") != NULL);
+
+	assert(EVERLIVE_OSD_VOLUME_MAX == 100);
+	everlive_osd_format_stats_row2(buf, sizeof(buf), true, "YUYV",
+				       "Auto", false, 2, false, 150, NULL);
+	assert(strstr(buf, "Vol 100%") != NULL);
 }
 
 int main(void)

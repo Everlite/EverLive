@@ -227,12 +227,16 @@ void apply_ipc_command(const struct gc573_ipc_cmd *cmd,
 				 __ATOMIC_RELAXED);
 		if (cmd->f > 0.0f)
 			__atomic_store_n(&g_audio_mute_flag, 0, __ATOMIC_RELAXED);
+		g_stats_dirty = true;
+		osd_card_invalidate();
 		printf("[IPC] Audio gain: %d%%\n",
 		       (int)(cmd->f * 100.0f + 0.5f));
 		break;
 	case GC573_IPC_CMD_AUDIO_MUTE:
 		__atomic_store_n(&g_audio_mute_flag, cmd->a ? 1 : 0,
 				 __ATOMIC_RELAXED);
+		g_stats_dirty = true;
+		osd_card_invalidate();
 		printf("[IPC] Audio mute: %s\n", cmd->a ? "on" : "off");
 		break;
 	case GC573_IPC_CMD_AUDIO_CHANNELS: {
