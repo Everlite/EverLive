@@ -572,7 +572,7 @@ void apply_app_identity(void);
 void set_window_icon(SDL_Window *window);
 void embed_revert_focus(SDL_Window *window);
 void embed_forward_key(SDL_Window *window, const SDL_Event *ev, KeySym fallback_sym);
-void embed_window_attach(SDL_Window *window);
+bool embed_window_attach(SDL_Window *window);
 void embed_window_sync_size(SDL_Window *window);
 int presentation_open(SDL_Window **window, SDL_Renderer **renderer,
 		      SDL_Texture **texture, uint32_t width, uint32_t height);

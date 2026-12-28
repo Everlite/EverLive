@@ -1197,10 +1197,17 @@ int main(int argc, char *argv[])
 			int request = __atomic_exchange_n(&g_mode_request, 0,
 							  __ATOMIC_ACQ_REL);
 
-			if (request)
+			if (request) {
 				switch_output_mode(
 					request == GC573_IPC_MODE_GAMING,
 					&window, &renderer, &texture, &standby);
+				publish_ipc_stats(have_signal, streaming,
+						  &current_sig,
+						  input_width, input_height,
+						  output_width, output_height,
+						  displayed_fps, last_frames,
+						  &video, &audio, &v4l2_sink);
+			}
 		}
 
 		framegen_maybe_rebuild_presentation(&window, &renderer, &texture,

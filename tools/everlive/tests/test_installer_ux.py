@@ -422,6 +422,143 @@ class TestInstallerUX(unittest.TestCase):
                     proc.kill()
                     proc.wait(timeout=2)
 
+    def test_uninstall_stops_user_services_and_removes_unit_files(self) -> None:
+        run_sys_src = _extract_func(UNINSTALL_SH, "run_systemctl_user")
+        stop_svc_src = _extract_func(UNINSTALL_SH, "stop_and_remove_user_services")
+
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            fake_home = td_path / "home"
+            user_systemd = fake_home / ".config" / "systemd" / "user"
+            wants = user_systemd / "default.target.wants"
+            dropin = user_systemd / "everlive.service.d"
+            wants.mkdir(parents=True)
+            dropin.mkdir(parents=True)
+            for unit in ("everlive.service", "opengc570d-userd.service", "everlive-userd.service"):
+                (user_systemd / unit).write_text("[Unit]\n", encoding="utf-8")
+                (wants / unit).symlink_to(user_systemd / unit)
+            (dropin / "10-memlock.conf").write_text("[Service]\n", encoding="utf-8")
+
+            mock_bin = td_path / "bin"
+            mock_bin.mkdir()
+            calls_log = td_path / "systemctl.log"
+            mock_systemctl = mock_bin / "systemctl"
+            mock_systemctl.write_text(
+                f"#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{calls_log}'\nexit 0\n",
+                encoding="utf-8",
+            )
+            mock_systemctl.chmod(0o755)
+
+            script = (
+                "#!/usr/bin/env bash\n"
+                "set -euo pipefail\n"
+                f"PATH='{mock_bin}:/usr/bin:/bin'\n"
+                "TARGET_USER=root\n"
+                "TARGET_UID=0\n"
+                f"TARGET_HOME='{fake_home}'\n"
+                f"EVERLIVE_RUNTIME='{td_path}/run'\n"
+                f"{run_sys_src}\n"
+                f"{stop_svc_src}\n"
+                "stop_and_remove_user_services\n"
+            )
+            res = subprocess.run(
+                ["bash", "-c", script], capture_output=True, text=True, check=False
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            logged = calls_log.read_text(encoding="utf-8").splitlines()
+            for unit in ("everlive.service", "opengc570d-userd.service", "everlive-userd.service"):
+                self.assertIn(f"--user stop {unit}", logged)
+                self.assertIn(f"--user disable {unit}", logged)
+                self.assertFalse((user_systemd / unit).exists())
+                self.assertFalse((wants / unit).exists())
+            self.assertFalse((dropin / "10-memlock.conf").exists())
+
+    def test_uninstall_unbinds_only_everlive_vfio_cards(self) -> None:
+        unbind_src = _extract_func(UNINSTALL_SH, "unbind_vfio_cards")
+
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            sys_root = td_path / "sys"
+            pci_dir = sys_root / "bus" / "pci" / "devices"
+            vfio_drv = sys_root / "bus" / "pci" / "drivers" / "vfio-pci"
+            vfio_drv.mkdir(parents=True)
+            state_dir = td_path / "state"
+            state_dir.mkdir()
+            (state_dir / "marker").write_text("1\n", encoding="utf-8")
+
+            def _add_pci(bdf: str, v: str, d: str, sv: str, sd: str):
+                dev = pci_dir / bdf
+                dev.mkdir(parents=True)
+                (dev / "vendor").write_text(v + "\n", encoding="utf-8")
+                (dev / "device").write_text(d + "\n", encoding="utf-8")
+                (dev / "subsystem_vendor").write_text(sv + "\n", encoding="utf-8")
+                (dev / "subsystem_device").write_text(sd + "\n", encoding="utf-8")
+                (dev / "driver_override").write_text("vfio-pci\n", encoding="utf-8")
+                (dev / "driver").symlink_to(vfio_drv)
+
+            _add_pci("0000:0a:00.0", "0x1461", "0x0054", "0x1461", "0x5730")
+            _add_pci("0000:0b:00.0", "0x1461", "0x0054", "0x1461", "0x5700")
+            _add_pci("0000:0c:00.0", "0x8888", "0x8581", "0x1234", "0x0007")
+            _add_pci("0000:0d:00.0", "0x10de", "0x2684", "0x10de", "0x0000")  # Unrelated GPU
+
+            calls_log = td_path / "unbind.log"
+            mock_helper = td_path / "mock-vfio-bind"
+            mock_helper.write_text(
+                f"#!/bin/sh\nprintf '%s\\n' \"$*\" >> '{calls_log}'\nexit 0\n",
+                encoding="utf-8",
+            )
+            mock_helper.chmod(0o755)
+
+            script = (
+                "#!/usr/bin/env bash\n"
+                "set -euo pipefail\n"
+                f"export EVERLIVE_SYS_ROOT='{sys_root}'\n"
+                f"export EVERLIVE_VFIO_STATE_DIR='{state_dir}'\n"
+                f"{unbind_src}\n"
+                f"unbind_vfio_cards '{mock_helper}'\n"
+            )
+            res = subprocess.run(
+                ["bash", "-c", script], capture_output=True, text=True, check=False
+            )
+            self.assertEqual(res.returncode, 0, res.stderr)
+            calls = calls_log.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(
+                calls,
+                [
+                    "--card gc573 --bdf 0000:0a:00.0 --unbind",
+                    "--card gc570d --bdf 0000:0b:00.0 --unbind",
+                    "--card hwsuhd --bdf 0000:0c:00.0 --unbind",
+                ],
+            )
+            self.assertFalse(state_dir.exists())
+
+    def test_uninstall_script_and_arch_hooks_cover_usr_lib_and_vfio(self) -> None:
+        uninstall_text = UNINSTALL_SH.read_text(encoding="utf-8")
+        for expected in (
+            "/usr/lib/systemd/user/everlive.service",
+            "/usr/lib/udev/rules.d/70-everlive.rules",
+            "/usr/share/pipewire/pipewire.conf.d/50-everlive-capture.conf",
+            "stop_and_remove_user_services",
+            "unbind_vfio_cards",
+        ):
+            self.assertIn(expected, uninstall_text)
+
+        for hook in (
+            REPO_ROOT / "packaging" / "arch" / "everlive" / "everlive.install",
+            REPO_ROOT / "packaging" / "arch" / "everlive-git" / "everlive.install",
+        ):
+            proc = subprocess.run(
+                ["bash", "-n", str(hook)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            hook_text = hook.read_text(encoding="utf-8")
+            self.assertIn("pre_remove()", hook_text)
+            self.assertIn("post_remove()", hook_text)
+            self.assertIn("everlive-vfio-bind", hook_text)
+
 
 if __name__ == "__main__":
     unittest.main()

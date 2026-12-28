@@ -596,21 +596,28 @@ static bool embed_info(SDL_Window *w, Display **dpy, Window *self)
 	return true;
 }
 
-static void embed_attach(SDL_Window *w)
+static bool embed_attach(SDL_Window *w)
 {
 	Display *dpy;
 	Window self, parent = (Window)g_parent_winid;
 	XWindowAttributes attr;
 	int (*old)(Display *, XErrorEvent *);
 
-	if (!g_parent_winid || !embed_info(w, &dpy, &self)) {
-		if (g_parent_winid)
-			fprintf(stderr, "[HWS-USER][WARN] --parent-winid needs SDL on X11\n");
-		return;
+	if (!g_parent_winid)
+		return true;
+	if (!embed_info(w, &dpy, &self)) {
+		fprintf(stderr, "[HWS-USER][WARN] --parent-winid needs SDL on X11\n");
+		return false;
 	}
 	old = XSetErrorHandler(x11_ignore_error);
 	memset(&attr, 0, sizeof(attr));
-	if (XGetWindowAttributes(dpy, parent, &attr) && attr.width > 1 && attr.height > 1) {
+	if (!XGetWindowAttributes(dpy, parent, &attr)) {
+		XSetErrorHandler(old);
+		fprintf(stderr, "[HWS-USER][WARN] embedded parent X11 window 0x%lx unavailable\n",
+			g_parent_winid);
+		return false;
+	}
+	if (attr.width > 1 && attr.height > 1) {
 		g_embed_w = attr.width;
 		g_embed_h = attr.height;
 	} else {
@@ -629,6 +636,7 @@ static void embed_attach(SDL_Window *w)
 	g_embed_sync_ms = now_ms();
 	printf("[HWS-USER] embedded into X11 window 0x%lx (%dx%d)\n", g_parent_winid,
 	       g_embed_w, g_embed_h);
+	return true;
 }
 
 static void embed_sync(SDL_Window *w)
@@ -663,11 +671,14 @@ static void embed_sync(SDL_Window *w)
 	XSetErrorHandler(old);
 }
 #else
-static void embed_attach(SDL_Window *w)
+static bool embed_attach(SDL_Window *w)
 {
 	(void)w;
-	if (g_parent_winid)
+	if (g_parent_winid) {
 		fprintf(stderr, "[HWS-USER][WARN] built without X11: --parent-winid ignored\n");
+		return false;
+	}
+	return true;
 }
 
 static void embed_sync(SDL_Window *w)
@@ -1727,12 +1738,22 @@ static void run_window(void)
 		g_headless = true;
 		return;
 	}
-	embed_attach(win);
+	if (g_parent_winid && !embed_attach(win)) {
+		SDL_DestroyWindow(win);
+		g_headless = true;
+		return;
+	}
 	ren = SDL_CreateRenderer(win, -1, SDL_RENDERER_ACCELERATED |
 				 (g_vsync ? SDL_RENDERER_PRESENTVSYNC : 0));
 	if (!ren) {
 		fprintf(stderr, "[HWS-USER][ERROR] SDL_CreateRenderer: %s; running headless\n",
 			SDL_GetError());
+		SDL_DestroyWindow(win);
+		g_headless = true;
+		return;
+	}
+	if (g_parent_winid && !embed_attach(win)) {
+		SDL_DestroyRenderer(ren);
 		SDL_DestroyWindow(win);
 		g_headless = true;
 		return;
@@ -2160,6 +2181,10 @@ int main(int argc, char **argv)
 	while (!g_quit) {
 #ifdef HAVE_SDL2
 		if (!g_headless) {
+			if (g_parent_winid) {
+				SDL_SetHint(SDL_HINT_VIDEODRIVER, "x11");
+				(void)setenv("SDL_VIDEODRIVER", "x11", 1);
+			}
 			if (!SDL_WasInit(SDL_INIT_VIDEO) && SDL_InitSubSystem(SDL_INIT_VIDEO) < 0) {
 				fprintf(stderr, "[HWS-USER][WARN] SDL video: %s; running headless\n",
 					SDL_GetError());

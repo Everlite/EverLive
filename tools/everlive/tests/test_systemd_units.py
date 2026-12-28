@@ -24,18 +24,19 @@ UNIT_FILES = (
     REPO_ROOT / "tools" / "opengc570d-userd" / "opengc570d-userd.service",
 )
 
-REQUIRED_SERVICE_SETTINGS = {
-    "RestrictAddressFamilies": "AF_UNIX AF_INET AF_INET6",
-    "SystemCallArchitectures": "native",
-    "SystemCallFilter": "@system-service",
-    "LockPersonality": "yes",
-    "RestrictSUIDSGID": "yes",
-}
-
-# These are intentionally deferred: NNP blocks file capabilities, while the
-# filesystem options imply a user namespace that drops host CAP_IPC_LOCK.
+# In an unprivileged systemd --user manager, seccomp filters and
+# RestrictSUIDSGID= implicitly set PR_SET_NO_NEW_PRIVS=1 in the kernel, which
+# strips cap_ipc_lock=+ep on execve() and causes VFIO_IOMMU_MAP_DMA to fail
+# with ENOMEM (-12).  Filesystem namespace options imply a user namespace that
+# drops host CAP_IPC_LOCK.  Keep all of these off until the memlock strategy
+# changes.
 FORBIDDEN_SERVICE_SETTINGS = (
     "NoNewPrivileges",
+    "RestrictAddressFamilies",
+    "SystemCallArchitectures",
+    "SystemCallFilter",
+    "LockPersonality",
+    "RestrictSUIDSGID",
     "ProtectSystem",
     "ProtectHome",
     "PrivateTmp",
@@ -78,10 +79,6 @@ class UnitHardeningTests(unittest.TestCase):
             self.assertEqual("on-failure", settings.get("Restart"))
         with self.subTest(source=source, setting="RestartSec"):
             self.assertEqual("2", settings.get("RestartSec"))
-
-        for key, expected in REQUIRED_SERVICE_SETTINGS.items():
-            with self.subTest(source=source, setting=key):
-                self.assertEqual(expected, settings.get(key))
 
         for key in FORBIDDEN_SERVICE_SETTINGS:
             with self.subTest(source=source, setting=key):

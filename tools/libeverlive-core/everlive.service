@@ -11,7 +11,7 @@
 
 [Unit]
 Description=EverLive Universal Userspace Capture Service
-After=pipewire.service wireplumber.service
+After=graphical-session.target pipewire.service wireplumber.service
 Wants=pipewire.service
 StartLimitIntervalSec=60
 StartLimitBurst=5
@@ -21,16 +21,15 @@ Type=simple
 ExecStart=/usr/local/bin/everlive-service
 Restart=on-failure
 RestartSec=2
-# Safe user-unit hardening.  Keep NoNewPrivileges=, ProtectSystem=,
-# ProtectHome= and PrivateTmp= off until the VFIO memlock path no longer
-# depends on cap_ipc_lock=+ep on the installed engine: NoNewPrivileges blocks
-# file capabilities and user namespaces drop host CAP_IPC_LOCK, while a
-# per-user LimitMEMLOCK= cannot raise the user manager's hard limit.
-RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
-SystemCallArchitectures=native
-SystemCallFilter=@system-service
-LockPersonality=yes
-RestrictSUIDSGID=yes
+# In an unprivileged systemd --user manager, seccomp filters
+# (RestrictAddressFamilies=, SystemCallArchitectures=, SystemCallFilter=,
+# LockPersonality=) and RestrictSUIDSGID= implicitly enable PR_SET_NO_NEW_PRIVS=1
+# in the kernel, which strips cap_ipc_lock=+ep on execve() and causes
+# VFIO_IOMMU_MAP_DMA to fail with ENOMEM (-12).  Keep NoNewPrivileges=, those
+# seccomp/SUID directives, and filesystem namespace options (ProtectSystem=,
+# ProtectHome=, PrivateTmp=) off until the VFIO memlock path no longer depends
+# on file capabilities, because a per-user LimitMEMLOCK= cannot raise the user
+# manager's hard limit.
 # VFIO DMA pinning is provided by cap_ipc_lock=+ep on the installed engine.
 # When setcap is unavailable the installer adds a bounded LimitMEMLOCK drop-in.
 

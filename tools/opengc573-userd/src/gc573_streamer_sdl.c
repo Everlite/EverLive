@@ -608,7 +608,7 @@ void embed_forward_key(SDL_Window *window, const SDL_Event *ev, KeySym fallback_
 }
 #endif
 
-void embed_window_attach(SDL_Window *window)
+bool embed_window_attach(SDL_Window *window)
 {
 #if defined(SDL_VIDEO_DRIVER_X11)
 	SDL_SysWMinfo wminfo;
@@ -620,14 +620,14 @@ void embed_window_attach(SDL_Window *window)
 	int (*old_handler)(Display *, XErrorEvent *);
 
 	if (!window || !g_parent_winid)
-		return;
+		return true;
 
 	SDL_VERSION(&wminfo.version);
 	if (!SDL_GetWindowWMInfo(window, &wminfo) ||
 	    wminfo.subsystem != SDL_SYSWM_X11) {
 		pr_warn("Embedded mode requested (0x%lx), but SDL is not using X11",
 			g_parent_winid);
-		return;
+		return false;
 	}
 
 	dpy = wminfo.info.x11.display;
@@ -636,8 +636,13 @@ void embed_window_attach(SDL_Window *window)
 
 	old_handler = XSetErrorHandler(x11_ignore_error);
 	memset(&attr, 0, sizeof(attr));
-	if (XGetWindowAttributes(dpy, parent_xwin, &attr) &&
-	    attr.width > 1 && attr.height > 1) {
+	if (!XGetWindowAttributes(dpy, parent_xwin, &attr)) {
+		XSetErrorHandler(old_handler);
+		pr_warn("Embedded parent X11 window 0x%lx is unavailable",
+			g_parent_winid);
+		return false;
+	}
+	if (attr.width > 1 && attr.height > 1) {
 		g_embed_last_w = attr.width;
 		g_embed_last_h = attr.height;
 	} else {
@@ -687,8 +692,10 @@ void embed_window_attach(SDL_Window *window)
 	pr_info("Embedded SDL viewport (0x%lx) into parent X11 window 0x%lx (%dx%d)",
 		(unsigned long)sdl_xwin, g_parent_winid,
 		g_embed_last_w, g_embed_last_h);
+	return true;
 #else
 	(void)window;
+	return g_parent_winid == 0;
 #endif
 }
 
@@ -823,8 +830,13 @@ int presentation_open(SDL_Window **window, SDL_Renderer **renderer,
 	 * Ensure the final X11 window owned by the renderer is reparented into
 	 * the host container even if SDL_CreateRenderer recreated the window.
 	 */
-	if (g_parent_winid)
-		embed_window_attach(*window);
+	if (g_parent_winid && !embed_window_attach(*window)) {
+		SDL_DestroyRenderer(*renderer);
+		*renderer = NULL;
+		SDL_DestroyWindow(*window);
+		*window = NULL;
+		return -EIO;
+	}
 
 	if (want_vk && !g_fg_fallback) {
 		SDL_RendererInfo info;

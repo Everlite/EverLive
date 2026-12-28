@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import stat
 import subprocess  # nosec B404
 import sys
@@ -1066,9 +1067,51 @@ def _format_rec_dir_display(path: str) -> str:
 
 
 def _vfio_streamer_running(any_user: bool = False) -> bool:
-    # Both binaries are longer than 15 chars, so /proc/<pid>/comm is
-    # truncated to "gc573_user_stre" or "opengc570d-user".
-    return _proc_running("gc573_user_stre", any_user) or _proc_running("opengc570d-user", any_user)
+    # The binaries are longer than 15 chars, so /proc/<pid>/comm is
+    # truncated to "gc573_user_stre", "opengc570d-user", or "hws_user_stream".
+    return (
+        _proc_running("gc573_user_stre", any_user)
+        or _proc_running("opengc570d-user", any_user)
+        or _proc_running("hws_user_stream", any_user)
+    )
+
+
+def _terminate_vfio_streamers(remote_pid: Optional[int] = None) -> bool:
+    """Send SIGTERM to this user's running VFIO streamer(s), skipping multiview."""
+    prefixes = ("gc573_user_stre", "opengc570d-user", "hws_user_stream")
+    uid = os.getuid()
+
+    def _signal_if_matching(pid_int: int) -> bool:
+        if pid_int <= 1 or pid_int in _MULTIVIEW_PIDS:
+            return False
+        try:
+            if os.stat(f"/proc/{pid_int}").st_uid != uid:
+                return False
+            with open(f"/proc/{pid_int}/comm", "r") as f:
+                comm = f.read().strip()
+            if not comm.startswith(prefixes):
+                return False
+            os.kill(pid_int, signal.SIGTERM)
+            return True
+        except OSError:
+            return False
+
+    if isinstance(remote_pid, int) and remote_pid > 1:
+        if _signal_if_matching(remote_pid):
+            return True
+
+    try:
+        pids = os.listdir("/proc")
+    except OSError:
+        return False
+
+    signaled = False
+    for pid in pids:
+        if not pid.isdigit():
+            continue
+        if _signal_if_matching(int(pid)):
+            signaled = True
+    return signaled
 
 
 def _duo_service_active() -> bool:

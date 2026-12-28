@@ -684,7 +684,7 @@ static void sdl_x11_install_tolerant_handler(void)
 }
 #endif
 
-static void sdl_embed_attach(struct everlive_sdl *sdl)
+static bool sdl_embed_attach(struct everlive_sdl *sdl)
 {
 #if defined(SDL_VIDEO_DRIVER_X11)
 	SDL_SysWMinfo wminfo;
@@ -695,14 +695,18 @@ static void sdl_embed_attach(struct everlive_sdl *sdl)
 	int (*old_handler)(Display *, XErrorEvent *);
 
 	if (!sdl->window || !sdl->parent_winid)
-		return;
+		return true;
 
 	sdl->parent_lost = false;
 
 	SDL_VERSION(&wminfo.version);
 	if (!SDL_GetWindowWMInfo(sdl->window, &wminfo) ||
-	    wminfo.subsystem != SDL_SYSWM_X11)
-		return;
+	    wminfo.subsystem != SDL_SYSWM_X11) {
+		fprintf(stderr,
+			"[gc570d WARN] Embedded mode requested (0x%lx), but SDL is not using X11\n",
+			sdl->parent_winid);
+		return false;
+	}
 
 	dpy = wminfo.info.x11.display;
 	sdl_xwin = wminfo.info.x11.window;
@@ -710,8 +714,14 @@ static void sdl_embed_attach(struct everlive_sdl *sdl)
 
 	old_handler = XSetErrorHandler(gc570d_x11_ignore_error);
 	memset(&attr, 0, sizeof(attr));
-	if (XGetWindowAttributes(dpy, parent_xwin, &attr) &&
-	    attr.width > 1 && attr.height > 1) {
+	if (!XGetWindowAttributes(dpy, parent_xwin, &attr)) {
+		XSetErrorHandler(old_handler);
+		fprintf(stderr,
+			"[gc570d WARN] Embedded parent X11 window 0x%lx is unavailable\n",
+			sdl->parent_winid);
+		return false;
+	}
+	if (attr.width > 1 && attr.height > 1) {
 		sdl->embed_last_w = attr.width;
 		sdl->embed_last_h = attr.height;
 	} else {
@@ -737,8 +747,15 @@ static void sdl_embed_attach(struct everlive_sdl *sdl)
 	XSync(dpy, False);
 	XSetErrorHandler(old_handler);
 	sdl->embed_last_sync_ns = now_ns();
+	return true;
 #else
-	(void)sdl;
+	if (sdl->parent_winid) {
+		fprintf(stderr,
+			"[gc570d WARN] Built without X11: cannot embed into 0x%lx\n",
+			sdl->parent_winid);
+		return false;
+	}
+	return true;
 #endif
 }
 
@@ -1012,8 +1029,10 @@ static bool sdl_presentation_open(struct everlive_state *st,
 		fprintf(stderr, "[gc570d WARN] SDL window failed: %s\n", SDL_GetError());
 		return false;
 	}
-	if (sdl->parent_winid)
-		sdl_embed_attach(sdl);
+	if (sdl->parent_winid && !sdl_embed_attach(sdl)) {
+		sdl_presentation_close(sdl);
+		return false;
+	}
 
 	sdl->renderer = SDL_CreateRenderer(sdl->window, -1, renderer_flags);
 	if (!sdl->renderer) {
@@ -1026,8 +1045,10 @@ static bool sdl_presentation_open(struct everlive_state *st,
 			return false;
 		}
 	}
-	if (sdl->parent_winid)
-		sdl_embed_attach(sdl);
+	if (sdl->parent_winid && !sdl_embed_attach(sdl)) {
+		sdl_presentation_close(sdl);
+		return false;
+	}
 	SDL_SetRenderDrawBlendMode(sdl->renderer, SDL_BLENDMODE_BLEND);
 
 	if (st->opt.fullscreen && !sdl->parent_winid) {
@@ -2383,8 +2404,17 @@ static void everlive_switch_mode(struct everlive_state *st,
 			sdl->embed_last_h = 0;
 			sdl->embed_last_sync_ns = 0;
 			if (parent_winid) {
-				SDL_ShowWindow(sdl->window);
-				sdl_embed_attach(sdl);
+				if (!sdl_embed_attach(sdl)) {
+					fprintf(stderr,
+						"[gc570d WARN] mode.set: failed to embed into 0x%lx; staying headless\n",
+						parent_winid);
+					sdl_presentation_close(sdl);
+					*sdl_ready = false;
+					atomic_store_explicit(&st->headless,
+							      true,
+							      __ATOMIC_RELEASE);
+					return;
+				}
 			} else {
 				sdl_embed_detach(sdl);
 			}
@@ -2480,7 +2510,9 @@ static void *everlive_thread(void *arg)
 				sdl.stats_built_ns = 0;
 			}
 			for (i = 0; i < 2; i++) {
-				if (updated[i])
+				if (updated[i] ||
+				    (!sdl.texture[i] && st->frame[i].width &&
+				     st->frame[i].height))
 					sdl_update_texture(st, &sdl, i, &st->frame[i]);
 			}
 
