@@ -129,9 +129,7 @@ class RemoteTakeoverTests(unittest.TestCase):
             self.assertFalse(host._remote_docked)
             self.assertEqual(host.btn_remote_takeback.text(), "Docking…")
             self.assertFalse(host.btn_remote_takeback.isEnabled())
-            host._ipc.set_mode_async.assert_called_once_with(
-                "gaming", 0x12345, host._on_dock_reply
-            )
+            host._ipc.set_mode_async.assert_called_once_with("gaming", 0x12345, host._on_dock_reply)
 
             host._on_dock_reply({"result": {"ok": True}})
             self.assertGreater(host._dock_pending_until, 0.0)
@@ -201,7 +199,9 @@ class RemoteTakeoverTests(unittest.TestCase):
     def test_restore_headless_service_restarts_everlive_service(self) -> None:
         host = _FakeHost()
         host._background_service_was_active = True
-        with mock.patch.object(service_manager, "start", return_value=(True, "started")) as sm_start:
+        with mock.patch.object(
+            service_manager, "start", return_value=(True, "started")
+        ) as sm_start:
             host._restore_headless_service()
         sm_start.assert_called_once_with()
         self.assertFalse(host._background_service_was_active)
