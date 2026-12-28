@@ -22,7 +22,7 @@ EverLive supports optional **2×, 3×, and 4×** GPU frame generation on **GC573
 |:---|:---|
 | `off` (`none` / `native` / `0`) | Runs on SDL2's **OpenGL** renderer. No Vulkan instance is created, so `lsfg-vk` is 100% bypassed for minimum latency. |
 | `2x` / `3x` / `4x` (`60to120` / `60to180` / `60to240`) | Runs on SDL2's **Vulkan** renderer with `lsfg-vk` (`LSFGVK_MULTIPLIER=2\|3\|4`), FIFO VSync presentation, and `VK_LAYER_EVERLIVE_pacer` (`libeverlive-vk-pacer.so`). Each captured frame is presented once and multiplied by `2×`, `3×`, or `4×`. |
-| `30to60` / `30to90` / `30to120` (or `--fg-dedup`) | Enables the **phase-locked 30-in-60 MAD cadence deduplicator** (`gc573_fg_cadence_*`). For 30 FPS games inside a 60 Hz HDMI container (`A, A, B, B`), it drops duplicate frames so `lsfg-vk` receives clean `A, B` inputs and multiplies them to `60 / 90 / 120 FPS`. Unlocks automatically if sustained 60p motion resumes, and is bypassed above 90 Hz. |
+| `30to60` / `30to90` / `30to120` (or `--fg-dedup`) | Enables the **phase-locked 30-in-60 MAD cadence deduplicator** (`everlive_fg_cadence_*`). For 30 FPS games inside a 60 Hz HDMI container (`A, A, B, B`), it drops duplicate frames so `lsfg-vk` receives clean `A, B` inputs and multiplies them to `60 / 90 / 120 FPS`. Unlocks automatically if sustained 60p motion resumes, and is bypassed above 90 Hz. |
 | **UVC 30 → 60** (`uvc_framegen` on GC553G2) | Enables `2×` `lsfg-vk` (`LSFGVK_MULTIPLIER=2`, `LSFGVK_PACING_MODE=vsync`, `LSFGVK_OVERRIDE_PRESENT_MODE=1`) for 60 FPS UVC capture presets. |
 
 ---
@@ -30,8 +30,8 @@ EverLive supports optional **2×, 3×, and 4×** GPU frame generation on **GC573
 ## Where Settings Live
 
 - **`~/.config/everlive/settings.json`:** Persisted Console Hub configuration (`framegen_mode`, `fg_multiplier`, `fg_backend`, `fg_dedup`, `fg_flow_scale`, `fg_perf_mode`, `fg_low_latency`, `uvc_framegen`).
-- **`~/.config/everlive/lsfg.toml`:** Reference/diagnostic profile written by `gc573_fg_write_toml()` mirroring the active `LSFGVK_*` environment setup (the engine drives `lsfg-vk` via environment variables).
-- **Shader DLL discovery order (`gc573_fg_probe_system()`):**
+- **`~/.config/everlive/lsfg.toml`:** Reference/diagnostic profile written by `everlive_fg_write_toml()` mirroring the active `LSFGVK_*` environment setup (the engine drives `lsfg-vk` via environment variables).
+- **Shader DLL discovery order (`everlive_fg_probe_system()`):**
   1. `LSFGVK_DLL_PATH` environment variable
   2. `$XDG_CONFIG_HOME/lsfg-vk/conf.toml` or `~/.config/lsfg-vk/conf.toml` (`dll = "..."`)
   3. Steam libraries (`~/.local/share/Steam`, `~/.steam/steam`, and `steamapps/libraryfolders.vdf`)

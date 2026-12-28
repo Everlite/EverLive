@@ -16,13 +16,13 @@ bool g_trace_requested;
 bool g_headless;
 int g_mode_request;
 
-struct gc573_framegen *g_framegen;
+struct everlive_framegen *g_framegen;
 enum present_driver g_present_driver = PRESENT_DRIVER_OPENGL;
 bool g_fg_fallback;
 bool g_present_rebuild;
 pthread_mutex_t g_framegen_lock = PTHREAD_MUTEX_INITIALIZER;
-struct gc573_fg_config g_fg_config = {
-	.mode = GC573_FG_OFF,
+struct everlive_fg_config g_fg_config = {
+	.mode = EVERLIVE_FG_OFF,
 	.multiplier = 2,
 	.flow_scale = 1.0f,
 	.perf_mode = false,
@@ -256,33 +256,33 @@ int main(int argc, char *argv[])
 		} else if (strncmp(argv[i], "--hdr-exposure=", 15) == 0) {
 			g_hdr_exposure_ev = (float)atof(argv[i] + 15);
 		} else if (strcmp(argv[i], "--framegen") == 0 && i + 1 < argc) {
-			int mode = GC573_FG_OFF;
+			int mode = EVERLIVE_FG_OFF;
 			int mult = 2;
 
-			if (!gc573_fg_parse_spec(argv[++i], &mode, &mult))
+			if (!everlive_fg_parse_spec(argv[++i], &mode, &mult))
 				fprintf(stderr, "[FRAMEGEN] Unknown mode '%s'; using off\n",
 					argv[i]);
 			else {
 				g_fg_config.mode = mode;
-				if (mode != GC573_FG_OFF)
+				if (mode != EVERLIVE_FG_OFF)
 					g_fg_config.multiplier = mult;
 			}
 		} else if (strncmp(argv[i], "--framegen=", 11) == 0) {
-			int mode = GC573_FG_OFF;
+			int mode = EVERLIVE_FG_OFF;
 			int mult = 2;
 
-			if (!gc573_fg_parse_spec(argv[i] + 11, &mode, &mult))
+			if (!everlive_fg_parse_spec(argv[i] + 11, &mode, &mult))
 				fprintf(stderr, "[FRAMEGEN] Unknown mode '%s'; using off\n",
 					argv[i] + 11);
 			else {
 				g_fg_config.mode = mode;
-				if (mode != GC573_FG_OFF)
+				if (mode != EVERLIVE_FG_OFF)
 					g_fg_config.multiplier = mult;
 			}
 		} else if (strcmp(argv[i], "--fg-mult") == 0 && i + 1 < argc) {
-			g_fg_config.multiplier = gc573_fg_clamp_multiplier(atoi(argv[++i]));
+			g_fg_config.multiplier = everlive_fg_clamp_multiplier(atoi(argv[++i]));
 		} else if (strncmp(argv[i], "--fg-mult=", 10) == 0) {
-			g_fg_config.multiplier = gc573_fg_clamp_multiplier(atoi(argv[i] + 10));
+			g_fg_config.multiplier = everlive_fg_clamp_multiplier(atoi(argv[i] + 10));
 		} else if (strcmp(argv[i], "--fg-backend") == 0 && i + 1 < argc) {
 			const char *be = argv[++i];
 			g_fg_config.native_backend = (strcasecmp(be, "native") == 0);
@@ -290,8 +290,8 @@ int main(int argc, char *argv[])
 			const char *be = argv[i] + 13;
 			g_fg_config.native_backend = (strcasecmp(be, "native") == 0);
 		} else if (strcmp(argv[i], "--fg-dedup") == 0) {
-			if (g_fg_config.mode == GC573_FG_60_TO_120)
-				g_fg_config.mode = GC573_FG_30_TO_60;
+			if (g_fg_config.mode == EVERLIVE_FG_60_TO_120)
+				g_fg_config.mode = EVERLIVE_FG_30_TO_60;
 		} else if (strcmp(argv[i], "--fg-flow-scale") == 0 &&
 			   i + 1 < argc) {
 			float scale = 1.0f;
@@ -682,17 +682,17 @@ int main(int argc, char *argv[])
 	 * inactive in mode OFF; keeping it alive means a live hotkey switch can
 	 * start feeding frames immediately without touching the DMA path.
 	 */
-	g_framegen = gc573_framegen_create(&g_fg_config);
+	g_framegen = everlive_framegen_create(&g_fg_config);
 	if (!g_framegen) {
 		pr_warn("Frame generation ring allocation failed; continuing without it");
 	} else {
-		struct gc573_fg_probe probe;
+		struct everlive_fg_probe probe;
 
-		gc573_framegen_set_frame_filter(g_framegen, framegen_frame_filter,
+		everlive_framegen_set_frame_filter(g_framegen, framegen_frame_filter,
 						NULL);
 		/* Publish readiness immediately, even before the window opens. */
-		gc573_fg_probe_system(&probe);
-		gc573_framegen_set_probe(g_framegen, &probe);
+		everlive_fg_probe_system(&probe);
+		everlive_framegen_set_probe(g_framegen, &probe);
 	}
 
 	if (!g_headless) {
@@ -1048,14 +1048,14 @@ int main(int argc, char *argv[])
 					fflush(stdout);
 				} else if (event.key.keysym.sym == SDLK_v &&
 					   !event.key.repeat) {
-					gc573_fg_update_native_ext(-1, -1.0f, -1, 1, -1);
+					everlive_fg_update_native_ext(-1, -1.0f, -1, 1, -1);
 					toast_trigger("A/B Bypass: Original");
 				} else if (event.key.keysym.sym == SDLK_b &&
 					   !event.key.repeat) {
 					static int s_fg_freeze;
 
 					s_fg_freeze = !s_fg_freeze;
-					gc573_fg_update_native_ext(-1, -1.0f, -1, -1, s_fg_freeze);
+					everlive_fg_update_native_ext(-1, -1.0f, -1, -1, s_fg_freeze);
 					toast_trigger(s_fg_freeze ? "Frame Frozen" : "Frame Live");
 				} else if (event.key.keysym.sym == SDLK_m) {
 					audio_hotkey_toggle_mute(window);
@@ -1070,7 +1070,7 @@ int main(int argc, char *argv[])
 				}
 			} else if (event.type == SDL_KEYUP) {
 				if (event.key.keysym.sym == SDLK_v)
-					gc573_fg_update_native_ext(-1, -1.0f, -1, 0, -1);
+					everlive_fg_update_native_ext(-1, -1.0f, -1, 0, -1);
 				if (g_parent_winid != 0) {
 #if defined(SDL_VIDEO_DRIVER_X11)
 					embed_forward_key(window, &event, NoSymbol);
@@ -1571,7 +1571,7 @@ int main(int argc, char *argv[])
 			pthread_mutex_unlock(&g_framegen_lock);
 
 			bool fg_live = !g_headless && renderer && g_framegen &&
-				       fg_cfg_mode != GC573_FG_OFF &&
+				       fg_cfg_mode != EVERLIVE_FG_OFF &&
 				       g_present_driver == PRESENT_DRIVER_VULKAN;
 			bool want_pump;
 
@@ -1580,7 +1580,7 @@ int main(int argc, char *argv[])
 
 			/* Follow a capture geometry change; cheap no-op when unchanged. */
 			if (fg_live)
-				(void)gc573_framegen_resize(g_framegen, output_width,
+				(void)everlive_framegen_resize(g_framegen, output_width,
 							    output_height);
 
 			/*

@@ -31,7 +31,9 @@ from viewer_settings import (
     card_profile,
     load_settings,
     normalize_osd_position,
+    prepare_native_fg_env,
     probe_lsfg_vk,
+    probe_native_fg,
     userd_dir,
 )
 from viewer_audio import PRESETS, led_hex_for_mode
@@ -52,6 +54,13 @@ class _GameStreamerLaunchMixin:
         osd_pos: str,
         scale: str,
         volume: float,
+        framegen: str = "off",
+        fg_multiplier: int = 2,
+        fg_backend: str = "lsfg",
+        fg_dedup: bool = False,
+        fg_flow_scale: float = 1.0,
+        fg_perf_mode: bool = False,
+        fg_low_latency: bool = True,
         parent_winid: Optional[int] = None,
     ) -> bool:
         """Launch the GC570D (Live Gamer DUO) userspace engine."""
@@ -117,6 +126,23 @@ class _GameStreamerLaunchMixin:
         if not load_settings().get("duo_edid_bridge", True):
             cmd.append("--copy-edid")
 
+        if framegen not in FRAMEGEN_KEYS:
+            framegen = FRAMEGEN_ALIASES.get(str(framegen).lower(), "off")
+        if framegen in FRAMEGEN_KEYS and framegen != "off":
+            mult = (
+                max(2, min(4, int(framegen[0])))
+                if framegen[0].isdigit()
+                else max(2, min(4, int(fg_multiplier)))
+            )
+            cli_fg = "30to60" if fg_dedup else "60to120"
+            cmd.extend(["--framegen", cli_fg, "--fg-mult", str(mult)])
+            if fg_dedup:
+                cmd.append("--fg-dedup")
+        cmd.extend(["--fg-backend", "native" if str(fg_backend).lower() == "native" else "lsfg"])
+        cmd.extend(["--fg-flow-scale", f"{max(0.5, min(1.0, float(fg_flow_scale))):.2f}"])
+        cmd.append("--fg-perf" if fg_perf_mode else "--no-fg-perf")
+        cmd.append("--fg-low-latency" if fg_low_latency else "--no-fg-low-latency")
+
         self.v4l2_device = v4l2_device
         self.v4l2_device_2 = None
         if v4l2_device:
@@ -137,6 +163,12 @@ class _GameStreamerLaunchMixin:
             cmd = [stdbuf, "-oL", "-eL"] + cmd
 
         env = os.environ.copy()
+        if str(fg_backend).lower() == "native":
+            saved = load_settings()
+            hud_map = {"auto": "0", "crosshair": "1", "subtitles": "2", "corners": "3", "all": "4"}
+            env["EVERLIVE_FG_HUD_PRESET"] = hud_map.get(
+                str(saved.get("fg_hud_preset", "auto")), "0"
+            )
         if embed_wid > 0:
             env["EVERLIVE_PARENT_WINID"] = str(embed_wid)
             env["SDL_VIDEODRIVER"] = "x11"
@@ -235,6 +267,13 @@ class _GameStreamerLaunchMixin:
                 osd_pos=osd_pos,
                 scale=scale,
                 volume=volume,
+                framegen=framegen,
+                fg_multiplier=fg_multiplier,
+                fg_backend=fg_backend,
+                fg_dedup=fg_dedup,
+                fg_flow_scale=fg_flow_scale,
+                fg_perf_mode=fg_perf_mode,
+                fg_low_latency=fg_low_latency,
                 parent_winid=parent_winid,
             )  # nosec B110
 
@@ -464,6 +503,10 @@ class _GameStreamerLaunchMixin:
         fg_low_latency: bool = True,
         parent_winid: Optional[int] = None,
         uvc_framegen: bool = False,
+        uvc_fg_backend: str = "lsfg",
+        uvc_fg_multiplier: int = 2,
+        uvc_fg_dedup: bool = True,
+        uvc_fg_hud_preset: str = "auto",
     ) -> bool:
         if self.is_running:
             return True
@@ -524,24 +567,50 @@ class _GameStreamerLaunchMixin:
 
         preset = self.uvc_presets.get(preset_name) if self.uvc_mode else None
         preset = preset or PRESETS.get(preset_name)
-        lsfg = None
+        uvc_fg = None
         self.uvc_framegen_notice = ""
         if self.uvc_mode and uvc_framegen:
-            if preset is None:
-                preset = self.uvc_presets.get("1920x1080 @ 60 FPS") or self.uvc_presets.get(
-                    "1920x1080 @ 59.94 FPS"
-                )
-            if not preset or not 59.9 <= preset["fps"] <= 60:
-                self.uvc_framegen_notice = "Select a 60 FPS capture preset for 30 → 60."
-            else:
-                probe = _ev("probe_lsfg_vk", probe_lsfg_vk)()
-                if probe["layer_found"] and probe["dll_found"]:
-                    lsfg = probe
-                else:
-                    self.uvc_framegen_notice = (
-                        "LSFG-VK layer or Steam DLL missing. Using standard playback."
+            uvc_backend = "native" if str(uvc_fg_backend).lower() == "native" else "lsfg"
+            uvc_mult = max(2, min(4, int(uvc_fg_multiplier)))
+            dedup_ok = True
+            if uvc_fg_dedup:
+                if preset is None:
+                    preset = self.uvc_presets.get("1920x1080 @ 60 FPS") or self.uvc_presets.get(
+                        "1920x1080 @ 59.94 FPS"
                     )
-            if lsfg is None and preset_name == "Auto (HDMI Signal)":
+                if not preset or not 59.9 <= preset["fps"] <= 60:
+                    self.uvc_framegen_notice = "Select a 60 FPS capture preset for 30 → 60."
+                    dedup_ok = False
+            if dedup_ok:
+                if uvc_backend == "native":
+                    probe = _ev("probe_native_fg", probe_native_fg)()
+                    if probe.get("ready") and probe.get("lib_path"):
+                        uvc_fg = {
+                            "backend": "native",
+                            "lib_path": str(probe["lib_path"]),
+                            "mult": uvc_mult,
+                            "hud_preset": uvc_fg_hud_preset,
+                            "dedup": bool(uvc_fg_dedup),
+                        }
+                    else:
+                        self.uvc_framegen_notice = (
+                            "Native FG library missing (build libeverlive-fg-native.so). "
+                            "Using standard playback."
+                        )
+                else:
+                    probe = _ev("probe_lsfg_vk", probe_lsfg_vk)()
+                    if probe["layer_found"] and probe["dll_found"]:
+                        uvc_fg = {
+                            "backend": "lsfg",
+                            "dll_path": probe["dll_path"],
+                            "mult": uvc_mult,
+                            "dedup": bool(uvc_fg_dedup),
+                        }
+                    else:
+                        self.uvc_framegen_notice = (
+                            "LSFG-VK layer or Steam DLL missing. Using standard playback."
+                        )
+            if uvc_fg is None and preset_name == "Auto (HDMI Signal)":
                 preset = None
         width, height, fps = None, None, None
 
@@ -653,7 +722,7 @@ class _GameStreamerLaunchMixin:
         ]
         if self.uvc_mode:
             mpv_cmd.insert(1, "--no-config")
-            if not lsfg:
+            if not uvc_fg:
                 # Bound queued GPU work and honor the Hub's VSync choice in
                 # the embedded OpenGL surface as well as player timing.
                 mpv_cmd.extend(
@@ -671,7 +740,7 @@ class _GameStreamerLaunchMixin:
 
         if self.uvc_mode and parent_winid:
             mpv_cmd.extend(
-                [f"--wid={parent_winid}", "--gpu-context=x11vk" if lsfg else "--gpu-context=x11egl"]
+                [f"--wid={parent_winid}", "--gpu-context=x11vk" if uvc_fg else "--gpu-context=x11egl"]
             )
         elif fullscreen:
             mpv_cmd.append("--fullscreen")
@@ -697,7 +766,7 @@ class _GameStreamerLaunchMixin:
                 "[*] HLG (BT.2020) signal detected: Auto-configured mpv HLG GPU tone-mapping (zero CPU delay)"
             )
 
-        if lsfg:
+        if uvc_fg:
             # Present each timed input frame once so the Vulkan layer can
             # interpolate and pace the intermediate frames.
             overridden = {"--untimed", "--no-correct-pts", "--video-latency-hacks=yes", "--vo=gpu"}
@@ -706,7 +775,6 @@ class _GameStreamerLaunchMixin:
                 for arg in mpv_cmd
                 if arg not in overridden and not arg.startswith(("--video-sync=", "--framedrop="))
             ]
-            rate = "30000/1001" if fps < 60 else "30"
             mpv_cmd.extend(
                 [
                     "--vo=gpu-next",
@@ -716,9 +784,11 @@ class _GameStreamerLaunchMixin:
                     "--video-sync=audio",
                     "--framedrop=no",
                     "--video-latency-hacks=no",
-                    f"--vf-add=lavfi=[mpdecimate=max=1,fps={rate}]",
                 ]
             )
+            if uvc_fg["dedup"]:
+                rate = "30000/1001" if (fps and fps < 60) else "30"
+                mpv_cmd.append(f"--vf-add=lavfi=[mpdecimate=max=1,fps={rate}]")
 
         # Anamorphic 3840x1080 scaling:
         # 3840x1080 is an anamorphic half-vertical 4K120 signal (e.g. RetroTINK 4K Pro)
@@ -746,19 +816,29 @@ class _GameStreamerLaunchMixin:
             if self.uvc_mode:
                 self._mpv_runtime = tempfile.TemporaryDirectory(prefix="everlive-mpv-")
                 mpv_cmd.append(f"--input-ipc-server={self._mpv_runtime.name}/mpv.sock")
-            if lsfg:
-                mpv_env.pop("DISABLE_LSFGVK", None)
-                mpv_env.pop("LSFGVK_PRESERVE_SWAPCHAIN_IMAGE_COUNT", None)
-                mpv_env.update(
-                    LSFGVK_ENV="1",
-                    LSFGVK_MULTIPLIER="2",
-                    LSFGVK_DLL_PATH=lsfg["dll_path"],
-                    LSFGVK_OVERRIDE_PRESENT_MODE="1",
-                    LSFGVK_PACING_MODE="vsync",
-                )
+            if uvc_fg:
+                if uvc_fg["backend"] == "native":
+                    _ev("prepare_native_fg_env", prepare_native_fg_env)(
+                        mpv_env,
+                        lib_path=uvc_fg["lib_path"],
+                        multiplier=uvc_fg["mult"],
+                        hud_preset=uvc_fg["hud_preset"],
+                    )
+                else:
+                    mpv_env.pop("DISABLE_LSFGVK", None)
+                    mpv_env.pop("LSFGVK_PRESERVE_SWAPCHAIN_IMAGE_COUNT", None)
+                    mpv_env["DISABLE_EVERLIVE_FG_NATIVE"] = "1"
+                    mpv_env.update(
+                        LSFGVK_ENV="1",
+                        LSFGVK_MULTIPLIER=str(uvc_fg["mult"]),
+                        LSFGVK_DLL_PATH=uvc_fg["dll_path"],
+                        LSFGVK_OVERRIDE_PRESENT_MODE="1",
+                        LSFGVK_PACING_MODE="vsync",
+                    )
             elif self.uvc_mode:
                 mpv_env["DISABLE_LSFGVK"] = "1"
-            if self.uvc_mode and lsfg:
+                mpv_env["DISABLE_EVERLIVE_FG_NATIVE"] = "1"
+            if self.uvc_mode and uvc_fg and uvc_fg["dedup"]:
                 read_fd, write_fd = os.pipe()
                 try:
                     graph = (
@@ -785,7 +865,7 @@ class _GameStreamerLaunchMixin:
             else:
                 self.mpv_proc = subprocess.Popen(mpv_cmd, env=mpv_env, start_new_session=True)
             self.embedded = self.uvc_mode and bool(parent_winid)
-            self.uvc_framegen = lsfg is not None
+            self.uvc_framegen = uvc_fg is not None
             self.uvc_framegen_deadline = time.monotonic() + 10 if self.uvc_framegen else 0.0
             self.is_running = True
             if self.adev and self.adev != "none":

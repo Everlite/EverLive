@@ -40,7 +40,7 @@ As of **EverLive v1.0.0**, this userspace engine is the default, primary driver 
 | **`gc573_user_probe`** | Diagnostic tool for testing MMIO, I2C discovery, and DMA mappings. |
 | **`gc573_user_edid.[ch]`** | Hardware EDID profile generator (4K60, 1440p60/120 SDR & HDR, 1080p240) and I2C programmer. |
 | **`gc573_user_hdr.[ch]`** | Real-time HDR10 (PQ) & HLG to SDR Hable filmic tonemapper and BT.2020-to-BT.709 chroma matrix. |
-| **`gc573_user_framegen.[ch]`** | Vulkan LSFG-VK (2×/3×/4×) frame generation integration, phase-locked 2:1 cadence deduplication, and low-latency swapchain. |
+| **`../libeverlive-core/everlive_framegen.[ch]`** | Shared Vulkan frame generation integration, phase-locked 2:1 cadence deduplication, and low-latency swapchain. |
 | **`gc573_user_fg_native.[ch]`** | Open-source native GPU optical-flow frame generation engine (GL 120 luma pyramid, 3-level dense flow, bilateral smoothing, continuous static HUD lock). |
 | **`everlive_vk_pacer.c`** | Vulkan present pacing layer (`libeverlive-vk-pacer.so`) downstream of LSFG-VK for smooth presentation pacing on 240 Hz+ displays. |
 | **`gc573_user_ipc.[ch]`** | Lock-free JSON-RPC 2.0 Unix control socket (`everlive.sock`) for zero-interrupt runtime mutations. |

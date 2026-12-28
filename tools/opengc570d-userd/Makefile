@@ -28,7 +28,7 @@ USER_CFLAGS := $(CFLAGS) $(FORTIFY_CFLAGS) $(WARN_CFLAGS) -std=gnu11 \
 	-DEVERLIVE_VERSION='"$(EVERLIVE_VERSION)"' \
 	-Isrc -I. -I$(CORE_DIR) -I$(CORE_DIR)/osd
 override LDFLAGS += -pthread -Wl,-z,relro,-z,now
-USER_LDFLAGS := $(LDFLAGS) -lm -lrt
+USER_LDFLAGS := $(LDFLAGS) -lm -lrt -ldl
 
 # P2-3 / #103: these two files are kernel-derived and compare signed Linux
 # types against unsigned loop bounds; keep the suppression scoped to them.

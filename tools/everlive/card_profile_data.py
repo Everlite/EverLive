@@ -61,6 +61,7 @@ CARD_MANIFESTS = [
                 "edid",
                 "edid_policy",
                 "dual_input",
+                "framegen",
                 "rgb_led",
                 "v4l2_loopback",
             ],
@@ -76,6 +77,7 @@ CARD_MANIFESTS = [
             "dual_input",
             "rgb_led",
             "hardware_splitter",
+            "framegen",
         ],
         "pci_matches": [
             {

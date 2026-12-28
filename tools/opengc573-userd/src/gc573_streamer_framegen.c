@@ -5,12 +5,12 @@
 
 const char *framegen_mode_name(int mode)
 {
-	return gc573_fg_mode_name(mode);
+	return everlive_fg_mode_name(mode);
 }
 
 bool framegen_path_wanted(void)
 {
-	return g_fg_config.mode != GC573_FG_OFF;
+	return g_fg_config.mode != EVERLIVE_FG_OFF;
 }
 
 /* Driver the current mode asks for; a Vulkan failure pins us to OpenGL. */
@@ -25,37 +25,37 @@ static unsigned int g_fg_source_hz_x100;
 
 void framegen_sync_pacer(void)
 {
-	struct gc573_fg_config cfg;
-	struct gc573_fg_stats st;
+	struct everlive_fg_config cfg;
+	struct everlive_fg_stats st;
 	double source_hz;
 	double target_hz;
 
 	pthread_mutex_lock(&g_framegen_lock);
 	cfg = g_fg_config;
 	if (g_framegen)
-		gc573_framegen_get_stats(g_framegen, &st);
+		everlive_framegen_get_stats(g_framegen, &st);
 	else
 		memset(&st, 0, sizeof(st));
 	pthread_mutex_unlock(&g_framegen_lock);
 
 	source_hz = (double)g_fg_source_hz_x100 / 100.0;
-	if (st.deduplicator_active && cfg.mode != GC573_FG_30_TO_60 &&
+	if (st.deduplicator_active && cfg.mode != EVERLIVE_FG_30_TO_60 &&
 	    (source_hz <= 0.0 || source_hz > 45.0))
 		source_hz = (source_hz >= 20.0 ? source_hz : 60.0) * 0.5;
-	target_hz = gc573_fg_target_output_hz(&cfg, source_hz);
-	gc573_fg_update_pacer_hz(target_hz);
+	target_hz = everlive_fg_target_output_hz(&cfg, source_hz);
+	everlive_fg_update_pacer_hz(target_hz);
 }
 
 void framegen_apply_config(void)
 {
-	struct gc573_fg_config cfg;
+	struct everlive_fg_config cfg;
 
 	pthread_mutex_lock(&g_framegen_lock);
 	cfg = g_fg_config;
 	if (g_framegen)
-		gc573_framegen_set_config(g_framegen, &g_fg_config);
+		everlive_framegen_set_config(g_framegen, &g_fg_config);
 	pthread_mutex_unlock(&g_framegen_lock);
-	gc573_fg_update_native_config(&cfg);
+	everlive_fg_update_native_config(&cfg);
 	framegen_sync_pacer();
 }
 
@@ -70,7 +70,7 @@ void framegen_frame_filter(uint8_t *yuyv, uint32_t width,
 
 void framegen_describe(char *out, size_t len)
 {
-	struct gc573_fg_stats st;
+	struct everlive_fg_stats st;
 	bool ready;
 
 	out[0] = '\0';
@@ -80,10 +80,10 @@ void framegen_describe(char *out, size_t len)
 		pthread_mutex_unlock(&g_framegen_lock);
 		return;
 	}
-	gc573_framegen_get_stats(g_framegen, &st);
+	everlive_framegen_get_stats(g_framegen, &st);
 	pthread_mutex_unlock(&g_framegen_lock);
 
-	if (st.mode == GC573_FG_OFF)
+	if (st.mode == EVERLIVE_FG_OFF)
 		return;
 
 	int mult = st.multiplier > 1 ? st.multiplier : 2;
@@ -112,7 +112,7 @@ void framegen_teardown(void)
 {
 	pthread_mutex_lock(&g_framegen_lock);
 	if (g_framegen) {
-		gc573_framegen_destroy(g_framegen);
+		everlive_framegen_destroy(g_framegen);
 		g_framegen = NULL;
 	}
 	pthread_mutex_unlock(&g_framegen_lock);
@@ -126,27 +126,27 @@ void framegen_teardown(void)
  */
 bool framegen_prepare_vulkan(void)
 {
-	struct gc573_fg_probe probe;
-	struct gc573_fg_config cfg;
+	struct everlive_fg_probe probe;
+	struct everlive_fg_config cfg;
 	bool ready;
 
 	pthread_mutex_lock(&g_framegen_lock);
 	cfg = g_fg_config;
 	pthread_mutex_unlock(&g_framegen_lock);
 
-	ready = gc573_fg_apply_env(&cfg, &probe);
-	gc573_fg_write_toml(&cfg, &probe);
+	ready = everlive_fg_apply_env(&cfg, &probe);
+	everlive_fg_write_toml(&cfg, &probe);
 	/*
 	 * Pacer Layer: disabled for both LSFG and AFMF when input is high refresh (> 90 Hz).
 	 * LSFG-VK and AFMF have their own internal presentation pacing. A downstream pacer layer
 	 * intercepts both real and companion frames and sleeps in the render thread, cutting 120 FPS in half.
 	 */
-	gc573_fg_update_pacer_hz(0.0);
+	everlive_fg_update_pacer_hz(0.0);
 
 	pthread_mutex_lock(&g_framegen_lock);
 	if (g_framegen) {
-		gc573_framegen_set_probe(g_framegen, &probe);
-		gc573_framegen_set_config(g_framegen, &cfg);
+		everlive_framegen_set_probe(g_framegen, &probe);
+		everlive_framegen_set_config(g_framegen, &cfg);
 	}
 	pthread_mutex_unlock(&g_framegen_lock);
 
@@ -218,11 +218,11 @@ void framegen_set_source_hz(uint32_t hz_x100)
 {
 	unsigned int prev = g_fg_source_hz_x100;
 	g_fg_source_hz_x100 = hz_x100;
-	gc573_fg_update_native_source_hz((double)hz_x100 / 100.0);
+	everlive_fg_update_native_source_hz((double)hz_x100 / 100.0);
 	pthread_mutex_lock(&g_framegen_lock);
 	if (g_framegen)
-		gc573_framegen_set_source_hz(g_framegen, hz_x100);
-	if (g_fg_config.native_backend && g_fg_config.mode != GC573_FG_OFF &&
+		everlive_framegen_set_source_hz(g_framegen, hz_x100);
+	if (g_fg_config.native_backend && g_fg_config.mode != EVERLIVE_FG_OFF &&
 	    ((prev > 9000) != (hz_x100 > 9000)))
 		g_present_rebuild = true;
 	pthread_mutex_unlock(&g_framegen_lock);
@@ -272,18 +272,18 @@ void framegen_maybe_rebuild_presentation(SDL_Window **window,
 
 void framegen_cycle_mode(void)
 {
-	static enum gc573_fg_mode last_active_mode = GC573_FG_60_TO_120;
-	enum gc573_fg_mode cur_mode;
+	static enum everlive_fg_mode last_active_mode = EVERLIVE_FG_60_TO_120;
+	enum everlive_fg_mode cur_mode;
 	uint32_t cur_mult;
 	uint32_t next_mult;
 
 	pthread_mutex_lock(&g_framegen_lock);
 	cur_mode = g_fg_config.mode;
 	cur_mult = g_fg_config.multiplier;
-	if (cur_mode != GC573_FG_OFF)
+	if (cur_mode != EVERLIVE_FG_OFF)
 		last_active_mode = cur_mode;
 
-	if (cur_mode == GC573_FG_OFF) {
+	if (cur_mode == EVERLIVE_FG_OFF) {
 		g_fg_config.mode = last_active_mode;
 		g_fg_config.multiplier = 2;
 		next_mult = 2;
@@ -294,7 +294,7 @@ void framegen_cycle_mode(void)
 		g_fg_config.multiplier = cur_mult + 1;
 		next_mult = g_fg_config.multiplier;
 	} else {
-		g_fg_config.mode = GC573_FG_OFF;
+		g_fg_config.mode = EVERLIVE_FG_OFF;
 		g_fg_config.multiplier = 2;
 		next_mult = 0;
 	}
@@ -306,7 +306,7 @@ void framegen_cycle_mode(void)
 	framegen_apply_config();
 	printf("[FRAMEGEN] Mode: %s (%ux)\n",
 	       framegen_mode_name(cur_mode),
-	       cur_mode == GC573_FG_OFF ? 1u : cur_mult);
+	       cur_mode == EVERLIVE_FG_OFF ? 1u : cur_mult);
 	if (g_parent_winid != 0)
 		printf("[HUB] FG_MULT %u\n", next_mult);
 	fflush(stdout);

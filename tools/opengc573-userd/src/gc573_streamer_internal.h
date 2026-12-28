@@ -23,7 +23,7 @@
 #include "everlive_audio_tap.h"
 #include "everlive_v4l2out.h"
 #include "gc573_user_hdr.h"
-#include "gc573_user_framegen.h"
+#include "everlive_framegen.h"
 #include "gc573_camera.h"
 #include "everlive_log.h"
 #include "everlive_osd.h"
@@ -361,12 +361,12 @@ extern bool g_trace_requested;
 extern bool g_headless;
 extern int g_mode_request;
 
-extern struct gc573_framegen *g_framegen;
+extern struct everlive_framegen *g_framegen;
 extern enum present_driver g_present_driver;
 extern bool g_fg_fallback;
 extern bool g_present_rebuild;
 extern pthread_mutex_t g_framegen_lock;
-extern struct gc573_fg_config g_fg_config;
+extern struct everlive_fg_config g_fg_config;
 
 extern int g_preview_needed;
 extern int g_preview_keepalive;

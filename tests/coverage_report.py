@@ -26,7 +26,6 @@ ENGINE_SOURCES = (
     "tools/opengc570d-userd/src/gc570d-receiver.c",
     "tools/opengc570d-userd/src/gc570d-splitter.c",
     "tools/opengc573-userd/src/gc573_user_edid.c",
-    "tools/opengc573-userd/src/gc573_user_framegen.c",
     "tools/opengc573-userd/src/gc573_user_ipc.c",
     "tools/everlive/everlive_audio_probe.c",
 )

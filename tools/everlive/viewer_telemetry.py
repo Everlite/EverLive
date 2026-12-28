@@ -548,7 +548,7 @@ class TelemetryMixin:
             and self.chk_osd.isChecked()
             and not self.chk_streamer.isChecked()
         ):
-            fps_label = "before LSFG" if framegen else "playback" if filter_fps else "source"
+            fps_label = "before FG" if framegen else "playback" if filter_fps else "source"
             text = f"{fps:.1f} FPS ({fps_label})"
             if game_fps:
                 text = f"Game ≈{game_fps:g} FPS"

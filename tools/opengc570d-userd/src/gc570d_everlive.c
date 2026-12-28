@@ -126,6 +126,23 @@ struct everlive_state {
 	atomic_bool headless;
 	atomic_int pending_mode;          /* 0 = none, 1 = gaming, 2 = headless */
 	atomic_ulong pending_parent_winid;
+	pthread_mutex_t fg_lock;
+	bool fg_lock_ready;
+	struct everlive_fg_config fg_cfg;
+	struct everlive_fg_probe fg_probe;
+	bool fg_vulkan_active;
+	bool fg_fallback;
+	atomic_bool fg_rebuild_needed;
+	struct everlive_fg_cadence fg_cadence;
+	bool fg_cadence_fast;
+	uint64_t fg_prev_raw_ns;
+	double fg_present_fps;
+	double fg_raw_fps;
+	uint64_t fg_present_win_ns;
+	uint32_t fg_present_win_count;
+	uint64_t fg_raw_win_ns;
+	uint32_t fg_raw_win_count;
+	unsigned int fg_last_source_hz;
 #ifdef HAVE_SDL2
 	atomic_uint audio_dev;
 #endif
@@ -156,6 +173,8 @@ static struct everlive_state g_everlive = {
 	.headless = ATOMIC_VAR_INIT(true),
 	.pending_mode = ATOMIC_VAR_INIT(0),
 	.pending_parent_winid = ATOMIC_VAR_INIT(0),
+	.fg_lock = PTHREAD_MUTEX_INITIALIZER,
+	.fg_rebuild_needed = ATOMIC_VAR_INIT(false),
 #ifdef HAVE_SDL2
 	.audio_dev = ATOMIC_VAR_INIT(0),
 #endif
@@ -992,22 +1011,56 @@ static bool sdl_presentation_open(struct everlive_state *st,
 				  struct everlive_sdl *sdl,
 				  unsigned long parent_winid)
 {
+	struct everlive_fg_config fg_cfg;
+	struct everlive_fg_probe fg_probe;
+	bool fg_fallback = false;
+	bool want_vk;
 	Uint32 renderer_flags = SDL_RENDERER_ACCELERATED;
-	Uint32 win_flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_SHOWN |
-			   SDL_WINDOW_OPENGL;
+	Uint32 base_flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_SHOWN;
+	Uint32 win_flags;
 	int window_w = 1280;
 	int window_h = 720;
+
+	if (st->fg_lock_ready) {
+		pthread_mutex_lock(&st->fg_lock);
+		fg_cfg = st->fg_cfg;
+		fg_fallback = st->fg_fallback;
+		pthread_mutex_unlock(&st->fg_lock);
+	} else {
+		memset(&fg_cfg, 0, sizeof(fg_cfg));
+	}
+
+	want_vk = (fg_cfg.mode != EVERLIVE_FG_OFF &&
+		   !st->opt.headless && !fg_fallback);
 
 	sdl->parent_winid = parent_winid;
 	if (parent_winid) {
 		SDL_SetHint(SDL_HINT_VIDEODRIVER, "x11");
 		(void)setenv("SDL_VIDEODRIVER", "x11", 1);
-		win_flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIDDEN |
-			    SDL_WINDOW_BORDERLESS | SDL_WINDOW_OPENGL;
+		base_flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIDDEN |
+			     SDL_WINDOW_BORDERLESS;
 	}
 
-	if (st->opt.vsync)
+	if (want_vk) {
+		everlive_fg_apply_env(&fg_cfg, &fg_probe);
+		everlive_fg_write_toml(&fg_cfg, &fg_probe);
+		everlive_fg_update_pacer_hz(0.0);
+		if (st->fg_lock_ready) {
+			pthread_mutex_lock(&st->fg_lock);
+			st->fg_probe = fg_probe;
+			pthread_mutex_unlock(&st->fg_lock);
+		}
+		SDL_SetHint(SDL_HINT_RENDER_DRIVER, "vulkan");
+		SDL_SetHint(SDL_HINT_RENDER_VSYNC, "1");
+		win_flags = base_flags | SDL_WINDOW_VULKAN;
 		renderer_flags |= SDL_RENDERER_PRESENTVSYNC;
+	} else {
+		SDL_SetHint(SDL_HINT_RENDER_DRIVER, "opengl");
+		SDL_SetHint(SDL_HINT_RENDER_VSYNC, st->opt.vsync ? "1" : "0");
+		win_flags = base_flags | SDL_WINDOW_OPENGL;
+		if (st->opt.vsync)
+			renderer_flags |= SDL_RENDERER_PRESENTVSYNC;
+	}
 
 	SDL_SetHint(SDL_HINT_APP_NAME, "EverLive");
 	SDL_SetHint(SDL_HINT_AUDIO_DEVICE_APP_NAME, "EverLive");
@@ -1025,6 +1078,22 @@ static bool sdl_presentation_open(struct everlive_state *st,
 		sdl->parent_winid ? 0 : SDL_WINDOWPOS_CENTERED,
 		sdl->parent_winid ? 0 : SDL_WINDOWPOS_CENTERED,
 		window_w, window_h, win_flags);
+	if (!sdl->window && want_vk) {
+		fprintf(stderr,
+			"[gc570d WARN] Vulkan window failed (%s); falling back to OpenGL\n",
+			SDL_GetError());
+		fg_fallback = true;
+		want_vk = false;
+		SDL_SetHint(SDL_HINT_RENDER_DRIVER, "opengl");
+		SDL_SetHint(SDL_HINT_RENDER_VSYNC, st->opt.vsync ? "1" : "0");
+		renderer_flags = SDL_RENDERER_ACCELERATED |
+				 (st->opt.vsync ? SDL_RENDERER_PRESENTVSYNC : 0);
+		sdl->window = SDL_CreateWindow(
+			st->opt.title ? st->opt.title : "EverLive DUO",
+			sdl->parent_winid ? 0 : SDL_WINDOWPOS_CENTERED,
+			sdl->parent_winid ? 0 : SDL_WINDOWPOS_CENTERED,
+			window_w, window_h, base_flags | SDL_WINDOW_OPENGL);
+	}
 	if (!sdl->window) {
 		fprintf(stderr, "[gc570d WARN] SDL window failed: %s\n", SDL_GetError());
 		return false;
@@ -1035,6 +1104,27 @@ static bool sdl_presentation_open(struct everlive_state *st,
 	}
 
 	sdl->renderer = SDL_CreateRenderer(sdl->window, -1, renderer_flags);
+	if (!sdl->renderer && want_vk) {
+		fprintf(stderr,
+			"[gc570d WARN] Vulkan renderer unavailable (%s); falling back to OpenGL\n",
+			SDL_GetError());
+		fg_fallback = true;
+		want_vk = false;
+		SDL_DestroyWindow(sdl->window);
+		sdl->window = NULL;
+		SDL_SetHint(SDL_HINT_RENDER_DRIVER, "opengl");
+		SDL_SetHint(SDL_HINT_RENDER_VSYNC, st->opt.vsync ? "1" : "0");
+		sdl->window = SDL_CreateWindow(
+			st->opt.title ? st->opt.title : "EverLive DUO",
+			sdl->parent_winid ? 0 : SDL_WINDOWPOS_CENTERED,
+			sdl->parent_winid ? 0 : SDL_WINDOWPOS_CENTERED,
+			window_w, window_h, base_flags | SDL_WINDOW_OPENGL);
+		if (sdl->window)
+			sdl->renderer = SDL_CreateRenderer(
+				sdl->window, -1,
+				SDL_RENDERER_ACCELERATED |
+				(st->opt.vsync ? SDL_RENDERER_PRESENTVSYNC : 0));
+	}
 	if (!sdl->renderer) {
 		sdl->renderer = SDL_CreateRenderer(sdl->window, -1, 0);
 		if (!sdl->renderer) {
@@ -1049,6 +1139,32 @@ static bool sdl_presentation_open(struct everlive_state *st,
 		sdl_presentation_close(sdl);
 		return false;
 	}
+
+	if (want_vk && !fg_fallback) {
+		SDL_RendererInfo info;
+
+		if (SDL_GetRendererInfo(sdl->renderer, &info) == 0 && info.name &&
+		    !strstr(info.name, "vulkan")) {
+			fprintf(stderr,
+				"[gc570d WARN] Renderer '%s' is not Vulkan; framegen disabled\n",
+				info.name);
+			fg_fallback = true;
+		}
+	}
+
+	if (want_vk && !fg_fallback) {
+		if (SDL_RenderSetVSync(sdl->renderer, 1) < 0)
+			fprintf(stderr,
+				"[gc570d WARN] Vulkan renderer rejected VSync\n");
+	}
+
+	if (st->fg_lock_ready) {
+		pthread_mutex_lock(&st->fg_lock);
+		st->fg_fallback = fg_fallback;
+		st->fg_vulkan_active = (want_vk && !fg_fallback);
+		pthread_mutex_unlock(&st->fg_lock);
+	}
+
 	SDL_SetRenderDrawBlendMode(sdl->renderer, SDL_BLENDMODE_BLEND);
 
 	if (st->opt.fullscreen && !sdl->parent_winid) {
@@ -2428,6 +2544,11 @@ static void everlive_switch_mode(struct everlive_state *st,
 		if (*sdl_ready && !sdl->parent_lost) {
 			sdl_presentation_close(sdl);
 			*sdl_ready = false;
+			if (st->fg_lock_ready) {
+				pthread_mutex_lock(&st->fg_lock);
+				st->fg_vulkan_active = false;
+				pthread_mutex_unlock(&st->fg_lock);
+			}
 		}
 		if (!headless)
 			printf("[MODE] Headless: DMA, V4L2, SHM and audio keep running\n");
@@ -2489,6 +2610,30 @@ static void *everlive_thread(void *arg)
 				everlive_switch_mode(st, &sdl, &sdl_ready,
 						     pending == 1, pwid);
 			}
+
+			if (atomic_exchange_explicit(&st->fg_rebuild_needed,
+						     false, __ATOMIC_ACQ_REL) &&
+			    sdl_ready &&
+			    !atomic_load_explicit(&st->headless,
+						  __ATOMIC_RELAXED)) {
+				unsigned long saved_pwid = sdl.parent_winid;
+				bool saved_fs = sdl.fullscreen;
+
+				sdl_presentation_close(&sdl);
+				if (st->fg_lock_ready) {
+					pthread_mutex_lock(&st->fg_lock);
+					st->fg_vulkan_active = false;
+					pthread_mutex_unlock(&st->fg_lock);
+				}
+				sdl_ready = sdl_presentation_open(st, &sdl,
+								  saved_pwid);
+				if (sdl_ready && saved_fs && !saved_pwid) {
+					SDL_SetWindowFullscreen(
+						sdl.window,
+						SDL_WINDOW_FULLSCREEN_DESKTOP);
+					sdl.fullscreen = true;
+				}
+			}
 		}
 #endif
 
@@ -2504,13 +2649,83 @@ static void *everlive_thread(void *arg)
 
 #ifdef HAVE_SDL2
 		if (sdl_ready) {
+			bool fg_wanted = false;
+			bool fg_vk_active = false;
+			bool fg_accepted = updated[active_port];
+
+			if (st->fg_lock_ready) {
+				unsigned int src_fps = shm_port_source_fps(st, active_port);
+				struct everlive_fg_config fg_cfg;
+
+				pthread_mutex_lock(&st->fg_lock);
+				fg_cfg = st->fg_cfg;
+				fg_vk_active = st->fg_vulkan_active;
+				fg_wanted = (fg_cfg.mode != EVERLIVE_FG_OFF);
+
+				if (src_fps != st->fg_last_source_hz) {
+					st->fg_last_source_hz = src_fps;
+					everlive_fg_update_native_source_hz((double)src_fps);
+				}
+
+				if (fg_wanted && updated[active_port] &&
+				    st->frame[active_port].pixels &&
+				    st->frame[active_port].width >= 16U &&
+				    st->frame[active_port].height >= 16U) {
+					bool fast;
+
+					st->fg_raw_win_count++;
+					if (!st->fg_raw_win_ns)
+						st->fg_raw_win_ns = now;
+					if (now > st->fg_raw_win_ns + 1000000000ULL) {
+						st->fg_raw_fps =
+							(double)st->fg_raw_win_count * 1000000000.0 /
+							(double)(now - st->fg_raw_win_ns);
+						st->fg_raw_win_ns = now;
+						st->fg_raw_win_count = 0;
+					}
+
+					if (st->fg_cadence.width != st->frame[active_port].width ||
+					    st->fg_cadence.height != st->frame[active_port].height) {
+						everlive_fg_cadence_free(&st->fg_cadence);
+						everlive_fg_cadence_init(
+							&st->fg_cadence,
+							st->frame[active_port].width,
+							st->frame[active_port].height);
+					}
+
+					if (src_fps > 0U) {
+						fast = (src_fps > 45U && src_fps <= 90U);
+					} else if (st->fg_prev_raw_ns && now > st->fg_prev_raw_ns) {
+						uint64_t dt = now - st->fg_prev_raw_ns;
+						fast = (dt >= 11000000ULL && dt < 24000000ULL);
+					} else {
+						fast = true;
+					}
+					st->fg_prev_raw_ns = now;
+					st->fg_cadence_fast = fast;
+
+					if (fast) {
+						int cls = everlive_fg_cadence_classify(
+							&st->fg_cadence,
+							st->frame[active_port].pixels,
+							now / 1000ULL);
+						if (fg_cfg.mode == EVERLIVE_FG_30_TO_60 ||
+						    st->fg_cadence.auto_locked)
+							fg_accepted = (cls == EVERLIVE_FG_UNIQUE);
+					}
+				}
+				pthread_mutex_unlock(&st->fg_lock);
+			}
+
 			if (atomic_exchange_explicit(&st->osd_dirty, false,
 						     __ATOMIC_RELAXED)) {
 				sdl_card_invalidate(&sdl);
 				sdl.stats_built_ns = 0;
 			}
 			for (i = 0; i < 2; i++) {
-				if (updated[i] ||
+				bool do_up = (i == active_port) ? fg_accepted : updated[i];
+
+				if (do_up ||
 				    (!sdl.texture[i] && st->frame[i].width &&
 				     st->frame[i].height))
 					sdl_update_texture(st, &sdl, i, &st->frame[i]);
@@ -2603,7 +2818,23 @@ static void *everlive_thread(void *arg)
 			}
 			if (sdl_embed_sync_size(st, &sdl)) {
 				sdl_poll_embedded_pointer(st, &sdl);
-				sdl_render_frame(st, &sdl);
+				if (!fg_wanted || !fg_vk_active || fg_accepted) {
+					sdl_render_frame(st, &sdl);
+					if (fg_wanted && st->fg_lock_ready) {
+						pthread_mutex_lock(&st->fg_lock);
+						st->fg_present_win_count++;
+						if (!st->fg_present_win_ns)
+							st->fg_present_win_ns = now;
+						if (now > st->fg_present_win_ns + 1000000000ULL) {
+							st->fg_present_fps =
+								(double)st->fg_present_win_count * 1000000000.0 /
+								(double)(now - st->fg_present_win_ns);
+							st->fg_present_win_ns = now;
+							st->fg_present_win_count = 0;
+						}
+						pthread_mutex_unlock(&st->fg_lock);
+					}
+				}
 			}
 		}
 #else
@@ -2652,6 +2883,18 @@ int gc570d_everlive_start(struct everlive_framestore *framestore,
 	g_everlive.framestore = framestore;
 	g_everlive.gc = gc;
 	g_everlive.opt = *options;
+	g_everlive.fg_cfg = options->fg;
+	if (g_everlive.fg_cfg.mode < EVERLIVE_FG_OFF ||
+	    g_everlive.fg_cfg.mode > EVERLIVE_FG_30_TO_60)
+		g_everlive.fg_cfg.mode = EVERLIVE_FG_OFF;
+	g_everlive.fg_cfg.multiplier =
+		everlive_fg_clamp_multiplier(g_everlive.fg_cfg.multiplier);
+	if (g_everlive.fg_cfg.flow_scale < 0.5f)
+		g_everlive.fg_cfg.flow_scale = 0.5f;
+	if (g_everlive.fg_cfg.flow_scale > 1.0f)
+		g_everlive.fg_cfg.flow_scale = 1.0f;
+	if (pthread_mutex_init(&g_everlive.fg_lock, NULL) == 0)
+		g_everlive.fg_lock_ready = true;
 	vol = options->volume_pct;
 	if (vol < 0)
 		vol = 0;
@@ -2674,6 +2917,7 @@ int gc570d_everlive_start(struct everlive_framestore *framestore,
 	atomic_init(&g_everlive.headless, options->headless);
 	atomic_init(&g_everlive.pending_mode, 0);
 	atomic_init(&g_everlive.pending_parent_winid, 0);
+	atomic_init(&g_everlive.fg_rebuild_needed, false);
 #ifdef HAVE_SDL2
 	atomic_init(&g_everlive.audio_dev, 0);
 #endif
@@ -2742,6 +2986,13 @@ void gc570d_everlive_stop(void)
 	for (i = 0; i < 2; i++) {
 		free(g_everlive.frame[i].pixels);
 		g_everlive.frame[i].pixels = NULL;
+	}
+	if (g_everlive.fg_lock_ready) {
+		pthread_mutex_lock(&g_everlive.fg_lock);
+		everlive_fg_cadence_free(&g_everlive.fg_cadence);
+		pthread_mutex_unlock(&g_everlive.fg_lock);
+		pthread_mutex_destroy(&g_everlive.fg_lock);
+		g_everlive.fg_lock_ready = false;
 	}
 }
 
@@ -2853,6 +3104,114 @@ void gc570d_everlive_set_mute(bool muted)
 			SDL_ClearQueuedAudio((SDL_AudioDeviceID)dev);
 	}
 #endif
+}
+
+void gc570d_everlive_set_framegen(int mode, int multiplier, int backend_native,
+				  float flow_scale, int perf_mode,
+				  int low_latency)
+{
+	struct everlive_fg_config cfg;
+	bool mode_or_backend_changed = false;
+
+	if (!atomic_load_explicit(&g_everlive.started, __ATOMIC_ACQUIRE) ||
+	    !g_everlive.fg_lock_ready)
+		return;
+
+	pthread_mutex_lock(&g_everlive.fg_lock);
+	cfg = g_everlive.fg_cfg;
+	if (mode >= EVERLIVE_FG_OFF && mode <= EVERLIVE_FG_30_TO_60 &&
+	    mode != cfg.mode) {
+		cfg.mode = mode;
+		mode_or_backend_changed = true;
+		g_everlive.fg_fallback = false;
+		everlive_fg_cadence_reset(&g_everlive.fg_cadence);
+		g_everlive.fg_present_fps = 0.0;
+		g_everlive.fg_raw_fps = 0.0;
+		g_everlive.fg_present_win_ns = 0;
+		g_everlive.fg_present_win_count = 0;
+		g_everlive.fg_raw_win_ns = 0;
+		g_everlive.fg_raw_win_count = 0;
+	}
+	if (multiplier >= 2 && multiplier <= 4 && multiplier != cfg.multiplier) {
+		cfg.multiplier = multiplier;
+		if (cfg.mode != EVERLIVE_FG_OFF && !cfg.native_backend)
+			mode_or_backend_changed = true;
+	}
+	if (backend_native >= 0) {
+		bool next_native = (backend_native != 0);
+		if (next_native != cfg.native_backend) {
+			cfg.native_backend = next_native;
+			g_everlive.fg_fallback = false;
+			if (cfg.mode != EVERLIVE_FG_OFF)
+				mode_or_backend_changed = true;
+		}
+	}
+	if (flow_scale >= 0.5f && flow_scale <= 1.0f &&
+	    flow_scale != cfg.flow_scale) {
+		cfg.flow_scale = flow_scale;
+		if (cfg.mode != EVERLIVE_FG_OFF && !cfg.native_backend)
+			mode_or_backend_changed = true;
+	}
+	if (perf_mode >= 0 && (perf_mode != 0) != cfg.perf_mode) {
+		cfg.perf_mode = (perf_mode != 0);
+		if (cfg.mode != EVERLIVE_FG_OFF && !cfg.native_backend)
+			mode_or_backend_changed = true;
+	}
+	if (low_latency >= 0 && (low_latency != 0) != cfg.low_latency) {
+		cfg.low_latency = (low_latency != 0);
+		if (cfg.mode != EVERLIVE_FG_OFF && !cfg.native_backend)
+			mode_or_backend_changed = true;
+	}
+	g_everlive.fg_cfg = cfg;
+	pthread_mutex_unlock(&g_everlive.fg_lock);
+
+	everlive_fg_update_native_config(&cfg);
+	if (mode_or_backend_changed)
+		atomic_store_explicit(&g_everlive.fg_rebuild_needed, true,
+				      __ATOMIC_RELEASE);
+}
+
+void gc570d_everlive_get_framegen_stats(struct everlive_fg_stats *out)
+{
+	if (!out)
+		return;
+	memset(out, 0, sizeof(*out));
+	if (!atomic_load_explicit(&g_everlive.started, __ATOMIC_ACQUIRE) ||
+	    !g_everlive.fg_lock_ready) {
+		out->multiplier = 2;
+		out->flow_scale = 1.0f;
+		out->low_latency = true;
+		return;
+	}
+
+	pthread_mutex_lock(&g_everlive.fg_lock);
+	out->mode = g_everlive.fg_cfg.mode;
+	out->multiplier = everlive_fg_clamp_multiplier(g_everlive.fg_cfg.multiplier);
+	out->native_backend = g_everlive.fg_cfg.native_backend;
+	out->layer_found = g_everlive.fg_probe.layer_found;
+	out->dll_found = g_everlive.fg_probe.dll_found;
+	snprintf(out->dll_path, sizeof(out->dll_path), "%s",
+		 g_everlive.fg_probe.dll_path);
+	out->vulkan_active = g_everlive.fg_vulkan_active;
+	out->deduplicator_active = g_everlive.fg_cadence_fast &&
+		(g_everlive.fg_cfg.mode == EVERLIVE_FG_30_TO_60 ||
+		 g_everlive.fg_cadence.auto_locked);
+	out->flow_scale = g_everlive.fg_cfg.flow_scale;
+	out->perf_mode = g_everlive.fg_cfg.perf_mode;
+	out->low_latency = g_everlive.fg_cfg.low_latency;
+	out->present_fps = g_everlive.fg_present_fps;
+	out->raw_fps = g_everlive.fg_raw_fps;
+	out->unique_fps = everlive_fg_cadence_unique_fps(&g_everlive.fg_cadence);
+	out->unique_frames = g_everlive.fg_cadence.unique_frames;
+	out->duplicates = g_everlive.fg_cadence.duplicates;
+	out->parity_flips = g_everlive.fg_cadence.parity_flips;
+	if (g_everlive.fg_probe.layer_found &&
+	    (g_everlive.fg_probe.dll_found || g_everlive.fg_cfg.native_backend) &&
+	    g_everlive.fg_vulkan_active)
+		out->output_fps = out->present_fps * (double)out->multiplier;
+	else
+		out->output_fps = out->present_fps;
+	pthread_mutex_unlock(&g_everlive.fg_lock);
 }
 
 void gc570d_everlive_push_audio(int port, const uint8_t *pcm, size_t bytes)

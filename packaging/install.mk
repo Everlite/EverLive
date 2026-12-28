@@ -19,6 +19,7 @@ APP_INSTALL_PATHS := \
 	$(EVERLIVE_LIBDIR)/$(VIEWER_DIR)/everlive.png \
 	$(EVERLIVE_LIBDIR)/$(VIEWER_DIR)/everlive.bmp \
 	$(EVERLIVE_LIBDIR)/$(CAM_DIR)/everlive_camd \
+	$(LIBDIR)/libeverlive-fg-native.so \
 	$(BINDIR)/everlive \
 	$(DATADIR)/applications/everlive.desktop \
 	$(foreach sz,$(ICON_SIZES),$(DATADIR)/icons/hicolor/$(sz)x$(sz)/apps/everlive.png) \
@@ -94,6 +95,7 @@ install-app: all
 	install -Dm0644 $(VIEWER_DIR)/everlive.png $(L)/$(VIEWER_DIR)/everlive.png
 	install -Dm0644 $(VIEWER_DIR)/everlive.bmp $(L)/$(VIEWER_DIR)/everlive.bmp
 	install -Dm0755 $(CAM_DIR)/everlive_camd $(L)/$(CAM_DIR)/everlive_camd
+	install -Dm0644 $(GC573_DIR)/libeverlive-fg-native.so $(DESTDIR)$(LIBDIR)/libeverlive-fg-native.so
 	+$(MAKE) -C $(CAM_DIR) install-bin PREFIX=$(PREFIX) BINDIR=$(BINDIR) LIBDIR=$(LIBDIR) INCLUDEDIR=$(INCLUDEDIR) DESTDIR=$(DESTDIR)
 	install -d $(DESTDIR)$(BINDIR)
 	sed 's|@EVERLIVE_LIBDIR@|$(EVERLIVE_LIBDIR)|g' $(PKG_DIR)/everlive.in > $(DESTDIR)$(BINDIR)/everlive

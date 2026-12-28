@@ -25,7 +25,7 @@ TARGET_STATIC := libeverlive_core.a
 TARGET_SHARED := libeverlive_core.so
 TARGET_CLI    := everlive-ctl
 
-CORE_OBJS := everlive_card.o everlive_frame.o everlive_framestore.o \
+CORE_OBJS := everlive_card.o everlive_frame.o everlive_framegen.o everlive_framestore.o \
              everlive_json.o everlive_ipc.o everlive_ipc_server.o \
              everlive_ctl_proto.o everlive_handoff.o everlive_log.o \
              everlive_nosignal.o everlive_vfio.o everlive_v4l2out.o \
@@ -41,7 +41,7 @@ BINDIR     ?= $(PREFIX)/bin
 LIBDIR     ?= $(PREFIX)/lib
 INCLUDEDIR ?= $(PREFIX)/include
 
-CORE_HEADERS := everlive_card.h everlive_compat.h everlive_export.h everlive_frame.h everlive_framestore.h \
+CORE_HEADERS := everlive_card.h everlive_compat.h everlive_export.h everlive_frame.h everlive_framegen.h everlive_framestore.h \
 	everlive_ctl.h everlive_json.h everlive_ipc.h everlive_ipc_server.h everlive_handoff.h \
 	everlive_log.h everlive_nosignal.h everlive_v4l2out.h everlive_vfio.h everlive_version.h
 
@@ -51,7 +51,7 @@ $(TARGET_STATIC): $(CORE_OBJS)
 	$(AR) rcs $@ $^
 
 $(SHARED_REAL): $(CORE_OBJS)
-	$(CC) -shared -Wl,-soname,$(SONAME) $(HARDEN_LDFLAGS) -o $@ $^ -lm -pthread
+	$(CC) -shared -Wl,-soname,$(SONAME) $(HARDEN_LDFLAGS) -o $@ $^ -lm -pthread -ldl
 
 $(SONAME): $(SHARED_REAL)
 	ln -sf $(SHARED_REAL) $@

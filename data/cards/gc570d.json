@@ -26,6 +26,7 @@
       "edid",
       "edid_policy",
       "dual_input",
+      "framegen",
       "rgb_led",
       "v4l2_loopback"
     ],
@@ -40,7 +41,8 @@
     "1080p60",
     "dual_input",
     "rgb_led",
-    "hardware_splitter"
+    "hardware_splitter",
+    "framegen"
   ],
   "pci_matches": [
     {

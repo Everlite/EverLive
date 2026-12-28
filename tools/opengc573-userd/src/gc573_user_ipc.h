@@ -89,7 +89,7 @@ enum gc573_ipc_mode {
 
 /*
  * Frame generation mode values on the wire.  Kept in sync with
- * enum gc573_fg_mode in gc573_user_framegen.h without including it here, so
+ * enum everlive_fg_mode in everlive_framegen.h without including it here, so
  * the IPC layer stays independent of the presentation pipeline.
  */
 enum gc573_ipc_framegen_mode {
