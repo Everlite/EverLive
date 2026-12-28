@@ -6,8 +6,6 @@
 #include <spawn.h>
 #include <sys/wait.h>
 
-extern char **environ;
-
 #define RAINBOW_SATURATION	150U
 #define RAINBOW_VALUE_MIN	150U
 #define RAINBOW_VALUE_MAX	205U
