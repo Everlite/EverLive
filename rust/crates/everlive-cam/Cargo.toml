@@ -1,0 +1,16 @@
+[package]
+name = "everlive-cam"
+description = "everlive_camd webcam bridge (Rust port of tools/everlive-cam/src/everlive_camd.c)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+autobins = false
+
+[[bin]]
+name = "everlive_camd"
+path = "src/main.rs"
+
+[dependencies]
+everlive-core = { path = "../everlive-core" }
+libc = "0.2"

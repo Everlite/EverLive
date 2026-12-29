@@ -1,0 +1,15 @@
+[package]
+name = "everlive-ctl"
+description = "Unified control and diagnostic CLI for EverLive capture cards (Rust port)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+everlive-core = { path = "../everlive-core" }
+libc = "0.2"
+
+[[bin]]
+name = "everlive-ctl"
+path = "src/main.rs"

@@ -1,0 +1,16 @@
+[package]
+name = "everlive-v4l2-preload-tests"
+description = "Preload-side V4L2 interposer tests (Rust port of tests/test_v4l2_preload.c + tests/run_v4l2_preload.sh)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+autobins = false
+
+[[bin]]
+name = "everlive-v4l2-preload-helper"
+path = "src/main.rs"
+
+[dependencies]
+everlive-core = { path = "../everlive-core" }
+libc = "0.2"

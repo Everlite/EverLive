@@ -1,0 +1,16 @@
+[package]
+name = "everlive-v4l2-cam"
+description = "LD_PRELOAD virtual V4L2 webcam DSO (Rust port, card descriptor only)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+build = "build.rs"
+
+[lib]
+name = "everlive_cam_v4l2"
+crate-type = ["cdylib"]
+
+[dependencies]
+everlive-core = { path = "../everlive-core" }
+everlive-v4l2-preload = { path = "../everlive-v4l2-preload" }

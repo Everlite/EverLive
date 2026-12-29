@@ -1,0 +1,16 @@
+[package]
+name = "everlive-v4l2-gc573-test"
+description = "Test-build LD_PRELOAD V4L2 DSO for gc573 (Rust port of tests/Makefile test_gc573-v4l2.so: full interposer exports, no ABI version script)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+build = "build.rs"
+
+[lib]
+name = "test_gc573_v4l2"
+crate-type = ["cdylib"]
+
+[dependencies]
+everlive-core = { path = "../everlive-core" }
+everlive-v4l2-preload = { path = "../everlive-v4l2-preload" }

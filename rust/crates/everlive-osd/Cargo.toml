@@ -1,0 +1,11 @@
+[package]
+name = "everlive-osd"
+description = "Shared SDL2/SDL2_ttf OSD rendering stack (Rust port of libeverlive-core/osd/everlive_osd.c) plus thin SDL2/SDL2_ttf/X11 FFI"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+everlive-core = { path = "../everlive-core" }
+libc = "0.2"

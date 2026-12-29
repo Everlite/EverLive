@@ -1,0 +1,11 @@
+[package]
+name = "everlive-v4l2-preload"
+description = "LD_PRELOAD interposer implementation for the EverLive virtual V4L2 cameras (Rust port of everlive_v4l2_preload.c)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+everlive-core = { path = "../everlive-core" }
+libc = "0.2"

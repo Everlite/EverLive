@@ -1,0 +1,12 @@
+[package]
+name = "everlive-hws"
+description = "HWS UHD capture engine — Rust port of tools/openhws-userd"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+libc = "0.2"
+everlive-core = { path = "../everlive-core" }
+everlive-osd = { path = "../everlive-osd" }

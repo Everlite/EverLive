@@ -1,0 +1,11 @@
+[package]
+name = "everlive-gc570d"
+description = "GC570D capture engine — Rust port of tools/opengc570d-userd"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+libc = "0.2"
+everlive-core = { path = "../everlive-core" }

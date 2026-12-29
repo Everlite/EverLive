@@ -1,0 +1,31 @@
+[package]
+name = "everlive-hub"
+description = "EverLive Console Hub — native Rust desktop GUI (eframe/egui port of tools/everlive)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+# eframe 0.29 requires rustc 1.76; the engine crates keep the workspace
+# MSRV of 1.75. The installed toolchain (1.100) satisfies both.
+rust-version = "1.76"
+
+[[bin]]
+name = "everlive-hub"
+path = "src/main.rs"
+
+[dependencies]
+# GUI toolkit — only this crate pulls GUI dependencies; everlive-core and
+# the engine crates stay GUI-free.
+eframe = { version = "0.29", default-features = false, features = [
+    "glow",
+    "x11",
+    "default_fonts",
+] }
+# Window-system handle access (X11 XID for --parent-winid embedding);
+# same major version eframe 0.29 itself uses.
+raw-window-handle = "0.6"
+# Direct winit dep for EventLoopBuilderExtX11::with_x11() — winit 0.30
+# removed WINIT_UNIX_BACKEND, so the X11 backend must be forced through
+# eframe's event_loop_builder hook (see main.rs).
+winit = "0.30"
+everlive-core = { path = "../everlive-core" }
+libc = "0.2"

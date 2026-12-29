@@ -1,0 +1,4361 @@
+// SPDX-License-Identifier: GPL-2.0-only
+//! Hub application shell (Phase 4): a 1:1 layout port of the Python/
+//! PySide6 Hub (`tools/everlive/everlive_viewer.py` + `viewer_ui_stage.py`
+//! + `viewer_ui_panels.py`) onto eframe/egui:
+//!
+//! ```text
+//! ┌─ headerBar (64px): logo • card breadcrumb • action group • mode ─┐
+//! ├─ content (14,10 margins) ────────────────────────────────────────┤
+//! │ ┌─ center stage column ────────────┐ ┌─ right dock (424px) ────┐ │
+//! │ │ onboarding banner (conditional)  │ │ inspector tabbar        │ │
+//! │ │ error panel (conditional)       │ │ Video/Capture/Integ./Sys│ │
+//! │ │ videoStageFrame (hero / embed)   │ │ scroll page             │ │
+//! │ │ telemetryDeck (140px, Advanced)  │ │ edidCard (pinned)       │ │
+//! │ └───────────────────────────────────┘ └─────────────────────────┘ │
+//! ├─ bottomBar (56px): mute • volume • chips • popout • fullscreen ──┤
+//! └───────────────────────────────────────────────────────────────────┘
+//! ```
+//!
+//! All engine/IPC/recorder logic is unchanged from the earlier slices;
+//! this file replaces the debug-panel layout with the real Hub shell.
+
+use std::collections::VecDeque;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use eframe::egui::{self, Align, Color32, Direction, Layout, Rect, RichText, Sense, Stroke, Vec2};
+
+use crate::cards::{self, HubCard};
+use crate::engine::{self, EngineProc, LaunchOptions};
+use crate::settings::Settings;
+use crate::telemetry::{self, SharedTelemetry, Telemetry};
+use crate::theme::{colors, MODEL_GC570D};
+use crate::widgets::{self, ButtonRole};
+use crate::x11_stage::StageWindow;
+
+/// One row of the Integrations status card.
+struct IntegrationRow {
+    name: &'static str,
+    detail: String,
+    tone: &'static str,
+}
+
+pub struct HubApp {
+    cards: Vec<HubCard>,
+    selected: usize,
+    settings: Settings,
+    engine: Option<EngineProc>,
+    engine_error: Option<String>,
+    telemetry: SharedTelemetry,
+    poller_stop: Arc<AtomicBool>,
+    poller: Option<std::thread::JoinHandle<()>>,
+    status_message: String,
+    show_settings: bool,
+    // Embedded stage (X11 child window reparented into the Hub).
+    hub_xid: u64,
+    stage: Option<StageWindow>,
+    stage_xid: u64,
+    stage_rect: Rect,
+    last_sent_geometry: (i32, i32, u32, u32),
+    // DPI scale of the current frame, captured in update() so button
+    // handlers (which lack the ctx) can compute X11 geometry.
+    ppp: f32,
+    // Recorder + dialogs.
+    recorder: Option<crate::recorder::Recorder>,
+    show_diagnostics: bool,
+    show_about: bool,
+    // Shell state (Python Hub parity).
+    inspector_tab: usize,
+    show_shortcuts: bool,
+    show_doctor: bool,
+    doctor_rx: Option<std::sync::mpsc::Receiver<String>>,
+    doctor_running: bool,
+    doctor_output: String,
+    volume: f32,
+    launch_headless: bool,
+    fps_history: VecDeque<f32>,
+    frame_nr: u64,
+    integrations: Vec<IntegrationRow>,
+    service_status: String,
+    autostart_done: bool,
+    logo: Option<egui::TextureHandle>,
+    ctrl_led_mode: i64,
+}
+
+impl HubApp {
+    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        crate::theme::load_fonts(&cc.egui_ctx);
+        crate::theme::apply_theme(&cc.egui_ctx);
+        let logo = Some(crate::theme::logo_image(&cc.egui_ctx));
+        let cards = cards::detect_capture_cards(None, None);
+        let telemetry = telemetry::shared();
+        let settings = crate::settings::load();
+        let mut app = HubApp {
+            cards,
+            selected: 0,
+            ctrl_led_mode: settings.led_mode,
+            ppp: 1.0,
+            recorder: None,
+            show_diagnostics: false,
+            show_about: false,
+            settings,
+            engine: None,
+            engine_error: None,
+            telemetry,
+            poller_stop: Arc::new(AtomicBool::new(false)),
+            poller: None,
+            status_message: String::new(),
+            show_settings: false,
+            hub_xid: 0,
+            stage: None,
+            stage_xid: 0,
+            stage_rect: Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(640.0, 360.0)),
+            last_sent_geometry: (0, 0, 0, 0),
+            inspector_tab: 0,
+            show_shortcuts: false,
+            show_doctor: false,
+            doctor_rx: None,
+            doctor_running: false,
+            doctor_output: String::new(),
+            volume: 100.0,
+            launch_headless: false,
+            fps_history: VecDeque::new(),
+            frame_nr: 0,
+            integrations: Vec::new(),
+            service_status: String::new(),
+            autostart_done: false,
+            logo,
+        };
+        app.start_poller();
+        app.refresh_integrations();
+        app.refresh_service_status();
+        app
+    }
+
+    fn selected_card(&self) -> Option<&HubCard> {
+        self.cards.get(self.selected)
+    }
+
+    /// Socket path used for IPC mutations against the selected card.
+    fn control_socket(&self) -> Option<String> {
+        self.selected_card()
+            .and_then(|c| c.socket_path.clone())
+            .or_else(crate::ipc::socket_path)
+    }
+
+    /// Send one IPC mutation to the running engine.
+    fn send_command(&mut self, method: &str, params: Option<String>) -> bool {
+        let socket = self.control_socket();
+        let params_ref = params.as_deref();
+        match crate::ipc::call(
+            method,
+            params_ref,
+            socket.as_deref(),
+            Duration::from_millis(500),
+        ) {
+            Some(_) => true,
+            None => {
+                self.status_message = format!("IPC {} failed (is the engine running?)", method);
+                false
+            }
+        }
+    }
+
+    fn start_poller(&mut self) {
+        self.stop_poller();
+        self.poller_stop = Arc::new(AtomicBool::new(false));
+        let socket = self.control_socket();
+        let shared = Arc::clone(&self.telemetry);
+        let stop = Arc::clone(&self.poller_stop);
+        self.poller = Some(telemetry::spawn_poller(socket, shared, stop, || {}));
+    }
+
+    fn stop_poller(&mut self) {
+        self.poller_stop.store(true, Ordering::Relaxed);
+        if let Some(h) = self.poller.take() {
+            let _ = h.join();
+        }
+    }
+
+    fn rescan(&mut self) {
+        let was_running = self.engine.is_some();
+        self.cards = cards::detect_capture_cards(None, None);
+        if self.selected >= self.cards.len() {
+            self.selected = 0;
+        }
+        if !was_running {
+            self.start_poller();
+        }
+        let engine_up = crate::ipc::probe(Duration::from_millis(250), None).is_some();
+        self.status_message = format!(
+            "Detected {} capture card(s){}",
+            self.cards.len(),
+            if engine_up {
+                " • engine responding"
+            } else {
+                ""
+            }
+        );
+        self.refresh_integrations();
+    }
+
+    /// Ensure the X11 stage child window exists at the current stage rect
+    /// and return its XID. Returns None when embedding is unavailable.
+    fn ensure_stage(&mut self, ppp: f32) -> Option<u64> {
+        if self.hub_xid == 0 {
+            self.status_message = "Embedding unavailable: no X11 window handle yet".to_string();
+            return None;
+        }
+        if self.stage.is_none() {
+            match StageWindow::open() {
+                Some(s) => self.stage = Some(s),
+                None => {
+                    self.status_message =
+                        "Embedding unavailable: cannot open the X11 display".to_string();
+                    return None;
+                }
+            }
+        }
+        let (x, y, w, h) = crate::x11_stage::rect_to_x11_geometry(
+            self.stage_rect.min.x,
+            self.stage_rect.min.y,
+            self.stage_rect.width(),
+            self.stage_rect.height(),
+            ppp,
+        );
+        let stage = self.stage.as_mut().expect("stage opened above");
+        if self.stage_xid == 0 {
+            match stage.create_child(self.hub_xid, x, y, w, h) {
+                Some(xid) => {
+                    self.stage_xid = xid;
+                    self.last_sent_geometry = (x, y, w, h);
+                    stage.map();
+                }
+                None => {
+                    self.status_message = "Failed to create the X11 stage window".to_string();
+                    return None;
+                }
+            }
+        } else {
+            stage.move_resize(x, y, w, h);
+            self.last_sent_geometry = (x, y, w, h);
+        }
+        Some(self.stage_xid)
+    }
+
+    fn destroy_stage(&mut self) {
+        self.stage_xid = 0;
+        self.last_sent_geometry = (0, 0, 0, 0);
+        self.stage = None;
+    }
+
+    /// Per-frame geometry sync: keep the X11 stage child matching the
+    /// egui stage rect while an embedded engine runs.
+    fn sync_stage_geometry(&mut self, ppp: f32) {
+        if self.stage_xid == 0 || self.engine.is_none() {
+            return;
+        }
+        let geo = crate::x11_stage::rect_to_x11_geometry(
+            self.stage_rect.min.x,
+            self.stage_rect.min.y,
+            self.stage_rect.width(),
+            self.stage_rect.height(),
+            ppp,
+        );
+        if geo != self.last_sent_geometry {
+            if let Some(stage) = &self.stage {
+                stage.move_resize(geo.0, geo.1, geo.2, geo.3);
+            }
+            self.last_sent_geometry = geo;
+        }
+    }
+
+    /// Launch the streamer for the selected card. `headless` selects the
+    /// Studio / headless (OBS) mode like the Python `toggle_studio`.
+    fn launch_selected(&mut self, headless: bool) {
+        let ppp = self.ppp;
+        self.engine_error = None;
+        let Some(card) = self.selected_card().cloned() else {
+            self.engine_error = Some("No capture card selected".to_string());
+            return;
+        };
+        if self.engine.is_some() {
+            self.engine_error = Some("An engine is already running".to_string());
+            return;
+        }
+        let embed = !self.settings.popout_window && !headless;
+        let mut opts = LaunchOptions::from_settings(&self.settings);
+        opts.headless = headless;
+        opts.fullscreen = self.settings.fullscreen;
+        opts.vsync = self.settings.vsync;
+        opts.streamer_mode = self.settings.streamer_mode;
+        if embed {
+            match self.ensure_stage(ppp) {
+                Some(xid) => opts.parent_winid = xid,
+                None => {
+                    self.status_message
+                        .push_str(" • launching standalone instead");
+                }
+            }
+        }
+        match engine::launch(&card.model_slug, &card.pci_bdf, &opts, &self.settings) {
+            Ok(proc) => {
+                self.status_message = format!(
+                    "Launched {} (pid {}){} — {}",
+                    card.display_name,
+                    proc.id(),
+                    if opts.parent_winid != 0 {
+                        format!(" embedded into stage 0x{:x}", opts.parent_winid)
+                    } else {
+                        String::new()
+                    },
+                    proc.cmd_display
+                );
+                self.launch_headless = headless;
+                self.engine = Some(proc);
+                self.start_poller();
+            }
+            Err(e) => {
+                self.engine_error = Some(e);
+                if opts.parent_winid != 0 {
+                    self.destroy_stage();
+                }
+            }
+        }
+    }
+
+    fn stop_engine(&mut self) {
+        if let Some(mut proc) = self.engine.take() {
+            proc.stop();
+            self.status_message = "Engine stopped".to_string();
+        }
+        self.destroy_stage();
+        self.start_poller();
+    }
+
+    /// Bind the selected PCIe card to vfio-pci (header "Bind" button and
+    /// checklist step 2). Runs the same helper command the Python Hub
+    /// runs via pkexec; without pkexec the command is surfaced instead.
+    fn bind_selected_card(&mut self) {
+        let Some(card) = self.selected_card().cloned() else {
+            self.status_message = "No capture card selected".to_string();
+            return;
+        };
+        if card.is_usb {
+            self.status_message = "USB cards do not need VFIO binding".to_string();
+            return;
+        }
+        let info = crate::onboarding::CardInfo {
+            model: card.model_slug.clone(),
+            name: card.display_name.clone(),
+            pci: card.pci_bdf.clone(),
+            driver: if card.is_vfio_bound {
+                "vfio-pci".to_string()
+            } else {
+                String::new()
+            },
+        };
+        let cmd = crate::onboarding::bind_command_for_card(&info);
+        if cmd.is_empty() {
+            self.status_message = "No bind command available for this card".to_string();
+            return;
+        }
+        let have_pkexec = crate::recorder::which("pkexec").is_some();
+        if have_pkexec {
+            let mut c = std::process::Command::new("pkexec");
+            c.args(&cmd);
+            match c.spawn() {
+                Ok(_) => {
+                    self.status_message = format!(
+                        "Binding {} to vfio-pci… (authenticate in the dialog)",
+                        card.display_name
+                    );
+                }
+                Err(e) => {
+                    self.status_message = format!("Failed to run pkexec: {}", e);
+                }
+            }
+        } else {
+            self.status_message = format!(
+                "pkexec not found — run '{}' in a terminal, then Re-Detect",
+                cmd.join(" ")
+            );
+        }
+    }
+
+    /// Resolve the PulseAudio/PipeWire source for recording.
+    fn resolve_audio_source(&self) -> Option<String> {
+        let mode = self.settings.rec_audio.trim().to_ascii_lowercase();
+        match mode.as_str() {
+            "mute" => None,
+            "desktop" => {
+                let out = std::process::Command::new("pactl")
+                    .arg("get-default-sink")
+                    .stdin(std::process::Stdio::null())
+                    .stderr(std::process::Stdio::null())
+                    .output()
+                    .ok()?;
+                let sink = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                if sink.is_empty() || sink.starts_with('@') {
+                    None
+                } else {
+                    Some(format!("{}.monitor", sink))
+                }
+            }
+            _ => {
+                let card = self.selected_card()?;
+                let res = everlive_core::card::card_resources_for(&card.model_slug)?;
+                let tap = if res.audio_tap.is_empty() {
+                    "everlive-capture-audio"
+                } else {
+                    res.audio_tap
+                };
+                Some(format!("{}.monitor", tap))
+            }
+        }
+    }
+
+    /// Start or stop a recording (unchanged from slice 3).
+    fn toggle_recording(&mut self) {
+        if let Some(rec) = &mut self.recorder {
+            if rec.is_recording() {
+                let (ok, msg) = rec.stop();
+                self.status_message = msg;
+                self.recorder = None;
+                self.send_command("record.state", Some("{\"active\":false}".to_string()));
+                let _ = ok;
+                return;
+            }
+        }
+        let Some(card) = self.selected_card().cloned() else {
+            self.status_message = "No capture card selected".to_string();
+            return;
+        };
+        let t = self
+            .telemetry
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if !t.ok {
+            self.status_message = "Start the engine before recording".to_string();
+            return;
+        }
+        let media = crate::cardmedia::card_media(&card.model_slug);
+        let (width, height, source_fps) = if t.signal_locked && t.width > 0 && t.height > 0 {
+            (
+                t.width,
+                t.height,
+                if t.rate_hz > 0.0 { t.rate_hz } else { 60.0 },
+            )
+        } else {
+            (1920, 1080, 60.0)
+        };
+        let fg_mode = if t.fg_mode.is_empty() {
+            self.settings.framegen_mode.clone()
+        } else {
+            t.fg_mode.clone()
+        };
+        let fg_mult = if t.fg_multiplier >= 2 {
+            t.fg_multiplier
+        } else {
+            self.settings.fg_multiplier
+        };
+        let audio_source = self.resolve_audio_source();
+        let (v4l2_device, preload_library, shm_name, default_v4l2, preload_nodes, shm_env) =
+            match &media {
+                Some(m) => (
+                    None,
+                    if m.preload_library.is_empty() {
+                        None
+                    } else {
+                        Some(m.preload_library.as_str())
+                    },
+                    if m.shm_name.is_empty() {
+                        None
+                    } else {
+                        Some(m.shm_name.as_str())
+                    },
+                    m.v4l2_node(),
+                    m.preload_node_refs(),
+                    crate::cardmedia::card_shm_env(&card.model_slug, &m.shm_name),
+                ),
+                None => (
+                    None,
+                    None,
+                    None,
+                    "/dev/video10",
+                    vec!["/dev/video65"],
+                    Vec::new(),
+                ),
+            };
+        let v4l2_device = if v4l2_device.is_none()
+            && media
+                .as_ref()
+                .map_or(true, |m| m.preload_library.is_empty())
+        {
+            if !t.v4l2_path.is_empty() && t.v4l2_configured {
+                Some(t.v4l2_path.as_str())
+            } else {
+                None
+            }
+        } else {
+            v4l2_device
+        };
+        let input = crate::recorder::plan_input_from_hub(
+            &self.settings,
+            crate::recorder::HubRecordParams {
+                model: &card.model_slug,
+                width,
+                height,
+                source_fps,
+                framegen_mode: &fg_mode,
+                fg_multiplier: fg_mult,
+                window_id: None,
+                audio_source,
+                v4l2_device,
+                preload_library,
+                shm_name,
+                default_v4l2_node: default_v4l2,
+                preload_nodes: &preload_nodes,
+                shm_env,
+            },
+        );
+        let plan = crate::recorder::build_recording_plan(&input);
+        let plan_desc = format!(
+            "{}x{}@{} {} ({}){}",
+            plan.width,
+            plan.height,
+            plan.fps,
+            plan.encoder,
+            plan.source,
+            if plan.audio_source.is_some() {
+                " +audio"
+            } else {
+                ""
+            }
+        );
+        let plan_desc = if plan.pip.is_some() {
+            format!("{} +PiP", plan_desc)
+        } else {
+            plan_desc
+        };
+        let log_path = crate::settings::config_dir().join("recorder.log");
+        let mut rec = crate::recorder::Recorder::new(log_path);
+        let (ok, msg) = rec.start(plan, std::time::Duration::from_millis(400));
+        self.status_message = if ok {
+            format!("{} — {}", msg, plan_desc)
+        } else {
+            msg
+        };
+        if ok {
+            self.recorder = Some(rec);
+            self.send_command("record.state", Some("{\"active\":true}".to_string()));
+        }
+    }
+
+    /// Onboarding checklist state from live Hub data.
+    fn compute_onboarding_state(&self) -> crate::onboarding::OnboardingState {
+        let cards: Vec<crate::onboarding::CardInfo> = self
+            .cards
+            .iter()
+            .map(|c| crate::onboarding::CardInfo {
+                model: c.model_slug.clone(),
+                name: c.display_name.clone(),
+                pci: c.pci_bdf.clone(),
+                driver: if c.is_usb {
+                    String::new()
+                } else if c.is_vfio_bound {
+                    "vfio-pci".to_string()
+                } else {
+                    "unknown".to_string()
+                },
+            })
+            .collect();
+        let t = self
+            .telemetry
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let card = self.selected_card().cloned();
+        let engine_bin_found = card
+            .as_ref()
+            .map(|c| crate::engine::resolve_engine_bin(&c.model_slug).is_file());
+        let searched = card
+            .as_ref()
+            .map(|c| {
+                let bin = crate::theme::engine_bin_name(&c.model_slug);
+                crate::onboarding::engine_search_paths(bin, "", None)
+            })
+            .unwrap_or_default();
+        let install_cmd = card
+            .as_ref()
+            .map(|c| crate::onboarding::install_command_for_model(&c.model_slug))
+            .unwrap_or("");
+        let input = crate::onboarding::OnboardingInput {
+            cards: &cards,
+            perm_failure: None,
+            engine_binary_found: engine_bin_found,
+            engine_running: Some(t.ok),
+            engine_searched_paths: &searched,
+            engine_install_cmd: install_cmd,
+            capture_node_ready: if t.ok {
+                Some(t.v4l2_configured || !t.v4l2_path.is_empty())
+            } else {
+                None
+            },
+            capture_node_detail: if t.v4l2_path.is_empty() {
+                ""
+            } else {
+                t.v4l2_path.as_str()
+            },
+            audio_tap_ready: None,
+            audio_present: if t.ok && !t.audio_state.is_empty() {
+                Some(t.audio_state == "streaming" || t.audio_state == "running")
+            } else {
+                None
+            },
+            record_test_ok: None,
+            record_test_detail: "",
+            record_test_fix: "",
+            dismissed: self.settings.onboarding_dismissed,
+            completed: self.settings.onboarding_completed,
+        };
+        crate::onboarding::evaluate_onboarding_state(&input)
+    }
+
+    /// Integrations status rows (OBS / preload camera / loopback / audio).
+    fn refresh_integrations(&mut self) {
+        let obs = crate::recorder::which("obs").map_or_else(
+            || ("Not found".to_string(), "idle"),
+            |p| (format!("Installed: {}", p), "active"),
+        );
+        let camd = crate::recorder::which("everlive_camd").map_or_else(
+            || ("Not built — run 'make cam'".to_string(), "warn"),
+            |p| (format!("Ready: {}", p), "active"),
+        );
+        let loopback = if self.settings.v4l2_loopback {
+            if std::path::Path::new("/dev/video10").exists() {
+                ("/dev/video10 present".to_string(), "active")
+            } else {
+                ("Enabled but /dev/video10 missing".to_string(), "warn")
+            }
+        } else {
+            ("Disabled (legacy)".to_string(), "idle")
+        };
+        let audio = if self.settings.audio_tap {
+            ("Virtual track enabled (PipeWire)".to_string(), "active")
+        } else {
+            ("HDMI audio direct".to_string(), "idle")
+        };
+        self.integrations = vec![
+            IntegrationRow {
+                name: "OBS Studio",
+                detail: obs.0,
+                tone: obs.1,
+            },
+            IntegrationRow {
+                name: "Preload Camera",
+                detail: camd.0,
+                tone: camd.1,
+            },
+            IntegrationRow {
+                name: "V4L2 Loopback",
+                detail: loopback.0,
+                tone: loopback.1,
+            },
+            IntegrationRow {
+                name: "Audio Routing",
+                detail: audio.0,
+                tone: audio.1,
+            },
+        ];
+    }
+
+    fn refresh_service_status(&mut self) {
+        let out = std::process::Command::new("systemctl")
+            .args(["--user", "is-enabled", "everlive-userd"])
+            .stdin(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .output();
+        self.service_status = match out {
+            Ok(o) => {
+                let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
+                if s == "enabled" {
+                    "installed (enabled)".to_string()
+                } else if s.is_empty() {
+                    "not installed".to_string()
+                } else {
+                    format!("not installed ({})", s)
+                }
+            }
+            Err(_) => "unknown".to_string(),
+        };
+    }
+
+    /// FrameGen readiness badge text (lbl_fg_ready).
+    fn fg_ready_text(&self, t: &Telemetry) -> (String, Color32) {
+        if t.ok && !t.fg_backend.is_empty() {
+            if t.fg_vulkan_active {
+                return ("✓ Native Ready".to_string(), colors::MINT);
+            }
+            if t.fg_layer_found || t.fg_dll_found {
+                return ("✓ Ready".to_string(), colors::MINT);
+            }
+            return ("⚠ No Layer".to_string(), colors::WARN);
+        }
+        match self.settings.fg_backend.as_str() {
+            "native" => {
+                let found = std::env::current_exe()
+                    .ok()
+                    .and_then(|p| p.parent().map(|d| d.join("libeverlive-fg-native.so")))
+                    .map(|p| p.is_file())
+                    .unwrap_or(false);
+                if found {
+                    ("✓ Native Ready".to_string(), colors::MINT)
+                } else {
+                    ("⚠ Build Native Lib".to_string(), colors::WARN)
+                }
+            }
+            _ => ("Checking…".to_string(), colors::TEXT_MUTED),
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // Header bar (headerBar, 64px)
+    // ------------------------------------------------------------------
+
+    fn draw_header(&mut self, ui: &mut egui::Ui) {
+        let t = self
+            .telemetry
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        ui.add_space((crate::theme::HEADER_HEIGHT - 36.0) / 2.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 8.0;
+
+            // 1. App icon 26x26.
+            if let Some(tex) = &self.logo {
+                ui.add(egui::Image::new(tex).fit_to_exact_size(Vec2::splat(26.0)));
+            }
+            // 2/3. Wordmark + version.
+            ui.label(crate::theme::logo_title("EVERLIVE"));
+            ui.label(crate::theme::logo_version(&format!(
+                "v{}",
+                env!("CARGO_PKG_VERSION")
+            )));
+            ui.add_space(12.0);
+
+            // 5. Source group: card breadcrumb + badges + bind.
+            let group_frame = egui::Frame::none()
+                .fill(colors::SURFACE)
+                .stroke(Stroke::new(1.0_f32, colors::GROUP_BORDER))
+                .rounding(8.0)
+                .inner_margin(egui::Margin::symmetric(6.0, 0.0));
+            group_frame.show(ui, |ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                if self.cards.is_empty() {
+                    ui.label(
+                        RichText::new("NO CAPTURE CARD")
+                            .size(12.5)
+                            .family(egui::FontFamily::Name(
+                                crate::theme::FONT_SANS_EXTRABOLD.into(),
+                            ))
+                            .color(colors::DANGER),
+                    );
+                } else {
+                    self.draw_card_breadcrumb(ui, &t);
+                    let card = self.selected_card().cloned();
+                    if let Some(c) = &card {
+                        if c.is_usb {
+                            // sourceBusBadge "USB".
+                            let f = egui::Frame::none()
+                                .fill(colors::SURFACE_SUNKEN)
+                                .stroke(Stroke::new(1.0_f32, colors::BORDER))
+                                .rounding(4.0)
+                                .inner_margin(egui::Margin::symmetric(6.0, 2.0));
+                            f.show(ui, |ui| {
+                                ui.label(
+                                    RichText::new("USB")
+                                        .size(10.5)
+                                        .family(egui::FontFamily::Name(
+                                            crate::theme::FONT_SANS_SEMIBOLD.into(),
+                                        ))
+                                        .color(colors::TEXT_MUTED),
+                                );
+                            });
+                        }
+                        if !c.is_usb && !c.is_vfio_bound {
+                            // sourceBindBtn "Bind".
+                            if widgets::styled_button(ui, "Bind", ButtonRole::Primary, 24.0)
+                                .clicked()
+                            {
+                                self.bind_selected_card();
+                            }
+                        }
+                    }
+                }
+            });
+
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+
+                // 12-14. Help / GitHub / Discord (right edge).
+                if widgets::icon_button(
+                    ui,
+                    "help",
+                    36.0,
+                    18.0,
+                    "Help and keyboard shortcuts",
+                    colors::TEXT_DIM,
+                )
+                .clicked()
+                {
+                    self.show_shortcuts = true;
+                }
+                if widgets::icon_button(
+                    ui,
+                    "github",
+                    36.0,
+                    18.0,
+                    "EverLive on GitHub",
+                    colors::TEXT_DIM,
+                )
+                .clicked()
+                {
+                    ui.ctx().open_url(egui::OpenUrl::new_tab(
+                        "https://github.com/everlite/everlive",
+                    ));
+                }
+                if widgets::icon_button(
+                    ui,
+                    "discord",
+                    36.0,
+                    18.0,
+                    "Join the EverLive Discord community",
+                    colors::TEXT_DIM,
+                )
+                .clicked()
+                {
+                    ui.ctx().open_url(egui::OpenUrl::new_tab(
+                        "https://discord.com/invite/D2XFhkPMmc",
+                    ));
+                }
+                ui.add_space(4.0);
+
+                // 10. UI mode combo (Simple / Advanced).
+                let mut mode_idx = if self.settings.ui_mode == "advanced" {
+                    1
+                } else {
+                    0
+                };
+                if widgets::combo(
+                    ui,
+                    "ui_mode",
+                    ["Simple", "Advanced"][mode_idx],
+                    124.0,
+                    &["Simple", "Advanced"],
+                    &mut mode_idx,
+                ) {
+                    self.settings.ui_mode =
+                        if mode_idx == 1 { "advanced" } else { "simple" }.to_string();
+                    crate::settings::save(&self.settings);
+                }
+                ui.add_space(6.0);
+
+                // 8. Fused action group.
+                self.draw_action_group(ui);
+            });
+        });
+    }
+
+    /// The header card breadcrumb (_BreadcrumbCardCombo): status dot,
+    /// short name, chevron; popup lists every detected card.
+    fn draw_card_breadcrumb(&mut self, ui: &mut egui::Ui, t: &Telemetry) {
+        let card = self.selected_card().cloned();
+        let (dot_color, label) = match &card {
+            Some(c) => {
+                let dot = if t.ok {
+                    colors::MINT
+                } else if !c.is_usb && !c.is_vfio_bound {
+                    colors::WARN
+                } else {
+                    colors::TEXT_DIM
+                };
+                (
+                    dot,
+                    crate::theme::model_short_name(&c.model_slug).to_string(),
+                )
+            }
+            None => (colors::DANGER, "NO CARD".to_string()),
+        };
+        let galley = ui.painter().layout_no_wrap(
+            label.clone(),
+            egui::FontId::new(
+                13.0,
+                egui::FontFamily::Name(crate::theme::FONT_SANS_SEMIBOLD.into()),
+            ),
+            colors::TEXT,
+        );
+        let width = 6.0 + 7.0 + 7.0 + galley.size().x + 6.0 + 12.0 + 6.0;
+        let (rect, response) =
+            ui.allocate_exact_size(Vec2::new(width.max(76.0), 26.0), Sense::click());
+        let tip = match &card {
+            Some(c) => {
+                let bound = if c.is_usb {
+                    "USB UVC"
+                } else if c.is_vfio_bound {
+                    "VFIO"
+                } else {
+                    "Unbound"
+                };
+                format!(
+                    "{} ({})\nBound: {} · IOMMU group: {} · Inputs: {}\n{}\n\nCapture card used by the Console Hub. Inspector and bottom-bar controls affect the selected card.",
+                    c.display_name,
+                    if c.is_usb { "USB".to_string() } else { c.pci_bdf.clone() },
+                    bound,
+                    c.iommu_group,
+                    c.num_input_ports,
+                    c.capability_labels().join(" · ")
+                )
+            }
+            None => "No capture card detected".to_string(),
+        };
+        let response = response.on_hover_text(tip);
+        let painter = ui.painter_at(rect);
+        let open = ui.memory(|m| m.is_popup_open(response.id));
+        if response.hovered() || open {
+            painter.rect_filled(rect, 4.0, colors::SURFACE_HOVER);
+        }
+        painter.circle_filled(
+            egui::pos2(rect.min.x + 6.0 + 3.5, rect.center().y),
+            3.5,
+            dot_color,
+        );
+        painter.galley(
+            egui::pos2(rect.min.x + 20.0, rect.center().y - galley.size().y / 2.0),
+            galley,
+            colors::TEXT,
+        );
+        let (ch, brands) = widgets::fa_glyph("chevron-down");
+        painter.text(
+            egui::pos2(rect.max.x - 12.0, rect.center().y),
+            egui::Align2::CENTER_CENTER,
+            ch.to_string(),
+            egui::FontId::new(
+                10.0,
+                egui::FontFamily::Name(
+                    if brands {
+                        crate::theme::FONT_FA_BRANDS
+                    } else {
+                        crate::theme::FONT_FA_SOLID
+                    }
+                    .into(),
+                ),
+            ),
+            colors::TEXT_MUTED,
+        );
+        if response.clicked() {
+            ui.memory_mut(|m| m.toggle_popup(response.id));
+        }
+        let selected = self.selected;
+        let mut pick: Option<usize> = None;
+        let cards_snapshot: Vec<(String, String, Color32)> = self
+            .cards
+            .iter()
+            .map(|c| {
+                let dot = if !c.is_usb && !c.is_vfio_bound {
+                    colors::WARN
+                } else {
+                    colors::MINT
+                };
+                let slot = if c.is_usb {
+                    "USB".to_string()
+                } else {
+                    c.pci_bdf.trim_start_matches("0000:").to_string()
+                };
+                (c.display_name.clone(), slot, dot)
+            })
+            .collect();
+        egui::popup_below_widget(
+            ui,
+            response.id,
+            &response,
+            egui::PopupCloseBehavior::CloseOnClickOutside,
+            |ui| {
+                let frame = egui::Frame::none()
+                    .fill(colors::SURFACE_RAISED)
+                    .stroke(Stroke::new(1.0_f32, colors::BLUE_HOVER))
+                    .rounding(6.0)
+                    .inner_margin(egui::Margin::same(5.0));
+                frame.show(ui, |ui| {
+                    ui.set_min_width(240.0);
+                    for (i, (name, slot, dot)) in cards_snapshot.iter().enumerate() {
+                        let row_h = 32.0;
+                        let (rrect, rresp) = ui.allocate_exact_size(
+                            Vec2::new(ui.available_width().max(220.0), row_h),
+                            Sense::click(),
+                        );
+                        let rp = ui.painter_at(rrect);
+                        if i == selected {
+                            rp.rect_filled(
+                                rrect,
+                                5.0,
+                                Color32::from_rgba_unmultiplied(59, 91, 140, 77),
+                            );
+                        } else if rresp.hovered() {
+                            rp.rect_filled(
+                                rrect,
+                                5.0,
+                                Color32::from_rgba_unmultiplied(59, 91, 140, 108),
+                            );
+                        }
+                        rp.circle_filled(
+                            egui::pos2(rrect.min.x + 10.0 + 3.5, rrect.center().y),
+                            3.5,
+                            *dot,
+                        );
+                        rp.text(
+                            egui::pos2(rrect.min.x + 25.0, rrect.center().y),
+                            egui::Align2::LEFT_CENTER,
+                            name,
+                            egui::FontId::new(
+                                13.0,
+                                egui::FontFamily::Name(crate::theme::FONT_SANS_SEMIBOLD.into()),
+                            ),
+                            colors::TEXT,
+                        );
+                        // Slot pill, right-aligned.
+                        let slot_galley = ui.painter().layout_no_wrap(
+                            slot.clone(),
+                            egui::FontId::new(11.0, egui::FontFamily::Monospace),
+                            colors::TEXT_MUTED,
+                        );
+                        let pill_w = slot_galley.size().x + 12.0;
+                        let pill = Rect::from_min_size(
+                            egui::pos2(rrect.max.x - 6.0 - pill_w, rrect.center().y - 10.0),
+                            Vec2::new(pill_w, 20.0),
+                        );
+                        rp.rect_filled(pill, 4.0, colors::SURFACE_SUNKEN);
+                        rp.rect_stroke(pill, 4.0, Stroke::new(1.0_f32, colors::BORDER));
+                        rp.galley(
+                            pill.center() - slot_galley.size() / 2.0,
+                            slot_galley,
+                            colors::TEXT_MUTED,
+                        );
+                        if rresp.clicked() {
+                            pick = Some(i);
+                        }
+                    }
+                });
+            },
+        );
+        if let Some(i) = pick {
+            if i != self.selected {
+                self.selected = i;
+                self.start_poller();
+                self.refresh_integrations();
+                let name = self
+                    .selected_card()
+                    .map(|c| c.display_name.clone())
+                    .unwrap_or_default();
+                self.status_message = format!("Switched to {}", name);
+            }
+        }
+    }
+
+    /// Fused header action group (actionGroup): launch / studio / pip /
+    /// record / resync.
+    fn draw_action_group(&mut self, ui: &mut egui::Ui) {
+        let running = self.engine.is_some();
+        let recording = self
+            .recorder
+            .as_mut()
+            .map(|r| r.is_recording())
+            .unwrap_or(false);
+        let frame = egui::Frame::none()
+            .fill(Color32::TRANSPARENT)
+            .stroke(Stroke::new(1.0_f32, colors::GROUP_BORDER))
+            .rounding(6.0)
+            .inner_margin(egui::Margin::same(1.0));
+        frame.show(ui, |ui| {
+            ui.spacing_mut().item_spacing = Vec2::ZERO;
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::ZERO;
+                let btn_h = crate::theme::CONTROL_H - 2.0;
+                let mut first = true;
+
+                // Launch (actionStart): green gradient, play/stop glyph.
+                let (lrect, lresp) = ui.allocate_exact_size(Vec2::new(40.0, btn_h), Sense::click());
+                if !first {
+                    ui.painter_at(lrect).line_segment(
+                        [
+                            egui::pos2(lrect.min.x, lrect.min.y),
+                            egui::pos2(lrect.min.x, lrect.max.y),
+                        ],
+                        Stroke::new(1.0_f32, colors::GROUP_BORDER),
+                    );
+                }
+                first = false;
+                let lresp = lresp.on_hover_text(if running {
+                    "Stop Gaming"
+                } else {
+                    "Start Gaming"
+                });
+                let lp = ui.painter_at(lrect);
+                let steps = 16;
+                for i in 0..steps {
+                    let t0 = i as f32 / steps as f32;
+                    let t1 = (i + 1) as f32 / steps as f32;
+                    let (a, b) = if lresp.hovered() {
+                        (colors::LAUNCH_GRAD_HOVER_A, colors::LAUNCH_GRAD_HOVER_B)
+                    } else {
+                        (colors::LAUNCH_GRAD_A, colors::LAUNCH_GRAD_B)
+                    };
+                    lp.rect_filled(
+                        Rect::from_min_max(
+                            egui::pos2(lrect.min.x + lrect.width() * t0, lrect.min.y),
+                            egui::pos2(lrect.min.x + lrect.width() * t1, lrect.max.y),
+                        ),
+                        0.0,
+                        blend(a, b, t0),
+                    );
+                }
+                let (ch, _) = widgets::fa_glyph(if running { "stop" } else { "play" });
+                lp.text(
+                    lrect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    ch.to_string(),
+                    egui::FontId::new(
+                        16.0,
+                        egui::FontFamily::Name(crate::theme::FONT_FA_SOLID.into()),
+                    ),
+                    colors::ON_ACCENT,
+                );
+                if lresp.clicked() {
+                    if running {
+                        self.stop_engine();
+                    } else {
+                        self.launch_selected(false);
+                    }
+                }
+
+                // Generic fused icon button helper (studio/pip/record/resync).
+                let mut action_btn = |ui: &mut egui::Ui,
+                                      icon: &str,
+                                      icon_px: f32,
+                                      tooltip: &str,
+                                      fg: Color32,
+                                      active_fill: Option<Color32>|
+                 -> bool {
+                    let (r, resp) = ui.allocate_exact_size(Vec2::new(36.0, btn_h), Sense::click());
+                    if !first {
+                        ui.painter_at(r).line_segment(
+                            [egui::pos2(r.min.x, r.min.y), egui::pos2(r.min.x, r.max.y)],
+                            Stroke::new(1.0_f32, colors::GROUP_BORDER),
+                        );
+                    }
+                    first = false;
+                    let resp = resp.on_hover_text(tooltip);
+                    let p = ui.painter_at(r);
+                    if let Some(fill) = active_fill {
+                        p.rect_filled(r, 0.0, fill);
+                    } else if resp.hovered() {
+                        p.rect_filled(r, 0.0, colors::SURFACE_HOVER);
+                    }
+                    let (ch, _) = widgets::fa_glyph(icon);
+                    let col = if active_fill.is_some() {
+                        colors::ON_ACCENT
+                    } else if resp.hovered() {
+                        colors::TEXT
+                    } else {
+                        fg
+                    };
+                    p.text(
+                        r.center(),
+                        egui::Align2::CENTER_CENTER,
+                        ch.to_string(),
+                        egui::FontId::new(
+                            icon_px,
+                            egui::FontFamily::Name(crate::theme::FONT_FA_SOLID.into()),
+                        ),
+                        col,
+                    );
+                    resp.clicked()
+                };
+
+                // Studio / headless (tower-broadcast).
+                if action_btn(
+                    ui,
+                    "tower-broadcast",
+                    15.0,
+                    "Start Studio / Headless (OBS)",
+                    colors::TEXT_MUTED,
+                    None,
+                ) {
+                    if running {
+                        self.stop_engine();
+                    } else {
+                        self.launch_selected(true);
+                    }
+                }
+                // PiP (window-restore): opens the Capture tab.
+                if action_btn(
+                    ui,
+                    "window-restore",
+                    15.0,
+                    "Picture-in-picture overlay (Capture tab)",
+                    colors::TEXT_MUTED,
+                    None,
+                ) {
+                    self.inspector_tab = 1;
+                    if self.settings.ui_mode != "advanced" {
+                        self.settings.ui_mode = "advanced".to_string();
+                        crate::settings::save(&self.settings);
+                    }
+                }
+                // Record (actionRecord).
+                let rec_fill = if recording {
+                    Some(colors::DANGER_BG)
+                } else {
+                    None
+                };
+                if action_btn(
+                    ui,
+                    "record",
+                    15.0,
+                    "Start Video Recording (Ctrl+R)",
+                    colors::DANGER,
+                    rec_fill,
+                ) {
+                    self.toggle_recording();
+                }
+                // Resync (rotate): restart the engine.
+                if action_btn(
+                    ui,
+                    "rotate",
+                    16.0,
+                    "Restart the userspace VFIO engine. HDMI hot-switching is automatic.",
+                    colors::TEXT_MUTED,
+                    None,
+                ) {
+                    if running {
+                        self.stop_engine();
+                        self.launch_selected(self.launch_headless);
+                    } else {
+                        self.status_message = "Start the engine first".to_string();
+                    }
+                }
+            });
+        });
+    }
+
+    // ------------------------------------------------------------------
+    // Bottom bar (bottomBar, 56px)
+    // ------------------------------------------------------------------
+
+    fn draw_bottom_bar(&mut self, ui: &mut egui::Ui) {
+        let t = self
+            .telemetry
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let recording = self
+            .recorder
+            .as_mut()
+            .map(|r| r.is_recording())
+            .unwrap_or(false);
+        ui.add_space(10.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 10.0;
+
+            // 1. Mute button.
+            let mute_icon = if t.audio_muted { "mute" } else { "volume" };
+            if widgets::icon_button(
+                ui,
+                mute_icon,
+                36.0,
+                16.0,
+                "Mute HDMI audio",
+                colors::TEXT_MUTED,
+            )
+            .clicked()
+            {
+                let muted = !t.audio_muted;
+                let params = format!("{{\"muted\":{}}}", muted);
+                self.send_command("audio.mute.set", Some(params));
+            }
+
+            // 2/3. Volume slider 0-150 + label.
+            let mut vol = if t.ok {
+                (t.audio_gain * 100.0) as f32
+            } else {
+                self.volume
+            };
+            let slider = egui::Slider::new(&mut vol, 0.0..=150.0)
+                .show_value(false)
+                .trailing_fill(true);
+            let resp = ui.add_sized([140.0, 36.0], slider);
+            if resp.changed() {
+                self.volume = vol;
+                if t.ok {
+                    let params = format!("{{\"gain\":{:.2}}}", vol as f64 / 100.0);
+                    self.send_command("audio.volume.set", Some(params));
+                }
+            }
+            let vol_text = format!("{:.0}%", vol);
+            ui.allocate_ui_with_layout(
+                Vec2::new(42.0, 36.0),
+                Layout::centered_and_justified(Direction::TopDown),
+                |ui| {
+                    ui.label(crate::theme::numeric_value(&vol_text));
+                },
+            );
+
+            // 4. Audio format chip.
+            let (audio_text, audio_tone) =
+                if t.ok && (t.audio_state == "streaming" || t.audio_state == "running") {
+                    (
+                        format!(
+                            "{} · {} Hz",
+                            if t.audio_layout.is_empty() {
+                                format!("{}ch", t.audio_channels)
+                            } else {
+                                t.audio_layout.clone()
+                            },
+                            t.audio_rate_hz
+                        ),
+                        "active",
+                    )
+                } else {
+                    ("No Audio".to_string(), "idle")
+                };
+            widgets::status_chip(ui, &audio_text, tone(audio_tone), 36.0);
+
+            // 5. Capture status chip (with status dot).
+            let (cap_text, cap_tone) = if t.ok && t.signal_locked {
+                (
+                    format!(
+                        "CAPTURE ACTIVE · {}x{} @ {:.0}",
+                        t.width, t.height, t.rate_hz
+                    ),
+                    "active",
+                )
+            } else if t.ok {
+                ("CAPTURE ACTIVE · No Signal".to_string(), "warn")
+            } else {
+                ("Standby · No Signal".to_string(), "idle")
+            };
+            let dot_color = match cap_tone {
+                "active" => colors::MINT,
+                "warn" => colors::WARN,
+                _ => Color32::from_rgb(0x7C, 0x82, 0x94),
+            };
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 0.0;
+                widgets::status_dot(ui, dot_color);
+                ui.add_space(4.0);
+                widgets::status_chip(ui, &cap_text, tone(cap_tone), 36.0);
+            });
+
+            // Paused handoff: another user holds the card (everlive_handoff).
+            if let Some(p) = crate::ipc::paused_state(None) {
+                widgets::status_chip(
+                    ui,
+                    &format!("Card held by {} (pid {})", p.holder, p.pid),
+                    tone("warn"),
+                    36.0,
+                );
+            }
+
+            // 6. Recording chip.
+            if recording {
+                let elapsed = self
+                    .recorder
+                    .as_ref()
+                    .map(|r| crate::recorder::format_duration(r.elapsed_seconds()))
+                    .unwrap_or_default();
+                widgets::status_chip(ui, &format!("● REC {}", elapsed), tone("danger"), 36.0);
+            }
+
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 10.0;
+
+                // 10. Cinema fullscreen.
+                if widgets::icon_button(
+                    ui,
+                    "maximize",
+                    36.0,
+                    15.0,
+                    "Cinema Fullscreen (F / F11)",
+                    colors::TEXT_MUTED,
+                )
+                .clicked()
+                {
+                    let full = ui.ctx().input(|i| i.viewport().fullscreen.unwrap_or(false));
+                    ui.ctx()
+                        .send_viewport_cmd(egui::ViewportCommand::Fullscreen(!full));
+                }
+                // 9. Pop-out toggle (embedding is ON by default; this is
+                // the Python chk_popout bottom-bar control).
+                let popout = self.settings.popout_window;
+                if widgets::icon_toggle(
+                    ui,
+                    "external",
+                    36.0,
+                    15.0,
+                    "Pop-out video window",
+                    popout,
+                    colors::TEXT_MUTED,
+                )
+                .clicked()
+                {
+                    self.settings.popout_window = !popout;
+                    crate::settings::save(&self.settings);
+                    if self.engine.is_some() {
+                        self.status_message =
+                            "Pop-out applies to the next launch (stop the engine first)"
+                                .to_string();
+                    }
+                }
+                // Status message (footerText role, right-aligned); falls
+                // back to the live telemetry summary while streaming.
+                let msg = if !self.status_message.is_empty() {
+                    self.status_message.clone()
+                } else if t.ok {
+                    t.summary()
+                } else {
+                    String::new()
+                };
+                if !msg.is_empty() {
+                    ui.label(crate::theme::footer_text(&msg));
+                }
+            });
+        });
+    }
+
+    // ------------------------------------------------------------------
+    // Center stage column
+    // ------------------------------------------------------------------
+
+    fn draw_stage_column(&mut self, ui: &mut egui::Ui) {
+        let t = self
+            .telemetry
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        ui.spacing_mut().item_spacing.y = 10.0;
+
+        // Onboarding banner (hidden unless the checklist needs attention).
+        let onboarding = self.compute_onboarding_state();
+        if onboarding.needs_banner
+            && !self.settings.onboarding_dismissed
+            && self.engine.is_none()
+            && !t.ok
+        {
+            self.draw_onboarding_banner(ui, &onboarding);
+        }
+
+        // Error recovery panel.
+        if let Some(err) = self.engine_error.clone() {
+            self.draw_error_panel(ui, &err);
+        }
+
+        // Video stage frame (stretch). Painted from an explicit rect:
+        // egui's nested horizontal/vertical layouts report a shrunken
+        // available_size (ui.horizontal() sizes its child to
+        // interact_size.y), which previously collapsed the stage to its
+        // 120px minimum and let content overflow the window.
+        let avail = ui.available_rect_before_wrap();
+        let deck_h = if self.settings.ui_mode == "advanced" {
+            crate::theme::TELEMETRY_DECK_HEIGHT + 10.0
+        } else {
+            0.0
+        };
+        let stage_h = (avail.height() - deck_h).max(120.0);
+        let host_rect = Rect::from_min_size(avail.min, Vec2::new(avail.width(), stage_h));
+        ui.allocate_exact_size(host_rect.size(), Sense::hover());
+        let painter = ui.painter_at(host_rect);
+        painter.rect_filled(host_rect, crate::theme::RADIUS, colors::SURFACE);
+        painter.rect_stroke(
+            host_rect,
+            crate::theme::RADIUS,
+            Stroke::new(1.0_f32, colors::BORDER),
+        );
+        let inner_rect = host_rect.shrink(1.0);
+        painter.rect_filled(inner_rect, crate::theme::RADIUS - 1.0, colors::VIDEO_BG);
+
+        {
+            let embedded = self.engine.is_some()
+                && !self.settings.popout_window
+                && !self.launch_headless
+                && self.stage_xid != 0;
+            if embedded {
+                // The X11 child window covers this rect; keep the
+                // geometry synced and paint nothing over it.
+                self.stage_rect = inner_rect;
+            } else {
+                // Standby hero (NoSignalCanvas) inside 24px margins.
+                let (title, subtitle) = if self.engine.is_some() && self.launch_headless {
+                    (
+                        "STUDIO HEADLESS ACTIVE",
+                        "Publishing zero-copy video & audio to OBS / PipeWire",
+                    )
+                } else if self.engine.is_some() && self.settings.popout_window {
+                    (
+                        "EXTERNAL POP-OUT ACTIVE",
+                        "Video is playing in a separate window",
+                    )
+                } else {
+                    (crate::hero::DEFAULT_TITLE, crate::hero::DEFAULT_SUBTITLE)
+                };
+                crate::hero::paint_standby_hero(
+                    &painter,
+                    inner_rect.shrink(24.0),
+                    title,
+                    subtitle,
+                    crate::hero::DEFAULT_FOOTER,
+                );
+            }
+        }
+
+        // Telemetry deck (Advanced mode only).
+        if self.settings.ui_mode == "advanced" {
+            self.draw_telemetry_deck(ui, &t);
+        }
+    }
+
+    fn draw_onboarding_banner(
+        &mut self,
+        ui: &mut egui::Ui,
+        state: &crate::onboarding::OnboardingState,
+    ) {
+        let any_action = state.steps.iter().any(|s| s.status == "action");
+        let border = if any_action {
+            colors::WARN_BORDER
+        } else {
+            colors::BLUE
+        };
+        let frame = egui::Frame::none()
+            .fill(colors::SURFACE)
+            .stroke(Stroke::new(1.0_f32, border))
+            .rounding(crate::theme::RADIUS)
+            .inner_margin(egui::Margin::symmetric(16.0, 12.0));
+        frame.show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 16.0;
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 4.0;
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        let (badge, bton) = if any_action {
+                            ("Action Needed", "warn")
+                        } else {
+                            ("First-Run", "accent")
+                        };
+                        widgets::status_chip(ui, badge, tone(bton), 22.0);
+                        ui.label(
+                            RichText::new(state.headline.as_str())
+                                .size(15.0)
+                                .family(egui::FontFamily::Name(
+                                    crate::theme::FONT_SANS_SEMIBOLD.into(),
+                                ))
+                                .color(colors::TEXT),
+                        );
+                    });
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(&state.summary)
+                                .size(13.0)
+                                .color(colors::TEXT_MUTED),
+                        )
+                        .wrap(),
+                    );
+                    let steps_line = state
+                        .steps
+                        .iter()
+                        .enumerate()
+                        .map(|(i, s)| {
+                            let mark = match s.status {
+                                "done" => "✓",
+                                "action" => "!",
+                                _ => "○",
+                            };
+                            format!("{}. {} {}", i + 1, s.title, mark)
+                        })
+                        .collect::<Vec<_>>()
+                        .join("  ·  ");
+                    if !state.unbound_cards.is_empty() {
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(format!(
+                                    "{} card(s) awaiting VFIO binding",
+                                    state.unbound_cards.len()
+                                ))
+                                .size(12.0)
+                                .color(colors::WARN),
+                            )
+                            .wrap(),
+                        );
+                    }
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(steps_line)
+                                .size(12.0)
+                                .family(egui::FontFamily::Name(
+                                    crate::theme::FONT_SANS_SEMIBOLD.into(),
+                                ))
+                                .color(colors::TEXT_DIM),
+                        )
+                        .wrap(),
+                    );
+                });
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    if widgets::styled_button(ui, "Dismiss", ButtonRole::Ghost, 36.0).clicked() {
+                        self.settings.onboarding_dismissed = true;
+                        crate::settings::save(&self.settings);
+                    }
+                    if widgets::styled_button(ui, "Run Diagnostics", ButtonRole::Ghost, 36.0)
+                        .clicked()
+                    {
+                        self.show_diagnostics = true;
+                    }
+                    if widgets::styled_button(ui, "Setup Wizard", ButtonRole::Primary, 36.0)
+                        .clicked()
+                    {
+                        self.show_diagnostics = true;
+                    }
+                });
+            });
+        });
+    }
+
+    fn draw_error_panel(&mut self, ui: &mut egui::Ui, err: &str) {
+        let frame = egui::Frame::none()
+            .fill(colors::SURFACE)
+            .stroke(Stroke::new(1.0_f32, colors::DANGER_BORDER))
+            .rounding(crate::theme::RADIUS)
+            .inner_margin(egui::Margin::symmetric(16.0, 12.0));
+        frame.show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 8.0;
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                widgets::status_chip(ui, "Error", tone("danger"), 22.0);
+                ui.label(
+                    RichText::new("Capture Error")
+                        .size(14.0)
+                        .family(egui::FontFamily::Name(
+                            crate::theme::FONT_SANS_SEMIBOLD.into(),
+                        ))
+                        .color(colors::TEXT),
+                );
+            });
+            ui.add(
+                egui::Label::new(RichText::new(err).size(13.0).color(colors::TEXT_MUTED)).wrap(),
+            );
+            let log_path = crate::settings::config_dir().join("streamer.log");
+            let tail = crate::onboarding::read_log_tail(&log_path.to_string_lossy(), 6);
+            if !tail.is_empty() {
+                let f = egui::Frame::none()
+                    .fill(colors::SURFACE_SUNKEN)
+                    .stroke(Stroke::new(1.0_f32, colors::BORDER))
+                    .rounding(8.0)
+                    .inner_margin(egui::Margin::same(8.0));
+                f.show(ui, |ui| {
+                    for line in tail {
+                        ui.label(
+                            RichText::new(line)
+                                .size(11.5)
+                                .family(egui::FontFamily::Monospace)
+                                .color(colors::TEXT_MUTED),
+                        );
+                    }
+                });
+            }
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                if widgets::styled_button(ui, "Retry", ButtonRole::Primary, 36.0).clicked() {
+                    let headless = self.launch_headless;
+                    self.engine_error = None;
+                    self.launch_selected(headless);
+                }
+                if widgets::styled_button(ui, "Run Diagnostics", ButtonRole::Ghost, 36.0).clicked()
+                {
+                    self.show_diagnostics = true;
+                }
+                if widgets::styled_button(ui, "Dismiss", ButtonRole::Ghost, 36.0).clicked() {
+                    self.engine_error = None;
+                }
+            });
+        });
+    }
+
+    /// Telemetry deck (telemetryDeck, 140px, Advanced mode).
+    fn draw_telemetry_deck(&mut self, ui: &mut egui::Ui, t: &Telemetry) {
+        if t.ok {
+            self.fps_history.push_back(t.fps as f32);
+            while self.fps_history.len() > 64 {
+                self.fps_history.pop_front();
+            }
+        }
+        // Explicit fixed-height rect: Frame::show sizes to content, which
+        // let the pipeline column overflow past the deck and under the
+        // bottom bar.
+        let avail = ui.available_rect_before_wrap();
+        let deck_rect = Rect::from_min_size(
+            avail.min,
+            Vec2::new(avail.width(), crate::theme::TELEMETRY_DECK_HEIGHT),
+        );
+        ui.allocate_exact_size(deck_rect.size(), Sense::hover());
+        {
+            let painter = ui.painter_at(deck_rect);
+            painter.rect_filled(deck_rect, crate::theme::RADIUS, colors::SURFACE);
+            painter.rect_stroke(
+                deck_rect,
+                crate::theme::RADIUS,
+                Stroke::new(1.0_f32, colors::BORDER),
+            );
+        }
+        let inner = deck_rect.shrink2(Vec2::new(16.0, 8.0));
+        ui.allocate_new_ui(
+            egui::UiBuilder::new()
+                .max_rect(inner)
+                .id_salt("telemetry_deck"),
+            |ui| {
+                ui.set_clip_rect(inner);
+                ui.spacing_mut().item_spacing.y = 4.0;
+                ui.label(crate::theme::section_title("TELEMETRY DECK"));
+                // Explicit row height with top-aligned columns:
+                // ui.horizontal() reserves interact_size.y (36px) per row
+                // regardless of content, which overflowed the deck.
+                let row_h = (inner.height() - 22.0).max(60.0);
+                ui.allocate_ui_with_layout(
+                    Vec2::new(inner.width(), row_h),
+                    Layout::left_to_right(Align::Min),
+                    |ui| {
+                        ui.spacing_mut().item_spacing.x = 10.0;
+
+                        // STATUS segment.
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 3.0;
+                            ui.label(crate::theme::section_title("STATUS"));
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 8.0;
+                                let (tag, tag_color) = if t.ok && t.signal_locked {
+                                    ("● LIVE", colors::MINT)
+                                } else if t.ok {
+                                    ("● NO SIGNAL", colors::WARN)
+                                } else {
+                                    ("● STANDBY", colors::TEXT_MUTED)
+                                };
+                                ui.label(
+                                    RichText::new(tag)
+                                        .size(11.0)
+                                        .family(egui::FontFamily::Name(
+                                            crate::theme::FONT_SANS_SEMIBOLD.into(),
+                                        ))
+                                        .color(tag_color),
+                                );
+                                let signal = if t.ok && t.signal_locked {
+                                    format!(
+                                        "· {}x{} @ {:.2} Hz{}",
+                                        t.width,
+                                        t.height,
+                                        t.rate_hz,
+                                        if t.interlaced { " (i)" } else { "" }
+                                    )
+                                } else {
+                                    "· No HDMI Signal".to_string()
+                                };
+                                ui.label(crate::theme::hero_signal(&signal));
+                            });
+                            let edid_label = edid_profile_label(&self.settings.edid_profile);
+                            let route = self
+                                .selected_card()
+                                .and_then(|c| crate::cardmedia::card_media(&c.model_slug))
+                                .map(|m| {
+                                    if m.shm_name.is_empty() {
+                                        "SHM".to_string()
+                                    } else {
+                                        format!("SHM ({})", m.shm_name)
+                                    }
+                                })
+                                .unwrap_or_else(|| "SHM".to_string());
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 16.0;
+                                ui.label(crate::theme::kv_key("YUV 4:2:2 · SDR"));
+                                ui.label(crate::theme::kv_key(&format!("EDID: {}", edid_label)));
+                            });
+                            ui.label(crate::theme::kv_key(&route));
+                        });
+
+                        vsep(ui);
+
+                        // FPS segment.
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 2.0;
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 6.0;
+                                ui.label(crate::theme::fps_hero(&format!("{:.1}", t.fps)));
+                                ui.label(
+                                    RichText::new("fps")
+                                        .size(12.5)
+                                        .family(egui::FontFamily::Name(
+                                            crate::theme::FONT_SANS_SEMIBOLD.into(),
+                                        ))
+                                        .color(colors::TEXT_MUTED),
+                                );
+                                ui.label(
+                                    RichText::new(format!("{} drops · 0 underrun", t.dropped))
+                                        .size(13.0)
+                                        .family(egui::FontFamily::Monospace)
+                                        .color(colors::DROPS),
+                                );
+                            });
+                            let (srect, _) =
+                                ui.allocate_exact_size(Vec2::new(150.0, 30.0), Sense::hover());
+                            let sp = ui.painter_at(srect);
+                            sp.rect_filled(srect, 4.0, colors::SURFACE_SUNKEN);
+                            let hist: Vec<f32> = self.fps_history.iter().copied().collect();
+                            if hist.len() >= 2 {
+                                let max_v = hist.iter().copied().fold(1.0_f32, f32::max);
+                                let n = hist.len();
+                                let pts: Vec<egui::Pos2> = hist
+                                    .iter()
+                                    .enumerate()
+                                    .map(|(i, v)| {
+                                        egui::pos2(
+                                            srect.min.x
+                                                + srect.width() * (i as f32 / (n - 1) as f32),
+                                            srect.max.y
+                                                - (v / max_v) * (srect.height() - 4.0)
+                                                - 2.0,
+                                        )
+                                    })
+                                    .collect();
+                                sp.add(egui::Shape::line(pts, Stroke::new(1.5_f32, colors::MINT)));
+                            }
+                        });
+
+                        vsep(ui);
+
+                        // Pipeline bars segment.
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 3.0;
+                            let budget = if t.rate_hz > 0.0 {
+                                1000.0 / t.rate_hz
+                            } else {
+                                16.7
+                            };
+                            let lat_frac = (t.latency_ms as f32 / budget as f32).clamp(0.0, 1.0);
+                            let dma_frac = if t.signal_locked && t.rate_hz > 0.0 {
+                                (t.fps as f32 / t.rate_hz as f32).clamp(0.0, 1.0)
+                            } else {
+                                0.0
+                            };
+                            metric_bar(
+                                ui,
+                                "PCIe DMA",
+                                dma_frac,
+                                Color32::from_rgb(0x38, 0xBD, 0xF8),
+                            );
+                            metric_bar(
+                                ui,
+                                "Latency",
+                                lat_frac,
+                                Color32::from_rgb(0x5E, 0xD4, 0xB2),
+                            );
+                            ui.label(
+                                RichText::new(format!("Budget {:.1} ms / frame", budget))
+                                    .size(13.0)
+                                    .family(egui::FontFamily::Monospace)
+                                    .color(colors::KV_KEY),
+                            );
+                            let fg_text = if t.ok && t.fg_mode != "off" && !t.fg_mode.is_empty() {
+                                format!(
+                                    "{} {}x: {:.0}→{:.0} FPS",
+                                    if t.fg_backend == "native" {
+                                        "Native"
+                                    } else {
+                                        "LSFG"
+                                    },
+                                    t.fg_multiplier,
+                                    t.fg_raw_fps,
+                                    t.fg_output_fps
+                                )
+                            } else {
+                                "FrameGen off".to_string()
+                            };
+                            ui.label(RichText::new(fg_text).size(13.0).color(colors::TEXT_MUTED));
+                        });
+
+                        vsep(ui);
+
+                        // Orbs segment.
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            let budget = if t.rate_hz > 0.0 {
+                                1000.0 / t.rate_hz
+                            } else {
+                                16.7
+                            };
+                            let dma_frac = if t.signal_locked && t.rate_hz > 0.0 {
+                                (t.fps as f32 / t.rate_hz as f32).clamp(0.0, 1.0)
+                            } else {
+                                0.0
+                            };
+                            let lat_frac = (t.latency_ms as f32 / budget as f32).clamp(0.0, 1.0);
+                            perf_orb(ui, "DMA", dma_frac, Color32::from_rgb(0x38, 0xBD, 0xF8));
+                            perf_orb(ui, "GPU", lat_frac, Color32::from_rgb(0x5E, 0xD4, 0xB2));
+                            perf_orb(ui, "CPU", 0.0, colors::TEXT_DIM);
+                        });
+                    },
+                );
+            },
+        );
+    }
+
+    // ------------------------------------------------------------------
+    // Right dock: inspector tabs + pinned EDID card
+    // ------------------------------------------------------------------
+
+    fn draw_inspector(&mut self, ui: &mut egui::Ui) {
+        let t = self
+            .telemetry
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        ui.spacing_mut().item_spacing.y = 12.0;
+
+        // Inspector tabbar (SegmentedControl "inspectorTabbar").
+        let mut tab = self.inspector_tab;
+        let labels = ["Video", "Capture", "Integrations", "System"];
+        let tabbar_frame = egui::Frame::none()
+            .fill(colors::SURFACE)
+            .stroke(Stroke::new(1.0_f32, colors::GROUP_BORDER))
+            .rounding(crate::theme::SEGMENT_RADIUS)
+            .inner_margin(egui::Margin::symmetric(0.0, 0.0));
+        tabbar_frame.show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing = Vec2::ZERO;
+                let count = labels.len();
+                let seg_w = ui.available_width() / count as f32;
+                for (i, label) in labels.iter().enumerate() {
+                    let selected = i == tab;
+                    let (rect, response) = ui.allocate_exact_size(
+                        Vec2::new(seg_w, crate::theme::CONTROL_H),
+                        Sense::click(),
+                    );
+                    let painter = ui.painter_at(rect);
+                    let rounding = egui::Rounding {
+                        nw: if i == 0 {
+                            crate::theme::SEGMENT_RADIUS
+                        } else {
+                            0.0
+                        },
+                        ne: if i + 1 == count {
+                            crate::theme::SEGMENT_RADIUS
+                        } else {
+                            0.0
+                        },
+                        sw: if i == 0 {
+                            crate::theme::SEGMENT_RADIUS
+                        } else {
+                            0.0
+                        },
+                        se: if i + 1 == count {
+                            crate::theme::SEGMENT_RADIUS
+                        } else {
+                            0.0
+                        },
+                    };
+                    if selected {
+                        painter.rect_filled(rect, rounding, colors::BLUE);
+                    } else if response.hovered() {
+                        painter.rect_filled(rect, rounding, colors::SURFACE_HOVER);
+                    }
+                    if i + 1 < count {
+                        painter.line_segment(
+                            [
+                                egui::pos2(rect.max.x, rect.min.y),
+                                egui::pos2(rect.max.x, rect.max.y),
+                            ],
+                            Stroke::new(1.0_f32, colors::GROUP_BORDER),
+                        );
+                    }
+                    painter.text(
+                        rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        *label,
+                        egui::FontId::new(
+                            13.0,
+                            egui::FontFamily::Name(crate::theme::FONT_SANS_SEMIBOLD.into()),
+                        ),
+                        if selected {
+                            colors::BLUE_TEXT
+                        } else if response.hovered() {
+                            colors::TEXT
+                        } else {
+                            colors::TEXT_MUTED
+                        },
+                    );
+                    if response.clicked() {
+                        tab = i;
+                    }
+                }
+            });
+        });
+        if tab != self.inspector_tab {
+            self.inspector_tab = tab;
+            if tab == 2 {
+                self.refresh_integrations();
+            }
+            if tab == 3 {
+                self.refresh_service_status();
+            }
+        }
+
+        // Scrollable tab page.
+        egui::ScrollArea::vertical()
+            .id_salt("inspector_scroll")
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 12.0;
+                match self.inspector_tab {
+                    0 => self.draw_tab_video(ui, &t),
+                    1 => self.draw_tab_capture(ui, &t),
+                    2 => self.draw_tab_integrations(ui),
+                    _ => self.draw_tab_system(ui, &t),
+                }
+            });
+
+        // Pinned EDID & HANDSHAKE card.
+        self.draw_edid_card(ui, &t);
+    }
+
+    fn draw_tab_video(&mut self, ui: &mut egui::Ui, t: &Telemetry) {
+        let running = t.ok;
+
+        // PICTURE & HDR.
+        widgets::section_card(
+            ui,
+            "PICTURE & HDR",
+            colors::DOT_PINK,
+            |_| {},
+            |ui| {
+                ui.spacing_mut().item_spacing.y = 12.0;
+                // EDID profile.
+                let edid_items = [
+                    "Default (4K60 / 1440p120)",
+                    "Force 1440p @ 120 Hz",
+                    "Force 1080p @ 240 Hz",
+                    "Load Custom EDID (.bin)...",
+                ];
+                let edid_keys = ["default", "1440p120", "1080p240", "custom"];
+                let mut idx = edid_keys
+                    .iter()
+                    .position(|k| *k == self.settings.edid_profile)
+                    .unwrap_or(0);
+                let before = idx;
+                widgets::stacked_field(ui, "EDID Profile", |ui| {
+                    widgets::combo(
+                        ui,
+                        "edid_profile",
+                        edid_items[idx],
+                        ui.available_width(),
+                        &edid_items,
+                        &mut idx,
+                    );
+                });
+                if idx != before {
+                    self.settings.edid_profile = edid_keys[idx].to_string();
+                    crate::settings::save(&self.settings);
+                    if running {
+                        let params = format!("{{\"profile\":\"{}\"}}", edid_keys[idx]);
+                        self.send_command("edid.set", Some(params));
+                    }
+                }
+                if self.settings.edid_profile == "custom" {
+                    ui.horizontal(|ui| {
+                        ui.label(crate::theme::field_label("Custom EDID path"));
+                        ui.text_edit_singleline(&mut self.settings.edid_custom_path);
+                    });
+                }
+                // Aspect ratio.
+                let aspect_items = [
+                    "Auto (Native HDMI)",
+                    "16:9 Anamorphic (RetroTINK / OSSC)",
+                    "4:3 Retro",
+                    "Stretch to Fill",
+                ];
+                let mut aidx = crate::settings::ASPECT_KEYS
+                    .iter()
+                    .position(|k| *k == self.settings.aspect_ratio)
+                    .unwrap_or(0);
+                let abefore = aidx;
+                widgets::stacked_field(ui, "Aspect Ratio", |ui| {
+                    widgets::combo(
+                        ui,
+                        "aspect",
+                        aspect_items[aidx],
+                        ui.available_width(),
+                        &aspect_items,
+                        &mut aidx,
+                    );
+                });
+                if aidx != abefore {
+                    let mode = crate::settings::ASPECT_KEYS[aidx];
+                    self.settings.aspect_ratio = mode.to_string();
+                    crate::settings::save(&self.settings);
+                    if running {
+                        let params = format!("{{\"mode\":\"{}\"}}", mode);
+                        self.send_command("aspect.set", Some(params));
+                    }
+                }
+                // Scaling mode.
+                let scale_items = ["Aspect Fit (Bilinear)", "Integer Scale (Nearest)"];
+                let mut sidx = crate::settings::SCALE_KEYS
+                    .iter()
+                    .position(|k| *k == self.settings.scale_mode)
+                    .unwrap_or(0);
+                let sbefore = sidx;
+                widgets::stacked_field(ui, "Scaling Mode", |ui| {
+                    widgets::combo(
+                        ui,
+                        "scale",
+                        scale_items[sidx],
+                        ui.available_width(),
+                        &scale_items,
+                        &mut sidx,
+                    );
+                });
+                if sidx != sbefore {
+                    let mode = crate::settings::SCALE_KEYS[sidx];
+                    self.settings.scale_mode = mode.to_string();
+                    crate::settings::save(&self.settings);
+                    if running {
+                        let params = format!("{{\"mode\":\"{}\"}}", mode);
+                        self.send_command("scale.set", Some(params));
+                    }
+                }
+                // HDR tonemap toggle.
+                let mut hdr = self.settings.hdr_tonemap;
+                if widgets::toggle_row(ui, "HDR → SDR Tonemapping", "Hotkey H", &mut hdr, running)
+                {
+                    self.settings.hdr_tonemap = hdr;
+                    crate::settings::save(&self.settings);
+                    let mode = if hdr { "auto" } else { "off" };
+                    let params = format!("{{\"mode\":\"{}\"}}", mode);
+                    self.send_command("hdr.set", Some(params));
+                }
+                // Exposure bias.
+                ui.horizontal(|ui| {
+                    ui.label(crate::theme::field_label("Exposure Bias"));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        ui.label(crate::theme::numeric_value(&format!(
+                            "{:+.1} EV",
+                            self.settings.hdr_exposure
+                        )));
+                    });
+                });
+                let mut ev20 = (self.settings.hdr_exposure * 10.0).round() as i32;
+                let ev_resp = ui.add(
+                    egui::Slider::new(&mut ev20, -20..=20)
+                        .show_value(false)
+                        .trailing_fill(true),
+                );
+                if ev_resp.changed() {
+                    let ev = ev20 as f64 / 10.0;
+                    self.settings.hdr_exposure = ev;
+                    crate::settings::save(&self.settings);
+                    if running {
+                        let params = format!("{{\"exposure\":{:.1}}}", ev);
+                        self.send_command("hdr.exposure", Some(params));
+                    }
+                }
+                if widgets::styled_button(ui, "Reset", ButtonRole::Ghost, 36.0).clicked() {
+                    self.settings.hdr_exposure = 0.0;
+                    crate::settings::save(&self.settings);
+                    if running {
+                        self.send_command("hdr.exposure", Some("{\"exposure\":0.0}".to_string()));
+                    }
+                }
+            },
+        );
+
+        // FRAME GENERATION.
+        let (fg_ready, fg_color) = self.fg_ready_text(t);
+        widgets::section_card(
+            ui,
+            "FRAME GENERATION",
+            colors::DOT_VIOLET,
+            |ui| {
+                ui.label(RichText::new(&fg_ready).size(11.0).color(fg_color));
+            },
+            |ui| {
+                ui.spacing_mut().item_spacing.y = 12.0;
+                ui.label(
+                    RichText::new("EXPERIMENTAL")
+                        .size(11.0)
+                        .family(egui::FontFamily::Name(
+                            crate::theme::FONT_SANS_SEMIBOLD.into(),
+                        ))
+                        .color(colors::DOT_VIOLET),
+                );
+                // Engine backend.
+                let backend_items = [
+                    "LSFG-VK (External, Beta)",
+                    "EverLive Native (Vulkan Compute, Experimental)",
+                ];
+                let mut bidx = crate::settings::FG_BACKEND_KEYS
+                    .iter()
+                    .position(|k| *k == self.settings.fg_backend)
+                    .unwrap_or(0);
+                let bbefore = bidx;
+                widgets::stacked_field(ui, "Engine", |ui| {
+                    widgets::combo(
+                        ui,
+                        "fg_backend",
+                        backend_items[bidx],
+                        ui.available_width(),
+                        &backend_items,
+                        &mut bidx,
+                    );
+                });
+                if bidx != bbefore {
+                    let backend = crate::settings::FG_BACKEND_KEYS[bidx];
+                    self.settings.fg_backend = backend.to_string();
+                    crate::settings::save(&self.settings);
+                    if running {
+                        let params = format!("{{\"backend\":\"{}\"}}", backend);
+                        self.send_command("framegen.set", Some(params));
+                    }
+                }
+                // Multiplier.
+                let fg_items = [
+                    "Off — Native Ultra-Low Latency",
+                    "2× Frame Gen",
+                    "3× Frame Gen",
+                    "4× Frame Gen",
+                ];
+                let mut fidx = crate::settings::FRAMEGEN_KEYS
+                    .iter()
+                    .position(|k| *k == self.settings.framegen_mode)
+                    .unwrap_or(0);
+                let fbefore = fidx;
+                widgets::stacked_field(ui, "Multiplier", |ui| {
+                    widgets::combo(
+                        ui,
+                        "fg_mode",
+                        fg_items[fidx],
+                        ui.available_width(),
+                        &fg_items,
+                        &mut fidx,
+                    );
+                });
+                if fidx != fbefore {
+                    let mode = crate::settings::FRAMEGEN_KEYS[fidx];
+                    self.settings.framegen_mode = mode.to_string();
+                    if mode.len() == 2 && mode.ends_with('x') {
+                        if let Ok(m) = mode[..1].parse::<i64>() {
+                            self.settings.fg_multiplier = m;
+                        }
+                    }
+                    crate::settings::save(&self.settings);
+                    if running {
+                        let params = format!("{{\"mode\":\"{}\"}}", mode);
+                        self.send_command("framegen.set", Some(params));
+                    }
+                }
+                // Flow scale.
+                ui.horizontal(|ui| {
+                    ui.label(crate::theme::field_label("Flow Scale"));
+                    let mut flow = (self.settings.fg_flow_scale * 100.0).round() as i32;
+                    let resp = ui.add(
+                        egui::Slider::new(&mut flow, 50..=100)
+                            .show_value(false)
+                            .trailing_fill(true),
+                    );
+                    ui.label(crate::theme::numeric_value(&format!("{}%", flow)));
+                    if resp.changed() {
+                        self.settings.fg_flow_scale = flow as f64 / 100.0;
+                        crate::settings::save(&self.settings);
+                    }
+                });
+                // Toggles (applied at launch via the environment).
+                let mut dedup = self.settings.fg_dedup;
+                if widgets::toggle_row(ui, "30 FPS Dedup (PS5 / PS4)", "", &mut dedup, true) {
+                    self.settings.fg_dedup = dedup;
+                    crate::settings::save(&self.settings);
+                }
+                let mut perf = self.settings.fg_perf_mode;
+                if widgets::toggle_row(ui, "Performance Mode (LSFG)", "", &mut perf, true) {
+                    self.settings.fg_perf_mode = perf;
+                    crate::settings::save(&self.settings);
+                }
+                let mut ll = self.settings.fg_low_latency;
+                if widgets::toggle_row(ui, "Low-Latency Swapchain (2×)", "", &mut ll, true) {
+                    self.settings.fg_low_latency = ll;
+                    crate::settings::save(&self.settings);
+                }
+                // HUD protection.
+                let hud_items = [
+                    "Auto Heuristic",
+                    "Crosshair Guard",
+                    "Bottom Subtitles",
+                    "4 Corner Zones",
+                    "Crosshair + Corners",
+                ];
+                let hud_keys = ["auto", "crosshair", "subtitles", "corners", "all"];
+                let mut hidx = hud_keys
+                    .iter()
+                    .position(|k| *k == self.settings.fg_hud_preset)
+                    .unwrap_or(0);
+                let hbefore = hidx;
+                widgets::stacked_field(ui, "HUD Protection (Native)", |ui| {
+                    widgets::combo(
+                        ui,
+                        "fg_hud",
+                        hud_items[hidx],
+                        ui.available_width(),
+                        &hud_items,
+                        &mut hidx,
+                    );
+                });
+                if hidx != hbefore {
+                    self.settings.fg_hud_preset = hud_keys[hidx].to_string();
+                    crate::settings::save(&self.settings);
+                }
+            },
+        );
+
+        // AUDIO.
+        widgets::section_card(
+            ui,
+            "AUDIO",
+            colors::DOT_SKY,
+            |_| {},
+            |ui| {
+                let audio_items = [
+                    "Auto (HDMI Source)",
+                    "Stereo (BS.775 Downmix)",
+                    "5.1 Surround",
+                    "7.1 Surround",
+                ];
+                let mut aidx = crate::settings::AUDIO_CHANNEL_KEYS
+                    .iter()
+                    .position(|k| *k == self.settings.audio_channels)
+                    .unwrap_or(0);
+                let abefore = aidx;
+                widgets::stacked_field(ui, "Audio Layout", |ui| {
+                    widgets::combo(
+                        ui,
+                        "audio_channels",
+                        audio_items[aidx],
+                        ui.available_width(),
+                        &audio_items,
+                        &mut aidx,
+                    );
+                });
+                if aidx != abefore {
+                    let mode = crate::settings::AUDIO_CHANNEL_KEYS[aidx];
+                    self.settings.audio_channels = mode.to_string();
+                    crate::settings::save(&self.settings);
+                    if running {
+                        let params = format!("{{\"mode\":\"{}\"}}", mode);
+                        self.send_command("audio.channels.set", Some(params));
+                    }
+                }
+            },
+        );
+
+        // ON-SCREEN OVERLAY.
+        widgets::section_card(
+            ui,
+            "ON-SCREEN OVERLAY",
+            colors::DOT_PINK,
+            |_| {},
+            |ui| {
+                ui.spacing_mut().item_spacing.y = 12.0;
+                let mut osd = self.settings.osd_enabled;
+                if widgets::toggle_row(
+                    ui,
+                    "Show On-Screen Stats",
+                    "Hotkeys Tab / O",
+                    &mut osd,
+                    running,
+                ) {
+                    self.settings.osd_enabled = osd;
+                    crate::settings::save(&self.settings);
+                    let params = format!("{{\"enabled\":{}}}", osd);
+                    self.send_command("osd.set", Some(params));
+                }
+                let pos_items = ["Top", "Bottom"];
+                let mut pidx = crate::settings::OSD_POSITIONS
+                    .iter()
+                    .position(|k| *k == self.settings.osd_position)
+                    .unwrap_or(0);
+                let pbefore = pidx;
+                widgets::stacked_field(ui, "OSD Position", |ui| {
+                    widgets::combo(
+                        ui,
+                        "osd_pos",
+                        pos_items[pidx],
+                        ui.available_width(),
+                        &pos_items,
+                        &mut pidx,
+                    );
+                });
+                if pidx != pbefore {
+                    let pos = crate::settings::OSD_POSITIONS[pidx];
+                    self.settings.osd_position = pos.to_string();
+                    crate::settings::save(&self.settings);
+                    if running {
+                        let params = format!("{{\"pos\":\"{}\"}}", pos);
+                        self.send_command("osd.position.set", Some(params));
+                    }
+                }
+                let mut qn = self.settings.quicknav_enabled;
+                if widgets::toggle_row(
+                    ui,
+                    "Quick Navigation Bar (Auto-Hide)",
+                    "Alt+Z toggles",
+                    &mut qn,
+                    true,
+                ) {
+                    self.settings.quicknav_enabled = qn;
+                    crate::settings::save(&self.settings);
+                }
+                let mut qnfs = self.settings.quicknav_fs_only;
+                if widgets::toggle_row(ui, "Quick Navigation: Fullscreen Only", "", &mut qnfs, true)
+                {
+                    self.settings.quicknav_fs_only = qnfs;
+                    crate::settings::save(&self.settings);
+                }
+                let mut clean = self.settings.streamer_mode;
+                if widgets::toggle_row(
+                    ui,
+                    "Clean Feed (Hide All Overlays)",
+                    "Hides mouse cursor, HUD and overlays for clean recordings.",
+                    &mut clean,
+                    true,
+                ) {
+                    self.settings.streamer_mode = clean;
+                    crate::settings::save(&self.settings);
+                }
+            },
+        );
+    }
+
+    fn draw_tab_capture(&mut self, ui: &mut egui::Ui, t: &Telemetry) {
+        let recording = self
+            .recorder
+            .as_mut()
+            .map(|r| r.is_recording())
+            .unwrap_or(false);
+        let rec_status = if recording {
+            self.recorder
+                .as_ref()
+                .map(|r| crate::recorder::format_duration(r.elapsed_seconds()))
+                .unwrap_or_default()
+        } else {
+            "Standby".to_string()
+        };
+
+        // VIDEO RECORDING.
+        widgets::section_card(
+            ui,
+            "VIDEO RECORDING",
+            colors::DOT_RED,
+            |ui| {
+                ui.label(crate::theme::field_label(&rec_status));
+            },
+            |ui| {
+                ui.spacing_mut().item_spacing.y = 12.0;
+                // Frame rate + format row.
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 10.0;
+                    // Frame rate choices filtered to what the current
+                    // signal/display can deliver (fps_options_for_refresh),
+                    // falling back to the full REC_FPS_OPTIONS list.
+                    let max_hz = if t.signal_locked && t.rate_hz > 0.0 {
+                        t.rate_hz
+                    } else {
+                        0.0
+                    };
+                    let mut fps_options = crate::recorder::fps_options_for_refresh(max_hz);
+                    if fps_options.len() <= 1 {
+                        fps_options = vec![
+                            crate::recorder::REC_FPS_OPTIONS[0],
+                            crate::recorder::REC_FPS_OPTIONS[5],
+                            crate::recorder::REC_FPS_OPTIONS[6],
+                        ];
+                    }
+                    let fps_labels: Vec<&str> = fps_options.iter().map(|(l, _)| *l).collect();
+                    let fps_keys: Vec<&str> = fps_options.iter().map(|(_, k)| *k).collect();
+                    let mut fidx = fps_keys
+                        .iter()
+                        .position(|k| *k == self.settings.rec_fps)
+                        .unwrap_or(0);
+                    let fbefore = fidx;
+                    widgets::stacked_field(ui, "Frame Rate", |ui| {
+                        widgets::combo(
+                            ui,
+                            "rec_fps",
+                            fps_labels[fidx],
+                            190.0,
+                            &fps_labels,
+                            &mut fidx,
+                        );
+                    });
+                    if fidx != fbefore {
+                        self.settings.rec_fps = fps_keys[fidx].to_string();
+                        crate::settings::save(&self.settings);
+                    }
+                    let fmt_labels: Vec<&str> = crate::recorder::REC_FORMAT_OPTIONS
+                        .iter()
+                        .map(|(l, _)| *l)
+                        .collect();
+                    let fmt_keys: Vec<&str> = crate::recorder::REC_FORMAT_OPTIONS
+                        .iter()
+                        .map(|(_, k)| *k)
+                        .collect();
+                    let mut cidx = fmt_keys
+                        .iter()
+                        .position(|k| *k == self.settings.rec_format)
+                        .unwrap_or(0);
+                    let cbefore = cidx;
+                    widgets::stacked_field(ui, "Format", |ui| {
+                        widgets::combo(
+                            ui,
+                            "rec_format",
+                            fmt_labels[cidx],
+                            120.0,
+                            &fmt_labels,
+                            &mut cidx,
+                        );
+                    });
+                    if cidx != cbefore {
+                        self.settings.rec_format = fmt_keys[cidx].to_string();
+                        crate::settings::save(&self.settings);
+                    }
+                });
+                // Capture source.
+                let src_labels: Vec<&str> = crate::recorder::REC_SOURCE_OPTIONS
+                    .iter()
+                    .map(|(l, _)| *l)
+                    .collect();
+                let src_keys: Vec<&str> = crate::recorder::REC_SOURCE_OPTIONS
+                    .iter()
+                    .map(|(_, k)| *k)
+                    .collect();
+                let mut sidx = src_keys
+                    .iter()
+                    .position(|k| *k == self.settings.rec_source)
+                    .unwrap_or(0);
+                let sbefore = sidx;
+                widgets::stacked_field(ui, "Capture Source", |ui| {
+                    widgets::combo(
+                        ui,
+                        "rec_source",
+                        src_labels[sidx],
+                        ui.available_width(),
+                        &src_labels,
+                        &mut sidx,
+                    );
+                });
+                if sidx != sbefore {
+                    self.settings.rec_source = src_keys[sidx].to_string();
+                    crate::settings::save(&self.settings);
+                }
+                // Encoder.
+                let enc_labels: Vec<&str> = crate::recorder::REC_ENCODER_OPTIONS
+                    .iter()
+                    .map(|(l, _)| *l)
+                    .collect();
+                let enc_keys: Vec<&str> = crate::recorder::REC_ENCODER_OPTIONS
+                    .iter()
+                    .map(|(_, k)| *k)
+                    .collect();
+                let mut eidx = enc_keys
+                    .iter()
+                    .position(|k| *k == self.settings.rec_encoder)
+                    .unwrap_or(0);
+                let ebefore = eidx;
+                widgets::stacked_field(ui, "Encoder", |ui| {
+                    widgets::combo(
+                        ui,
+                        "rec_encoder",
+                        enc_labels[eidx],
+                        ui.available_width(),
+                        &enc_labels,
+                        &mut eidx,
+                    );
+                });
+                if eidx != ebefore {
+                    self.settings.rec_encoder = enc_keys[eidx].to_string();
+                    crate::settings::save(&self.settings);
+                }
+                // Audio track.
+                let aud_labels: Vec<&str> = crate::recorder::REC_AUDIO_OPTIONS
+                    .iter()
+                    .map(|(l, _)| *l)
+                    .collect();
+                let aud_keys: Vec<&str> = crate::recorder::REC_AUDIO_OPTIONS
+                    .iter()
+                    .map(|(_, k)| *k)
+                    .collect();
+                let mut auidx = aud_keys
+                    .iter()
+                    .position(|k| *k == self.settings.rec_audio)
+                    .unwrap_or(0);
+                let ubefore = auidx;
+                widgets::stacked_field(ui, "Audio Track", |ui| {
+                    widgets::combo(
+                        ui,
+                        "rec_audio",
+                        aud_labels[auidx],
+                        ui.available_width(),
+                        &aud_labels,
+                        &mut auidx,
+                    );
+                });
+                if auidx != ubefore {
+                    self.settings.rec_audio = aud_keys[auidx].to_string();
+                    crate::settings::save(&self.settings);
+                }
+                // Quality.
+                let q_labels: Vec<&str> = crate::recorder::REC_QUALITY_OPTIONS
+                    .iter()
+                    .map(|(l, _)| *l)
+                    .collect();
+                let q_keys: Vec<&str> = crate::recorder::REC_QUALITY_OPTIONS
+                    .iter()
+                    .map(|(_, k)| *k)
+                    .collect();
+                let mut qidx = q_keys
+                    .iter()
+                    .position(|k| *k == self.settings.rec_quality)
+                    .unwrap_or(0);
+                let qbefore = qidx;
+                widgets::stacked_field(ui, "Quality", |ui| {
+                    widgets::combo(
+                        ui,
+                        "rec_quality",
+                        q_labels[qidx],
+                        ui.available_width(),
+                        &q_labels,
+                        &mut qidx,
+                    );
+                });
+                if qidx != qbefore {
+                    self.settings.rec_quality = q_keys[qidx].to_string();
+                    crate::settings::save(&self.settings);
+                }
+                // Output folder (editable path in a sourceGroup-style row).
+                widgets::stacked_field(ui, "Output Folder", |ui| {
+                    let f = egui::Frame::none()
+                        .fill(colors::SURFACE)
+                        .stroke(Stroke::new(1.0_f32, colors::GROUP_BORDER))
+                        .rounding(8.0)
+                        .inner_margin(egui::Margin::symmetric(8.0, 4.0));
+                    f.show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        ui.add(
+                            egui::TextEdit::singleline(&mut self.settings.rec_dir)
+                                .frame(false)
+                                .desired_width(f32::INFINITY)
+                                .text_color(colors::LABEL),
+                        );
+                    });
+                });
+                // Record button + progress.
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    if recording {
+                        if widgets::styled_button(
+                            ui,
+                            "■ Stop Recording",
+                            ButtonRole::LaunchStop,
+                            36.0,
+                        )
+                        .clicked()
+                        {
+                            self.toggle_recording();
+                        }
+                    } else if widgets::styled_button(
+                        ui,
+                        "● Start Recording",
+                        ButtonRole::LaunchStart,
+                        36.0,
+                    )
+                    .clicked()
+                    {
+                        self.toggle_recording();
+                    }
+                });
+                if recording {
+                    if let Some(rec) = &self.recorder {
+                        let f = egui::Frame::none()
+                            .fill(colors::SURFACE_SUNKEN)
+                            .stroke(Stroke::new(1.0_f32, colors::BORDER))
+                            .rounding(8.0)
+                            .inner_margin(egui::Margin::symmetric(10.0, 8.0));
+                        f.show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.y = 6.0;
+                            ui.label(
+                                RichText::new(format!(
+                                    "● REC {}  {}",
+                                    crate::recorder::format_duration(rec.elapsed_seconds()),
+                                    crate::recorder::format_bytes(rec.file_size_bytes())
+                                ))
+                                .size(11.0)
+                                .family(egui::FontFamily::Monospace)
+                                .color(colors::TEXT_MUTED),
+                            );
+                            let name = rec
+                                .output_path()
+                                .and_then(|p| std::path::Path::new(p).file_name())
+                                .map(|n| n.to_string_lossy().to_string())
+                                .unwrap_or_default();
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(name)
+                                        .size(11.5)
+                                        .family(egui::FontFamily::Monospace)
+                                        .color(colors::TEXT),
+                                )
+                                .wrap(),
+                            );
+                        });
+                    }
+                }
+            },
+        );
+
+        // PICTURE-IN-PICTURE (PiP) — disabled until the cam bridge is built.
+        widgets::section_card(
+            ui,
+            "PICTURE-IN-PICTURE (PiP)",
+            colors::DOT_BLUE,
+            |_| {},
+            |ui| {
+                ui.spacing_mut().item_spacing.y = 12.0;
+                let mut pip = false;
+                widgets::toggle_row(ui, "Enable Overlay (PiP)", "", &mut pip, false);
+                ui.add(
+                    egui::Label::new(crate::theme::hint_text(
+                        "PiP overlay bridge not built: run 'make cam'.",
+                    ))
+                    .wrap(),
+                );
+            },
+        );
+    }
+
+    fn draw_tab_integrations(&mut self, ui: &mut egui::Ui) {
+        if self.frame_nr % 300 == 0 {
+            self.refresh_integrations();
+        }
+        let mut refresh_clicked = false;
+
+        // INTEGRATIONS STATUS.
+        widgets::section_card(
+            ui,
+            "INTEGRATIONS STATUS",
+            colors::DOT_MINT,
+            |ui| {
+                if widgets::icon_button(
+                    ui,
+                    "rotate",
+                    24.0,
+                    12.0,
+                    "Re-check integration status",
+                    colors::TEXT_MUTED,
+                )
+                .clicked()
+                {
+                    refresh_clicked = true;
+                }
+            },
+            |ui| {
+                ui.spacing_mut().item_spacing.y = 4.0;
+                let rows = std::mem::take(&mut self.integrations);
+                for row in &rows {
+                    let f = egui::Frame::none()
+                        .fill(colors::SURFACE_SUNKEN)
+                        .stroke(Stroke::new(1.0_f32, colors::BORDER))
+                        .rounding(8.0)
+                        .inner_margin(egui::Margin::symmetric(10.0, 5.0));
+                    f.show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            ui.vertical(|ui| {
+                                ui.label(
+                                    RichText::new(row.name)
+                                        .size(13.0)
+                                        .family(egui::FontFamily::Name(
+                                            crate::theme::FONT_SANS_SEMIBOLD.into(),
+                                        ))
+                                        .color(colors::TEXT),
+                                );
+                                ui.add(
+                                    egui::Label::new(crate::theme::hint_text(&row.detail)).wrap(),
+                                );
+                            });
+                            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                let (text, tn) = match row.tone {
+                                    "active" => ("OK", "active"),
+                                    "warn" => ("Check", "warn"),
+                                    _ => ("Idle", "idle"),
+                                };
+                                widgets::status_chip(ui, text, tone(tn), 24.0);
+                            });
+                        });
+                    });
+                }
+                self.integrations = rows;
+            },
+        );
+        if refresh_clicked {
+            self.refresh_integrations();
+        }
+
+        // OBS STUDIO SETUP.
+        widgets::section_card(
+            ui,
+            "OBS STUDIO SETUP",
+            colors::DOT_SKY,
+            |_| {},
+            |ui| {
+                ui.spacing_mut().item_spacing.y = 8.0;
+                let obs_installed = crate::recorder::which("obs").is_some();
+                ui.add(
+                    egui::Label::new(crate::theme::hint_text(if obs_installed {
+                        "OBS Studio detected."
+                    } else {
+                        "Checking OBS installation…"
+                    }))
+                    .wrap(),
+                );
+                let snippet = self.obs_snippet();
+                let f = egui::Frame::none()
+                    .fill(colors::SURFACE_SUNKEN)
+                    .stroke(Stroke::new(1.0_f32, colors::BORDER))
+                    .rounding(8.0)
+                    .inner_margin(egui::Margin::same(8.0));
+                f.show(ui, |ui| {
+                    ui.set_min_height(44.0);
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(&snippet)
+                                .size(11.5)
+                                .family(egui::FontFamily::Monospace)
+                                .color(colors::TEXT),
+                        )
+                        .wrap(),
+                    );
+                });
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    if widgets::styled_button(ui, "Copy Snippet", ButtonRole::Ghost, 36.0).clicked()
+                    {
+                        ui.ctx().copy_text(snippet.clone());
+                        self.status_message = "OBS snippet copied to the clipboard".to_string();
+                    }
+                    if widgets::styled_button(ui, "Create Shortcut", ButtonRole::Primary, 36.0)
+                        .clicked()
+                    {
+                        match self.create_obs_shortcut(&snippet) {
+                            Ok(path) => {
+                                self.status_message = format!("Shortcut written to {}", path);
+                            }
+                            Err(e) => {
+                                self.status_message = format!("Failed to create shortcut: {}", e);
+                            }
+                        }
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    if widgets::styled_button(ui, "docs/OBS.md", ButtonRole::Ghost, 36.0).clicked()
+                    {
+                        ui.ctx().open_url(egui::OpenUrl::new_tab(
+                            "https://github.com/everlite/everlive/blob/main/docs/OBS.md",
+                        ));
+                    }
+                    if widgets::styled_button(ui, "Troubleshooting", ButtonRole::Ghost, 36.0)
+                        .clicked()
+                    {
+                        self.show_diagnostics = true;
+                    }
+                });
+            },
+        );
+
+        // VIRTUAL CAMERA & AUDIO ROUTING.
+        widgets::section_card(
+            ui,
+            "VIRTUAL CAMERA & AUDIO ROUTING",
+            colors::DOT_MINT,
+            |_| {},
+            |ui| {
+                ui.spacing_mut().item_spacing.y = 12.0;
+                let mut tap = self.settings.audio_tap;
+                if widgets::toggle_row(ui, "Virtual Audio Track (PipeWire)", "", &mut tap, true) {
+                    self.settings.audio_tap = tap;
+                    crate::settings::save(&self.settings);
+                    self.refresh_integrations();
+                }
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 10.0;
+                    let mut v4l2 = self.settings.v4l2_loopback;
+                    if widgets::toggle_row(ui, "Legacy V4L2 Loopback", "", &mut v4l2, true) {
+                        self.settings.v4l2_loopback = v4l2;
+                        crate::settings::save(&self.settings);
+                        self.refresh_integrations();
+                    }
+                    // legacyBadge.
+                    let f = egui::Frame::none()
+                        .fill(Color32::from_rgb(0x2A, 0x2A, 0x33))
+                        .stroke(Stroke::new(1.0_f32, Color32::from_rgb(0x4A, 0x44, 0x36)))
+                        .rounding(crate::theme::SEGMENT_RADIUS)
+                        .inner_margin(egui::Margin::symmetric(7.0, 1.0));
+                    f.show(ui, |ui| {
+                        ui.label(
+                            RichText::new("Legacy")
+                                .size(10.0)
+                                .family(egui::FontFamily::Name(
+                                    crate::theme::FONT_SANS_SEMIBOLD.into(),
+                                ))
+                                .color(Color32::from_rgb(0xC9, 0xA9, 0x6B)),
+                        );
+                    });
+                });
+                ui.add(
+                egui::Label::new(crate::theme::hint_text(
+                    "The virtual camera and audio track let OBS/Discord capture EverLive output without a capture card loopback.",
+                ))
+                .wrap(),
+            );
+            },
+        );
+
+        // PRELOAD APP LAUNCHERS.
+        widgets::section_card(
+            ui,
+            "PRELOAD APP LAUNCHERS",
+            colors::DOT_MINT,
+            |_| {},
+            |ui| {
+                ui.spacing_mut().item_spacing.y = 8.0;
+                ui.add(
+                egui::Label::new(crate::theme::hint_text(
+                    "Create per-app LD_PRELOAD launchers for OBS, Discord, and browsers (never set session-wide).",
+                ))
+                .wrap(),
+            );
+                if widgets::styled_button(ui, "Manage App Shortcuts…", ButtonRole::Ghost, 36.0)
+                    .clicked()
+                {
+                    self.status_message =
+                        "App shortcut manager is not yet ported to the Rust Hub".to_string();
+                }
+            },
+        );
+    }
+
+    fn draw_tab_system(&mut self, ui: &mut egui::Ui, t: &Telemetry) {
+        let running = t.ok;
+        if self.frame_nr % 300 == 0 {
+            self.refresh_service_status();
+        }
+
+        // HARDWARE RGB LED.
+        widgets::section_card(
+            ui,
+            "HARDWARE RGB LED",
+            colors::DOT_PINK,
+            |_| {},
+            |ui| {
+                let led_items = [
+                    "Off (Dark)",
+                    "Blue",
+                    "Green",
+                    "Red",
+                    "Cyan",
+                    "Magenta",
+                    "Yellow",
+                    "White",
+                    "Rainbow Wave (Multi-Zone)",
+                    "Spectrum Cycle (Breathing)",
+                ];
+                let mut idx = self.ctrl_led_mode.clamp(0, 9) as usize;
+                let before = idx;
+                widgets::stacked_field(ui, "Card RGB LED", |ui| {
+                    widgets::combo(
+                        ui,
+                        "led_mode",
+                        led_items[idx],
+                        ui.available_width(),
+                        &led_items,
+                        &mut idx,
+                    );
+                });
+                if idx != before {
+                    let mode = idx as i64;
+                    let (r, g, b) = led_mode_rgb(mode);
+                    let params = format!("{{\"r\":{},\"g\":{},\"b\":{}}}", r, g, b);
+                    if running {
+                        self.send_command("led.set", Some(params));
+                    }
+                    self.ctrl_led_mode = mode;
+                    self.settings.led_mode = mode;
+                    crate::settings::save(&self.settings);
+                }
+            },
+        );
+
+        // WINDOW & STARTUP.
+        widgets::section_card(
+            ui,
+            "WINDOW & STARTUP",
+            colors::DOT_SKY,
+            |_| {},
+            |ui| {
+                ui.spacing_mut().item_spacing.y = 12.0;
+                let mut vsync = self.settings.vsync;
+                if widgets::toggle_row(ui, "VSync (Display Pacing)", "", &mut vsync, true) {
+                    self.settings.vsync = vsync;
+                    crate::settings::save(&self.settings);
+                }
+                let mut fs = self.settings.fullscreen;
+                if widgets::toggle_row(
+                    ui,
+                    "Fullscreen on Launch",
+                    "F / F11 or double-click the stage",
+                    &mut fs,
+                    true,
+                ) {
+                    self.settings.fullscreen = fs;
+                    crate::settings::save(&self.settings);
+                }
+                let mut autostart = self.settings.autostart;
+                if widgets::toggle_row(ui, "Auto-start Stream on Launch", "", &mut autostart, true)
+                {
+                    self.settings.autostart = autostart;
+                    crate::settings::save(&self.settings);
+                }
+                let mut tray = self.settings.minimize_to_tray;
+                if widgets::toggle_row(ui, "Close to System Tray", "", &mut tray, true) {
+                    self.settings.minimize_to_tray = tray;
+                    crate::settings::save(&self.settings);
+                }
+                let mut rm = self.settings.reduced_motion;
+                if widgets::toggle_row(
+                    ui,
+                    "Reduced Motion",
+                    "Disable animated transitions on switches and overlays.",
+                    &mut rm,
+                    true,
+                ) {
+                    self.settings.reduced_motion = rm;
+                    crate::settings::save(&self.settings);
+                }
+            },
+        );
+
+        // BACKGROUND SERVICE.
+        widgets::section_card(
+            ui,
+            "BACKGROUND SERVICE",
+            colors::DOT_MINT,
+            |_| {},
+            |ui| {
+                ui.spacing_mut().item_spacing.y = 8.0;
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    let dot = if self.service_status.contains("enabled") {
+                        colors::MINT
+                    } else {
+                        colors::TEXT_DIM
+                    };
+                    widgets::status_dot(ui, dot);
+                    ui.label(
+                        RichText::new(format!("everlive-userd: {}", self.service_status))
+                            .size(13.5)
+                            .family(egui::FontFamily::Name(
+                                crate::theme::FONT_SANS_SEMIBOLD.into(),
+                            ))
+                            .color(colors::TEXT_DIM),
+                    );
+                });
+                ui.add(
+                egui::Label::new(crate::theme::hint_text(
+                    "Background service management is not yet ported to the Rust Hub; use the Python Hub or systemctl --user.",
+                ))
+                .wrap(),
+            );
+            },
+        );
+
+        // DIAGNOSTICS & HELP.
+        widgets::section_card(
+            ui,
+            "DIAGNOSTICS & HELP",
+            colors::DOT_VIOLET,
+            |_| {},
+            |ui| {
+                ui.spacing_mut().item_spacing.y = 8.0;
+                if widgets::styled_button(ui, "Keyboard Shortcuts", ButtonRole::Ghost, 36.0)
+                    .clicked()
+                {
+                    self.show_shortcuts = true;
+                }
+                if widgets::styled_button(ui, "Copy Diagnostic Report", ButtonRole::Ghost, 36.0)
+                    .clicked()
+                {
+                    let report = self.build_diagnostic_report(t);
+                    ui.ctx().copy_text(report);
+                    self.status_message = "Diagnostic report copied to the clipboard".to_string();
+                }
+                if widgets::styled_button(ui, "Run Diagnostics", ButtonRole::Ghost, 36.0).clicked()
+                {
+                    self.start_doctor();
+                }
+                if widgets::styled_button(ui, "Setup Wizard", ButtonRole::Ghost, 36.0).clicked() {
+                    self.show_diagnostics = true;
+                }
+            },
+        );
+    }
+
+    /// Pinned EDID & HANDSHAKE card (edidCard).
+    fn draw_edid_card(&mut self, ui: &mut egui::Ui, t: &Telemetry) {
+        let running = t.ok;
+        widgets::section_card(
+            ui,
+            "EDID & HANDSHAKE",
+            colors::DOT_SKY,
+            |_| {},
+            |ui| {
+                ui.spacing_mut().item_spacing.y = 10.0;
+                let mode_label = edid_profile_label(&self.settings.edid_profile);
+                ui.add(
+                    egui::Label::new(
+                        RichText::new(format!("Mode: {}", mode_label))
+                            .size(13.0)
+                            .color(colors::TEXT_DIM),
+                    )
+                    .wrap(),
+                );
+                let is_duo = self
+                    .selected_card()
+                    .map(|c| c.model_slug == MODEL_GC570D)
+                    .unwrap_or(false);
+                if is_duo {
+                    let mut idx = if self.settings.duo_edid_bridge { 0 } else { 1 };
+                    if widgets::segmented(
+                        ui,
+                        &["Bridge EDID", "Downstream Copy"],
+                        &mut idx,
+                        36.0,
+                        true,
+                        13.0,
+                    ) {
+                        self.settings.duo_edid_bridge = idx == 0;
+                        crate::settings::save(&self.settings);
+                    }
+                }
+                if widgets::styled_button(ui, "Pulse HPD", ButtonRole::Ghost, 36.0).clicked() {
+                    if running {
+                        self.send_command("hotplug", Some("{\"pulse\":true}".to_string()));
+                        self.status_message = "HPD pulse sent".to_string();
+                    } else {
+                        self.status_message = "Start the engine first".to_string();
+                    }
+                }
+            },
+        );
+    }
+
+    // ------------------------------------------------------------------
+    // Dialogs
+    // ------------------------------------------------------------------
+
+    fn window_frame() -> egui::Frame {
+        egui::Frame::none()
+            .fill(colors::SURFACE)
+            .stroke(Stroke::new(1.0_f32, colors::BORDER))
+            .rounding(crate::theme::RADIUS)
+            .inner_margin(egui::Margin::symmetric(18.0, 16.0))
+            .shadow(egui::Shadow {
+                offset: Vec2::new(0.0, 4.0),
+                blur: 16.0,
+                spread: 0.0,
+                color: Color32::from_black_alpha(80),
+            })
+    }
+
+    /// Keyboard shortcuts dialog (viewer_dialogs.py _open_shortcuts_dialog).
+    fn draw_shortcuts_window(&mut self, ctx: &egui::Context) {
+        let mut open = self.show_shortcuts;
+        let mut close = false;
+        egui::Window::new("EverLive Keyboard Shortcuts")
+            .open(&mut open)
+            .frame(Self::window_frame())
+            .default_size(Vec2::new(560.0, 610.0))
+            .show(ctx, |ui| {
+                ui.label(
+                    RichText::new("Keyboard Shortcuts")
+                        .size(15.0)
+                        .family(egui::FontFamily::Name(
+                            crate::theme::FONT_SANS_SEMIBOLD.into(),
+                        ))
+                        .color(colors::TEXT),
+                );
+                ui.add(
+                    egui::Label::new(crate::theme::hint_text(
+                        "Hub shortcuts work while EverLive has focus. Engine-window keys work when the video window has focus.",
+                    ))
+                    .wrap(),
+                );
+                ui.add_space(4.0);
+                ui.label(crate::theme::section_title("HUB"));
+                shortcut_grid(ui, HUB_SHORTCUTS);
+                ui.add_space(4.0);
+                ui.label(crate::theme::section_title("ENGINE WINDOW"));
+                shortcut_grid(ui, ENGINE_SHORTCUTS);
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    if widgets::styled_button(ui, "Run Diagnostics", ButtonRole::Ghost, 36.0).clicked() {
+                        self.start_doctor();
+                    }
+                    if widgets::styled_button(ui, "Setup Wizard", ButtonRole::Ghost, 36.0).clicked() {
+                        self.show_diagnostics = true;
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if widgets::styled_button(ui, "Close", ButtonRole::Default, 36.0).clicked() {
+                            close = true;
+                        }
+                    });
+                });
+            });
+        self.show_shortcuts = open && !close;
+    }
+
+    /// First-run checklist dialog (viewer_dialogs.py onboarding wizard).
+    fn draw_checklist_window(&mut self, ctx: &egui::Context) {
+        let mut open = self.show_diagnostics;
+        let mut close = false;
+        egui::Window::new("EverLive First-Run Setup Wizard — Checklist")
+            .open(&mut open)
+            .frame(Self::window_frame())
+            .default_size(Vec2::new(700.0, 620.0))
+            .show(ctx, |ui| {
+                let state = self.compute_onboarding_state();
+                let done = state.steps.iter().filter(|s| s.status == "done").count();
+                let total = state.steps.len();
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 10.0;
+                    ui.label(
+                        RichText::new("First-Run Checklist")
+                            .size(16.0)
+                            .family(egui::FontFamily::Name(
+                                crate::theme::FONT_SANS_SEMIBOLD.into(),
+                            ))
+                            .color(colors::TEXT),
+                    );
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let all_done = done == total && total > 0;
+                        let any_action = state.steps.iter().any(|s| s.status == "action");
+                        let tn = if all_done {
+                            "active"
+                        } else if any_action {
+                            "warn"
+                        } else {
+                            "idle"
+                        };
+                        widgets::status_chip(ui, &format!("{} / {} Ready", done, total), tone(tn), 24.0);
+                    });
+                });
+                ui.add(
+                    egui::Label::new(crate::theme::hint_text(
+                        "Complete these 6 checks to go from fresh hardware to live capture and recording.",
+                    ))
+                    .wrap(),
+                );
+                ui.add_space(4.0);
+                // Missing-engine recovery card (describe_missing_engine).
+                let card = self.selected_card().cloned();
+                if let Some(c) = &card {
+                    if !crate::engine::resolve_engine_bin(&c.model_slug).is_file() {
+                        let bin = crate::theme::engine_bin_name(&c.model_slug);
+                        let info = crate::onboarding::describe_missing_engine(
+                            bin,
+                            "",
+                            &c.model_slug,
+                            None,
+                        );
+                        let f = egui::Frame::none()
+                            .fill(colors::SURFACE)
+                            .stroke(Stroke::new(1.0_f32, colors::DANGER_BORDER))
+                            .rounding(8.0)
+                            .inner_margin(egui::Margin::same(12.0));
+                        f.show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.y = 4.0;
+                            ui.label(
+                                RichText::new(format!("[{}] {}", info.kind, info.title))
+                                    .size(14.0)
+                                    .family(egui::FontFamily::Name(
+                                        crate::theme::FONT_SANS_SEMIBOLD.into(),
+                                    ))
+                                    .color(colors::DANGER),
+                            );
+                            ui.add(egui::Label::new(crate::theme::hint_text(&info.summary)).wrap());
+                            ui.add(egui::Label::new(crate::theme::hint_text(&info.fix_note)).wrap());
+                            let f2 = egui::Frame::none()
+                                .fill(colors::KBD_BG)
+                                .stroke(Stroke::new(1.0_f32, colors::BORDER))
+                                .rounding(crate::theme::SEGMENT_RADIUS)
+                                .inner_margin(egui::Margin::symmetric(8.0, 4.0));
+                            f2.show(ui, |ui| {
+                                ui.add(
+                                    egui::Label::new(
+                                        RichText::new(&info.fix_command)
+                                            .size(11.5)
+                                            .family(egui::FontFamily::Monospace)
+                                            .color(colors::TEXT),
+                                    )
+                                    .wrap(),
+                                );
+                            });
+                            for path in info.searched_paths.iter().take(5) {
+                                ui.label(
+                                    RichText::new(path)
+                                        .size(11.0)
+                                        .family(egui::FontFamily::Monospace)
+                                        .color(colors::TEXT_DIM),
+                                );
+                            }
+                        });
+                        ui.add_space(4.0);
+                    }
+                }
+                egui::ScrollArea::vertical()
+                    .max_height(420.0)
+                    .show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 8.0;
+                        let steps = state.steps.clone();
+                        let primary = state.primary_step.clone();
+                        for st in &steps {
+                            self.draw_step_card(ui, st, st.key == primary);
+                        }
+                    });
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    if widgets::styled_button(ui, "Run Diagnostics", ButtonRole::Ghost, 36.0).clicked() {
+                        self.start_doctor();
+                    }
+                    if widgets::styled_button(ui, "Copy Diagnostics", ButtonRole::Ghost, 36.0).clicked() {
+                        let t = self
+                            .telemetry
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner())
+                            .clone();
+                        let report = self.build_diagnostic_report(&t);
+                        ui.ctx().copy_text(report);
+                        self.status_message = "Diagnostics copied to the clipboard".to_string();
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if widgets::styled_button(ui, "Close", ButtonRole::Ghost, 36.0).clicked() {
+                            close = true;
+                        }
+                        if widgets::styled_button(ui, "Mark Setup Complete", ButtonRole::Primary, 36.0).clicked() {
+                            self.settings.onboarding_completed = true;
+                            self.settings.onboarding_dismissed = true;
+                            crate::settings::save(&self.settings);
+                            close = true;
+                        }
+                    });
+                });
+            });
+        self.show_diagnostics = open && !close;
+    }
+
+    fn draw_step_card(
+        &mut self,
+        ui: &mut egui::Ui,
+        st: &crate::onboarding::OnboardingStep,
+        is_primary: bool,
+    ) {
+        let border = match st.status {
+            "action" => colors::WARN_BORDER,
+            "done" => colors::MINT_BORDER,
+            _ => colors::BORDER,
+        };
+        let frame = egui::Frame::none()
+            .fill(colors::SURFACE)
+            .stroke(Stroke::new(1.0_f32, border))
+            .rounding(8.0)
+            .inner_margin(egui::Margin::symmetric(12.0, 9.0));
+        frame.show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 12.0;
+                // Badge (fixed width 72).
+                let (badge, tn) = match st.status {
+                    "done" => ("Pass", "active"),
+                    "action" => ("Fail", "warn"),
+                    _ => ("Todo", "idle"),
+                };
+                ui.allocate_ui_with_layout(
+                    Vec2::new(72.0, 24.0),
+                    Layout::centered_and_justified(Direction::TopDown),
+                    |ui| {
+                        widgets::status_chip(ui, badge, tone(tn), 24.0);
+                    },
+                );
+                // Text column.
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.set_max_width((ui.available_width() - 150.0).max(120.0));
+                    ui.label(
+                        RichText::new(&st.title)
+                            .size(14.0)
+                            .family(egui::FontFamily::Name(
+                                crate::theme::FONT_SANS_SEMIBOLD.into(),
+                            ))
+                            .color(colors::TEXT),
+                    );
+                    ui.add(egui::Label::new(crate::theme::hint_text(&st.detail)).wrap());
+                    if !st.fix.is_empty() && st.status != "done" {
+                        ui.add(
+                            egui::Label::new(crate::theme::hint_text(&format!("Fix: {}", st.fix)))
+                                .wrap(),
+                        );
+                    }
+                    if !st.command.is_empty() {
+                        let f = egui::Frame::none()
+                            .fill(colors::KBD_BG)
+                            .stroke(Stroke::new(1.0_f32, colors::BORDER))
+                            .rounding(crate::theme::SEGMENT_RADIUS)
+                            .inner_margin(egui::Margin::symmetric(8.0, 4.0));
+                        f.show(ui, |ui| {
+                            ui.add(
+                                egui::Label::new(
+                                    RichText::new(&st.command)
+                                        .size(11.5)
+                                        .family(egui::FontFamily::Monospace)
+                                        .color(colors::TEXT),
+                                )
+                                .wrap(),
+                            );
+                        });
+                    }
+                });
+                // Action button.
+                let label = match st.key {
+                    "detect" => "Re-Detect",
+                    "bind" => "Bind",
+                    "engine" => "Start Engine",
+                    "capture_node" => "Check Node",
+                    "audio" => "Test Audio",
+                    "record_test" => "Record Test",
+                    _ => "Run",
+                };
+                let role = if is_primary && st.status != "done" {
+                    ButtonRole::Primary
+                } else {
+                    ButtonRole::Ghost
+                };
+                ui.allocate_ui_with_layout(
+                    Vec2::new(144.0, 36.0),
+                    Layout::centered_and_justified(Direction::TopDown),
+                    |ui| {
+                        if widgets::styled_button(ui, label, role, 36.0).clicked() {
+                            match st.key {
+                                "detect" => self.rescan(),
+                                "bind" => self.bind_selected_card(),
+                                "engine" => self.launch_selected(false),
+                                "capture_node" => {
+                                    let t = self
+                                        .telemetry
+                                        .lock()
+                                        .unwrap_or_else(|e| e.into_inner())
+                                        .clone();
+                                    self.status_message = if t.v4l2_path.is_empty() {
+                                        "No capture node published yet".to_string()
+                                    } else {
+                                        format!("Capture node: {}", t.v4l2_path)
+                                    };
+                                }
+                                "audio" => {
+                                    let t = self
+                                        .telemetry
+                                        .lock()
+                                        .unwrap_or_else(|e| e.into_inner())
+                                        .clone();
+                                    self.status_message = format!(
+                                        "Audio: {} {} Hz {}ch",
+                                        t.audio_state, t.audio_rate_hz, t.audio_channels
+                                    );
+                                }
+                                "record_test" => self.toggle_recording(),
+                                _ => {}
+                            }
+                        }
+                    },
+                );
+            });
+        });
+    }
+
+    /// `everlive-ctl doctor` dialog.
+    fn start_doctor(&mut self) {
+        self.show_doctor = true;
+        if self.doctor_running {
+            return;
+        }
+        self.doctor_running = true;
+        self.doctor_output.clear();
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.doctor_rx = Some(rx);
+        std::thread::spawn(move || {
+            let out = match find_ctl_bin() {
+                Some(b) => std::process::Command::new(b)
+                    .args(["doctor", "--verbose"])
+                    .stdin(std::process::Stdio::null())
+                    .output()
+                    .map(|o| {
+                        format!(
+                            "{}{}",
+                            String::from_utf8_lossy(&o.stdout),
+                            String::from_utf8_lossy(&o.stderr)
+                        )
+                    })
+                    .unwrap_or_else(|e| format!("failed to run everlive-ctl: {}", e)),
+                None => "everlive-ctl not found in PATH or next to the Hub binary".to_string(),
+            };
+            let _ = tx.send(out);
+        });
+    }
+
+    fn draw_doctor_window(&mut self, ctx: &egui::Context) {
+        if let Some(rx) = &self.doctor_rx {
+            match rx.try_recv() {
+                Ok(text) => {
+                    self.doctor_output = text;
+                    self.doctor_rx = None;
+                    self.doctor_running = false;
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.doctor_rx = None;
+                    self.doctor_running = false;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    ctx.request_repaint_after(Duration::from_millis(200));
+                }
+            }
+        }
+        let mut open = self.show_doctor;
+        let mut close = false;
+        egui::Window::new("EverLive Diagnostics (everlive-ctl doctor)")
+            .open(&mut open)
+            .frame(Self::window_frame())
+            .default_size(Vec2::new(680.0, 440.0))
+            .show(ctx, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    let text = if self.doctor_running {
+                        "Running everlive-ctl doctor --verbose…".to_string()
+                    } else {
+                        self.doctor_output.clone()
+                    };
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new(text)
+                                .size(11.5)
+                                .family(egui::FontFamily::Monospace)
+                                .color(colors::TEXT),
+                        )
+                        .wrap(),
+                    );
+                });
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if widgets::styled_button(ui, "Close", ButtonRole::Default, 36.0).clicked()
+                        {
+                            close = true;
+                        }
+                        if !self.doctor_running
+                            && widgets::styled_button(ui, "Copy Report", ButtonRole::Ghost, 36.0)
+                                .clicked()
+                        {
+                            ui.ctx().copy_text(self.doctor_output.clone());
+                            self.status_message =
+                                "Doctor output copied to the clipboard".to_string();
+                        }
+                    });
+                });
+            });
+        self.show_doctor = open && !close;
+    }
+
+    /// Hub settings dialog (themed; most live controls now live in the
+    /// inspector tabs like the Python Hub).
+    fn draw_settings_window(&mut self, ctx: &egui::Context) {
+        let mut open = self.show_settings;
+        egui::Window::new("Hub Settings")
+            .open(&mut open)
+            .frame(Self::window_frame())
+            .default_size(Vec2::new(460.0, 640.0))
+            .show(ctx, |ui| {
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 12.0;
+                    widgets::section_card(
+                        ui,
+                        "PRESENTATION",
+                        colors::DOT_SKY,
+                        |_| {},
+                        |ui| {
+                            ui.spacing_mut().item_spacing.y = 12.0;
+                            let mut v4l2 = self.settings.v4l2_loopback;
+                            if widgets::toggle_row(ui, "V4L2 loopback output", "", &mut v4l2, true)
+                            {
+                                self.settings.v4l2_loopback = v4l2;
+                            }
+                            let mut tray = self.settings.minimize_to_tray;
+                            if widgets::toggle_row(ui, "Minimize to tray", "", &mut tray, true) {
+                                self.settings.minimize_to_tray = tray;
+                            }
+                            let mut idx = if self.settings.ui_mode == "advanced" {
+                                1
+                            } else {
+                                0
+                            };
+                            widgets::stacked_field(ui, "UI mode", |ui| {
+                                widgets::combo(
+                                    ui,
+                                    "settings_ui_mode",
+                                    ["Simple", "Advanced"][idx],
+                                    ui.available_width(),
+                                    &["Simple", "Advanced"],
+                                    &mut idx,
+                                );
+                            });
+                            self.settings.ui_mode =
+                                if idx == 1 { "advanced" } else { "simple" }.to_string();
+                        },
+                    );
+                    widgets::section_card(
+                        ui,
+                        "FRAMEGEN DEFAULTS",
+                        colors::DOT_VIOLET,
+                        |_| {},
+                        |ui| {
+                            ui.spacing_mut().item_spacing.y = 12.0;
+                            let hud_items = [
+                                "Auto Heuristic",
+                                "Crosshair Guard",
+                                "Bottom Subtitles",
+                                "4 Corner Zones",
+                                "Crosshair + Corners",
+                            ];
+                            let hud_keys = ["auto", "crosshair", "subtitles", "corners", "all"];
+                            let mut hidx = hud_keys
+                                .iter()
+                                .position(|k| *k == self.settings.fg_hud_preset)
+                                .unwrap_or(0);
+                            widgets::stacked_field(ui, "HUD preset", |ui| {
+                                widgets::combo(
+                                    ui,
+                                    "settings_fg_hud",
+                                    hud_items[hidx],
+                                    ui.available_width(),
+                                    &hud_items,
+                                    &mut hidx,
+                                );
+                            });
+                            self.settings.fg_hud_preset = hud_keys[hidx].to_string();
+                            let mut dedup = self.settings.fg_dedup;
+                            if widgets::toggle_row(ui, "Frame dedup (30to60)", "", &mut dedup, true)
+                            {
+                                self.settings.fg_dedup = dedup;
+                            }
+                            let mut perf = self.settings.fg_perf_mode;
+                            if widgets::toggle_row(ui, "Performance mode", "", &mut perf, true) {
+                                self.settings.fg_perf_mode = perf;
+                            }
+                            let mut ll = self.settings.fg_low_latency;
+                            if widgets::toggle_row(ui, "Low latency", "", &mut ll, true) {
+                                self.settings.fg_low_latency = ll;
+                            }
+                            ui.horizontal(|ui| {
+                                ui.label(crate::theme::field_label("Flow scale"));
+                                ui.add(
+                                    egui::Slider::new(&mut self.settings.fg_flow_scale, 0.5..=1.0)
+                                        .step_by(0.05),
+                                );
+                            });
+                        },
+                    );
+                    widgets::section_card(
+                        ui,
+                        "EDID",
+                        colors::DOT_SKY,
+                        |_| {},
+                        |ui| {
+                            ui.spacing_mut().item_spacing.y = 12.0;
+                            let edid_items = [
+                                "Default (4K60 / 1440p120)",
+                                "Force 1440p @ 120 Hz",
+                                "Force 1080p @ 240 Hz",
+                                "Load Custom EDID (.bin)...",
+                            ];
+                            let edid_keys = ["default", "1440p120", "1080p240", "custom"];
+                            let mut idx = edid_keys
+                                .iter()
+                                .position(|k| *k == self.settings.edid_profile)
+                                .unwrap_or(0);
+                            widgets::stacked_field(ui, "Profile", |ui| {
+                                widgets::combo(
+                                    ui,
+                                    "settings_edid",
+                                    edid_items[idx],
+                                    ui.available_width(),
+                                    &edid_items,
+                                    &mut idx,
+                                );
+                            });
+                            self.settings.edid_profile = edid_keys[idx].to_string();
+                            if self.settings.edid_profile == "custom" {
+                                ui.horizontal(|ui| {
+                                    ui.label(crate::theme::field_label("Custom EDID path"));
+                                    ui.text_edit_singleline(&mut self.settings.edid_custom_path);
+                                });
+                            }
+                        },
+                    );
+                    ui.add_space(4.0);
+                    if widgets::styled_button(ui, "Save settings", ButtonRole::Primary, 36.0)
+                        .clicked()
+                    {
+                        crate::settings::save(&self.settings);
+                        self.status_message = "Settings saved".to_string();
+                    }
+                });
+            });
+        if open != self.show_settings {
+            self.show_settings = open;
+            crate::settings::save(&self.settings);
+        }
+    }
+
+    /// About dialog.
+    fn draw_about_window(&mut self, ctx: &egui::Context) {
+        let mut open = self.show_about;
+        let mut close = false;
+        egui::Window::new("About EverLive")
+            .open(&mut open)
+            .frame(Self::window_frame())
+            .collapsible(false)
+            .resizable(false)
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 12.0;
+                    if let Some(tex) = &self.logo {
+                        ui.add(egui::Image::new(tex).fit_to_exact_size(Vec2::splat(48.0)));
+                    }
+                    ui.vertical(|ui| {
+                        ui.label(crate::theme::logo_title("EVERLIVE"));
+                        ui.label(crate::theme::logo_version(&format!(
+                            "v{} — native Rust Hub (eframe/egui)",
+                            env!("CARGO_PKG_VERSION")
+                        )));
+                    });
+                });
+                ui.add_space(8.0);
+                ui.add(
+                    egui::Label::new(crate::theme::hint_text(
+                        "Strangler-fig port of the Python/PySide6 Hub; wire-, SHM- and settings-compatible with the C engines and the Python Hub.",
+                    ))
+                    .wrap(),
+                );
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    if widgets::styled_button(ui, "Keyboard Shortcuts", ButtonRole::Ghost, 36.0).clicked() {
+                        self.show_shortcuts = true;
+                    }
+                    if widgets::styled_button(ui, "Hub Settings", ButtonRole::Ghost, 36.0).clicked() {
+                        self.show_settings = true;
+                    }
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if widgets::styled_button(ui, "Close", ButtonRole::Default, 36.0).clicked() {
+                            close = true;
+                        }
+                    });
+                });
+            });
+        self.show_about = open && !close;
+    }
+
+    // ------------------------------------------------------------------
+    // Helpers
+    // ------------------------------------------------------------------
+
+    fn obs_snippet(&self) -> String {
+        let card = self.selected_card();
+        let (lib, shm, node) = card
+            .and_then(|c| crate::cardmedia::card_media(&c.model_slug))
+            .map(|m| {
+                (
+                    m.preload_library.clone(),
+                    m.shm_name.clone(),
+                    m.v4l2_node().to_string(),
+                )
+            })
+            .unwrap_or_else(|| {
+                (
+                    "/usr/local/lib/everlive/libeverlive-v4l2preload.so".to_string(),
+                    "everlive_gc573".to_string(),
+                    "/dev/video10".to_string(),
+                )
+            });
+        format!(
+            "# EverLive → OBS\nLD_PRELOAD={} EVERLIVE_SHM={} obs  # capture: {}",
+            lib, shm, node
+        )
+    }
+
+    fn create_obs_shortcut(&self, snippet: &str) -> Result<String, String> {
+        let home = std::env::var("HOME").map_err(|_| "HOME not set".to_string())?;
+        let dir = std::path::Path::new(&home)
+            .join(".local")
+            .join("share")
+            .join("applications");
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let path = dir.join("everlive-obs.desktop");
+        let exec_line = snippet
+            .lines()
+            .find(|l| l.contains("LD_PRELOAD"))
+            .unwrap_or("obs")
+            .trim()
+            .to_string();
+        let content = format!(
+            "[Desktop Entry]\nType=Application\nName=EverLive OBS\nComment=OBS with the EverLive preload camera\nExec=env {}\nTerminal=false\nCategories=AudioVideo;\n",
+            exec_line
+        );
+        std::fs::write(&path, content).map_err(|e| e.to_string())?;
+        Ok(path.to_string_lossy().to_string())
+    }
+
+    fn build_diagnostic_report(&self, t: &Telemetry) -> String {
+        let card = self.selected_card();
+        let model = card
+            .map(|c| c.display_name.clone())
+            .unwrap_or_else(|| "—".to_string());
+        fn fmt(v: &str) -> &str {
+            if v.is_empty() {
+                "—"
+            } else {
+                v
+            }
+        }
+        format!(
+            "EverLive Diagnostic Report\nVersion: {}\nCard: {}\nEngine: {}\nIPC: {}\nSignal: {}\nFormat: {} @ {:.2}\nAudio: {}\nFrame generation: {} x{} ({})\nScaling: {}\nHDR tonemap: {}\nExposure: {:+.1} EV\nOSD: {} ({})\nVideo node: {}\n",
+            env!("CARGO_PKG_VERSION"),
+            model,
+            if t.ok { "userspace VFIO" } else { "not running" },
+            if t.ok { "connected" } else { "disconnected" },
+            if t.signal_locked { "locked" } else { "no signal" },
+            if t.width > 0 {
+                format!("{}x{}", t.width, t.height)
+            } else {
+                "—".to_string()
+            },
+            t.rate_hz,
+            fmt(&t.audio_layout),
+            fmt(&t.fg_mode),
+            t.fg_multiplier,
+            fmt(&t.fg_backend),
+            fmt(&t.scale),
+            if self.settings.hdr_tonemap { "on" } else { "off" },
+            self.settings.hdr_exposure,
+            if self.settings.osd_enabled { "on" } else { "off" },
+            fmt(&self.settings.osd_position),
+            fmt(&t.v4l2_path),
+        )
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Small painting helpers
+// ---------------------------------------------------------------------------
+
+fn blend(a: Color32, b: Color32, t: f32) -> Color32 {
+    let lerp = |x: u8, y: u8| -> u8 { (x as f32 + (y as f32 - x as f32) * t) as u8 };
+    Color32::from_rgb(lerp(a.r(), b.r()), lerp(a.g(), b.g()), lerp(a.b(), b.b()))
+}
+
+fn tone(name: &str) -> (Color32, Color32, Color32) {
+    match name {
+        "active" | "live" => colors::TONE_ACTIVE,
+        "warn" => colors::TONE_WARN,
+        "danger" => colors::TONE_DANGER,
+        "accent" => colors::TONE_ACCENT,
+        _ => colors::TONE_IDLE,
+    }
+}
+
+fn vsep(ui: &mut egui::Ui) {
+    let h = ui.available_height().min(96.0);
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(1.0, h), Sense::hover());
+    ui.painter_at(rect).line_segment(
+        [rect.min, egui::pos2(rect.min.x, rect.min.y + h)],
+        Stroke::new(1.0_f32, colors::BORDER),
+    );
+}
+
+fn metric_bar(ui: &mut egui::Ui, label: &str, frac: f32, color: Color32) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 6.0;
+        ui.label(
+            RichText::new(label)
+                .size(11.0)
+                .family(egui::FontFamily::Name(
+                    crate::theme::FONT_SANS_SEMIBOLD.into(),
+                ))
+                .color(colors::TEXT_MUTED),
+        );
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(96.0, 6.0), Sense::hover());
+        let p = ui.painter_at(rect);
+        p.rect_filled(rect, 3.0, colors::SURFACE_HOVER);
+        if frac > 0.0 {
+            let fill = Rect::from_min_size(rect.min, Vec2::new(rect.width() * frac, rect.height()));
+            p.rect_filled(fill, 3.0, color);
+        }
+    });
+}
+
+fn perf_orb(ui: &mut egui::Ui, label: &str, frac: f32, color: Color32) {
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 2.0;
+        let (rect, _) = ui.allocate_exact_size(Vec2::splat(44.0), Sense::hover());
+        let p = ui.painter_at(rect);
+        let c = rect.center();
+        let r = 20.0_f32;
+        p.circle_stroke(c, r, Stroke::new(3.0_f32, colors::BORDER_STRONG));
+        if frac > 0.0 {
+            let steps = 32;
+            let n = ((frac * steps as f32).round() as usize).max(1);
+            for i in 0..n {
+                let a0 = -std::f32::consts::FRAC_PI_2
+                    + (i as f32 / steps as f32) * std::f32::consts::TAU;
+                let a1 = -std::f32::consts::FRAC_PI_2
+                    + ((i + 1) as f32 / steps as f32) * std::f32::consts::TAU;
+                p.line_segment(
+                    [
+                        egui::pos2(c.x + r * a0.cos(), c.y + r * a0.sin()),
+                        egui::pos2(c.x + r * a1.cos(), c.y + r * a1.sin()),
+                    ],
+                    Stroke::new(3.0_f32, color),
+                );
+            }
+        }
+        p.text(
+            c,
+            egui::Align2::CENTER_CENTER,
+            format!("{:.0}%", frac * 100.0),
+            egui::FontId::new(11.0, egui::FontFamily::Monospace),
+            colors::TEXT,
+        );
+        ui.label(
+            RichText::new(label)
+                .size(10.5)
+                .family(egui::FontFamily::Name(
+                    crate::theme::FONT_SANS_SEMIBOLD.into(),
+                ))
+                .color(colors::TEXT_MUTED),
+        );
+    });
+}
+
+fn edid_profile_label(key: &str) -> &'static str {
+    match key {
+        "default" => "Default (4K60 / 1440p120)",
+        "1440p120" => "Force 1440p @ 120 Hz",
+        "1080p240" => "Force 1080p @ 240 Hz",
+        "custom" => "Custom EDID",
+        _ => "Default (4K60 / 1440p120)",
+    }
+}
+
+/// LED mode -> (r, g, b) for led.set (viewer_audio.py LED_RGB_VALUES).
+fn led_mode_rgb(mode: i64) -> (i64, i64, i64) {
+    match mode {
+        0 => (0, 0, 0),
+        1 => (0, 0, 255),
+        2 => (0, 255, 0),
+        3 => (255, 0, 0),
+        4 => (0, 204, 255),
+        5 => (255, 0, 255),
+        6 => (255, 255, 0),
+        7 => (255, 255, 255),
+        8 => (168, 85, 247),
+        9 => (0, 204, 255),
+        _ => (0, 204, 255),
+    }
+}
+
+/// Shortcut rows for the shortcuts dialog (card_profile_data.py).
+const HUB_SHORTCUTS: &[(&str, &str)] = &[
+    ("Toggle Cinema Fullscreen", "F / F11 / Double-click"),
+    ("Exit Fullscreen", "Esc"),
+    ("Cycle Frame Generation", "G"),
+    ("Toggle On-Screen Stats", "I"),
+    ("Toggle HDR Tonemapping", "H"),
+    ("Mute Or Unmute Audio", "M"),
+    ("Cycle Aspect Ratio", "A"),
+    ("Volume Up / Down (5%)", "+ / -"),
+    ("Toggle Simple / Advanced View", "Ctrl+Shift+A"),
+    ("Start / Stop Video Recording", "Ctrl+R"),
+    ("Dock Remote Video", "T"),
+    ("Open Keyboard Shortcuts", "F1 / ?"),
+];
+
+const ENGINE_SHORTCUTS: &[(&str, &str)] = &[
+    ("Toggle Performance HUD", "I"),
+    ("Cycle Scaling Mode", "L"),
+    ("Toggle Quick Navigation Bar", "Alt + Z"),
+    ("Toggle OSD Position (Top / Bottom)", "P"),
+];
+
+fn shortcut_grid(ui: &mut egui::Ui, rows: &[(&str, &str)]) {
+    egui::Grid::new("shortcut_grid")
+        .num_columns(2)
+        .spacing([16.0, 9.0])
+        .show(ui, |ui| {
+            for (desc, keys) in rows {
+                ui.label(crate::theme::field_label(desc));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    for part in keys.split(" / ") {
+                        widgets::kbd(ui, part);
+                    }
+                });
+                ui.end_row();
+            }
+        });
+}
+
+/// Locate the everlive-ctl binary (next to the Hub, or in PATH).
+fn find_ctl_bin() -> Option<String> {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let cand = dir.join("everlive-ctl");
+            if cand.is_file() {
+                return Some(cand.to_string_lossy().to_string());
+            }
+        }
+    }
+    crate::recorder::which("everlive-ctl")
+}
+
+impl eframe::App for HubApp {
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        self.frame_nr = self.frame_nr.wrapping_add(1);
+        crate::theme::apply_theme(ctx);
+
+        // Capture the Hub's own X11 XID once (needed for the embed stage).
+        if self.hub_xid == 0 {
+            use raw_window_handle::HasWindowHandle;
+            if let Ok(h) = frame.window_handle() {
+                if let Some(xid) = crate::x11_stage::xid_from_raw_handle(h.as_raw()) {
+                    self.hub_xid = xid;
+                }
+            }
+        }
+        let ppp = ctx.pixels_per_point();
+        self.ppp = ppp;
+
+        // Keyboard shortcuts (Python Hub _init_shortcuts).
+        let mods = ctx.input(|i| i.modifiers);
+        let typing = ctx.wants_keyboard_input();
+        let key = |k: egui::Key| ctx.input(|i| i.key_pressed(k));
+        if key(egui::Key::F11) || (key(egui::Key::F) && !typing) {
+            let full = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!full));
+        }
+        if key(egui::Key::Escape) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+        }
+        if mods.ctrl && key(egui::Key::Q) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        if mods.ctrl && key(egui::Key::R) {
+            self.toggle_recording();
+        }
+        if mods.ctrl && mods.shift && key(egui::Key::A) {
+            self.settings.ui_mode = if self.settings.ui_mode == "advanced" {
+                "simple".to_string()
+            } else {
+                "advanced".to_string()
+            };
+            crate::settings::save(&self.settings);
+        }
+        if key(egui::Key::F1) {
+            self.show_shortcuts = !self.show_shortcuts;
+        }
+        if mods.ctrl && key(egui::Key::D) {
+            self.show_diagnostics = !self.show_diagnostics;
+        }
+        // Engine hotkeys (work while the Hub has focus, like the Python
+        // Hub's window-wide shortcuts; suppressed while typing).
+        let t_now = self
+            .telemetry
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if t_now.ok && !typing && !mods.ctrl && !mods.shift && !mods.alt {
+            if key(egui::Key::M) {
+                let params = format!("{{\"muted\":{}}}", !t_now.audio_muted);
+                self.send_command("audio.mute.set", Some(params));
+            }
+            if key(egui::Key::H) {
+                let mode = if self.settings.hdr_tonemap {
+                    "off"
+                } else {
+                    "auto"
+                };
+                self.settings.hdr_tonemap = !self.settings.hdr_tonemap;
+                crate::settings::save(&self.settings);
+                let params = format!("{{\"mode\":\"{}\"}}", mode);
+                self.send_command("hdr.set", Some(params));
+            }
+            if key(egui::Key::I) {
+                let enabled = !self.settings.osd_enabled;
+                self.settings.osd_enabled = enabled;
+                crate::settings::save(&self.settings);
+                let params = format!("{{\"enabled\":{}}}", enabled);
+                self.send_command("osd.set", Some(params));
+            }
+            if key(egui::Key::P) {
+                let pos = if self.settings.osd_position == "top" {
+                    "bottom"
+                } else {
+                    "top"
+                };
+                self.settings.osd_position = pos.to_string();
+                crate::settings::save(&self.settings);
+                let params = format!("{{\"pos\":\"{}\"}}", pos);
+                self.send_command("osd.position.set", Some(params));
+            }
+            if key(egui::Key::G) {
+                let keys = crate::settings::FRAMEGEN_KEYS;
+                let idx = keys
+                    .iter()
+                    .position(|k| *k == self.settings.framegen_mode)
+                    .unwrap_or(0);
+                let next = keys[(idx + 1) % keys.len()];
+                self.settings.framegen_mode = next.to_string();
+                crate::settings::save(&self.settings);
+                let params = format!("{{\"mode\":\"{}\"}}", next);
+                self.send_command("framegen.set", Some(params));
+            }
+            if key(egui::Key::A) {
+                let keys = crate::settings::ASPECT_KEYS;
+                let idx = keys
+                    .iter()
+                    .position(|k| *k == self.settings.aspect_ratio)
+                    .unwrap_or(0);
+                let next = keys[(idx + 1) % keys.len()];
+                self.settings.aspect_ratio = next.to_string();
+                crate::settings::save(&self.settings);
+                let params = format!("{{\"mode\":\"{}\"}}", next);
+                self.send_command("aspect.set", Some(params));
+            }
+            if key(egui::Key::L) {
+                let keys = crate::settings::SCALE_KEYS;
+                let idx = keys
+                    .iter()
+                    .position(|k| *k == self.settings.scale_mode)
+                    .unwrap_or(0);
+                let next = keys[(idx + 1) % keys.len()];
+                self.settings.scale_mode = next.to_string();
+                crate::settings::save(&self.settings);
+                let params = format!("{{\"mode\":\"{}\"}}", next);
+                self.send_command("scale.set", Some(params));
+            }
+            if key(egui::Key::Plus) || key(egui::Key::Equals) {
+                let gain = (t_now.audio_gain + 0.05).min(1.5);
+                let params = format!("{{\"gain\":{:.2}}}", gain);
+                self.send_command("audio.volume.set", Some(params));
+            }
+            if key(egui::Key::Minus) {
+                let gain = (t_now.audio_gain - 0.05).max(0.0);
+                let params = format!("{{\"gain\":{:.2}}}", gain);
+                self.send_command("audio.volume.set", Some(params));
+            }
+        }
+
+        // Auto-start stream on launch (settings.autostart).
+        if self.settings.autostart && !self.autostart_done && self.engine.is_none() {
+            self.autostart_done = true;
+            if !self.cards.is_empty() {
+                self.launch_selected(false);
+            }
+        }
+
+        // Poll the recorder; surface unexpected ffmpeg exits.
+        if let Some(rec) = &mut self.recorder {
+            if !rec.poll() {
+                if !rec.last_error.is_empty() {
+                    self.status_message = format!("Recording ended: {}", rec.last_error);
+                }
+                self.recorder = None;
+                self.send_command("record.state", Some("{\"active\":false}".to_string()));
+            } else {
+                ctx.request_repaint_after(Duration::from_millis(500));
+            }
+        }
+
+        // Repaint periodically while an engine runs so telemetry and the
+        // stage geometry stay live.
+        if self.engine.is_some() || self.doctor_running {
+            ctx.request_repaint_after(Duration::from_millis(500));
+        }
+
+        // Reap an engine that exited on its own.
+        if let Some(p) = &mut self.engine {
+            if !p.is_running() {
+                let tail = p.log_tail(4096);
+                let last = tail.lines().last().unwrap_or("").to_string();
+                self.status_message = if last.is_empty() {
+                    "Engine exited".to_string()
+                } else {
+                    format!("Engine exited — last log: {}", last)
+                };
+                self.engine = None;
+                self.destroy_stage();
+                self.start_poller();
+            }
+        }
+
+        // Dialogs.
+        self.draw_shortcuts_window(ctx);
+        self.draw_checklist_window(ctx);
+        self.draw_doctor_window(ctx);
+        self.draw_settings_window(ctx);
+        self.draw_about_window(ctx);
+
+        // Header bar (full-bleed, 64px).
+        let header_frame = egui::Frame::none()
+            .fill(colors::SURFACE_RAISED)
+            .inner_margin(egui::Margin::symmetric(16.0, 0.0));
+        egui::TopBottomPanel::top("header_bar")
+            .exact_height(crate::theme::HEADER_HEIGHT)
+            .frame(header_frame)
+            .show(ctx, |ui| {
+                let r = ui.max_rect();
+                ui.painter().line_segment(
+                    [
+                        egui::pos2(r.min.x, r.max.y - 0.5),
+                        egui::pos2(r.max.x, r.max.y - 0.5),
+                    ],
+                    Stroke::new(1.0_f32, colors::BORDER),
+                );
+                self.draw_header(ui);
+            });
+
+        // Bottom bar (full-bleed, 56px).
+        let bottom_frame = egui::Frame::none()
+            .fill(colors::SURFACE_RAISED)
+            .inner_margin(egui::Margin::symmetric(16.0, 0.0));
+        egui::TopBottomPanel::bottom("bottom_bar")
+            .exact_height(crate::theme::BOTTOM_BAR_HEIGHT)
+            .frame(bottom_frame)
+            .show(ctx, |ui| {
+                let r = ui.max_rect();
+                ui.painter().line_segment(
+                    [
+                        egui::pos2(r.min.x, r.min.y + 0.5),
+                        egui::pos2(r.max.x, r.min.y + 0.5),
+                    ],
+                    Stroke::new(1.0_f32, colors::BORDER),
+                );
+                self.draw_bottom_bar(ui);
+            });
+
+        // Central workspace: stage column + right inspector dock.
+        egui::CentralPanel::default()
+            .frame(egui::Frame::none().inner_margin(egui::Margin {
+                left: 14.0,
+                right: 14.0,
+                top: 10.0,
+                bottom: 10.0,
+            }))
+            .show(ctx, |ui| {
+                // Explicit rects: nested horizontal/vertical layouts give
+                // children a shrunken max_rect (ui.horizontal() sizes its
+                // child to interact_size.y), which collapsed the stage and
+                // pushed the inspector dock past the window's right edge.
+                let avail = ui.available_rect_before_wrap();
+                let advanced = self.settings.ui_mode == "advanced";
+                let dock_w = if advanced {
+                    crate::theme::INSPECTOR_WIDTH + 10.0
+                } else {
+                    0.0
+                };
+                let stage_w = (avail.width() - dock_w).max(200.0);
+                let stage_rect = Rect::from_min_size(avail.min, Vec2::new(stage_w, avail.height()));
+                ui.allocate_new_ui(
+                    egui::UiBuilder::new()
+                        .max_rect(stage_rect)
+                        .id_salt("stage_column"),
+                    |ui| {
+                        ui.spacing_mut().item_spacing.x = 10.0;
+                        self.draw_stage_column(ui);
+                    },
+                );
+                if advanced {
+                    let dock_rect = Rect::from_min_size(
+                        egui::pos2(avail.min.x + stage_w + 10.0, avail.min.y),
+                        Vec2::new(crate::theme::INSPECTOR_WIDTH, avail.height()),
+                    );
+                    ui.allocate_new_ui(
+                        egui::UiBuilder::new()
+                            .max_rect(dock_rect)
+                            .id_salt("inspector_dock"),
+                        |ui| {
+                            self.draw_inspector(ui);
+                        },
+                    );
+                }
+            });
+
+        // Keep the X11 stage child geometry-synced to the egui rect.
+        self.sync_stage_geometry(ppp);
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.stop_poller();
+        if let Some(mut p) = self.engine.take() {
+            p.stop();
+        }
+        if let Some(mut r) = self.recorder.take() {
+            r.stop();
+        }
+        self.destroy_stage();
+    }
+}
+
+impl Drop for HubApp {
+    fn drop(&mut self) {
+        self.stop_poller();
+        self.destroy_stage();
+    }
+}

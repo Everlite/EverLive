@@ -1,0 +1,12 @@
+[package]
+name = "everlive-gc573"
+description = "GC573 capture engine (Rust port of tools/opengc573-userd)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+everlive-core = { path = "../everlive-core" }
+everlive-osd = { path = "../everlive-osd" }
+libc = "0.2"

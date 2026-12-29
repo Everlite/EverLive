@@ -11,6 +11,15 @@
 
 **EverLive** is an open-source Linux console gaming suite and userspace capture driver (Wayland & X11). PCIe capture cards run in Ring 3 via the in-tree Linux `vfio-pci` subsystem (no out-of-tree kernel modules or DKMS required), while supported USB cards use standard `uvcvideo` plus USB/HID controls.
 
+> **Experimental Branch (`exp/rust`):** This branch hosts the incremental **Rust single-language workspace** in [`rust/`](rust/) (on top of the `exp/native-framegen` baseline). See [`rust/STATUS.md`](rust/STATUS.md) for what is complete, verified (`721/721` Cargo tests), and still in progress (`GC570D` engine slices, HWS hardware tests, and `everlive-hub` live telemetry / Cinema Fullscreen polish).
+>
+> Quick Cargo build & run:
+> ```bash
+> cd rust && cargo test --workspace && cargo build --release
+> ./target/release/everlive-hub                 # Rust Hub GUI (XWayland/X11 embedding)
+> ./target/release/gc573_user_streamer          # Standalone GC573 Rust streamer
+> ```
+
 > **Quick Navigation:** [Quickstart](#quickstart) · [Supported Hardware](#supported-hardware) · [QA Matrix](docs/QA-MATRIX.md) · [Install & IOMMU](docs/INSTALL.md) · [Controls & Hotkeys](docs/CONTROLS.md) · [OBS & Webcam](docs/OBS.md) · [Frame Gen (LSFG-VK)](docs/FRAMEGEN.md) · [Architecture](docs/ARCHITECTURE.md) · [Troubleshooting](docs/TROUBLESHOOTING.md)
 
 ![EverLive v2 Console Hub — GC573 1440p with LSFG-VK 4x Frame Generation, Telemetry Deck, and Performance OSD](docs/everlive_v2_hub_preview.png)

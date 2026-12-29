@@ -1,0 +1,32 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/everlive-core",
+    "crates/everlive-hub",
+    "crates/everlive-ctl",
+    "crates/everlive-gc573",
+    "crates/everlive-gc570d",
+    "crates/everlive-hws",
+    "crates/everlive-osd",
+    "crates/everlive-v4l2-preload",
+    "crates/everlive-v4l2-gc573",
+    "crates/everlive-v4l2-gc570d",
+    "crates/everlive-v4l2-hwsuhd",
+    "crates/everlive-v4l2-cam",
+    "crates/everlive-cam",
+    "crates/everlive-v4l2-preload-tests",
+    "crates/everlive-v4l2-gc573-test",
+    "crates/everlive-v4l2-gc570d-test",
+    "crates/everlive-v4l2-hwsuhd-test",
+]
+
+[workspace.package]
+version = "0.4.0"
+edition = "2021"
+license = "GPL-2.0-only"
+rust-version = "1.75"
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"
