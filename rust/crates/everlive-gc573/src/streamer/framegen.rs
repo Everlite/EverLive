@@ -38,10 +38,11 @@ use super::osd::osd_destroy;
 use super::sdl::{embed_window_attach, presentation_destroy, presentation_open, set_window_icon};
 use super::sdl_ffi::*;
 use super::{
-    with_framegen, PresentDriver, DEFAULT_WINDOW_HEIGHT, DEFAULT_WINDOW_WIDTH, EMBED_LAST_H,
-    EMBED_LAST_W, EVERLIVE_WINDOW_TITLE, FG_CONFIG, FG_FALLBACK, FRAMEGEN_LOCK, FULLSCREEN,
-    HAS_SAVED_WIN, HEADLESS, PARENT_WINID, PRESENT_DRIVER, PRESENT_REBUILD, SAVED_WIN_H,
-    SAVED_WIN_MAX, SAVED_WIN_W, SAVED_WIN_X, SAVED_WIN_Y,
+    osd::osd_card_invalidate, with_framegen, PresentDriver, DEFAULT_WINDOW_HEIGHT,
+    DEFAULT_WINDOW_WIDTH, EMBED_LAST_H, EMBED_LAST_W, EVERLIVE_WINDOW_TITLE, FG_CONFIG,
+    FG_FALLBACK, FRAMEGEN_LOCK, FULLSCREEN, HAS_SAVED_WIN, HEADLESS, PARENT_WINID, PRESENT_DRIVER,
+    PRESENT_REBUILD, SAVED_WIN_H, SAVED_WIN_MAX, SAVED_WIN_W, SAVED_WIN_X, SAVED_WIN_Y,
+    STATS_DIRTY,
 };
 
 /// C: `framegen_mode_name`.
@@ -131,7 +132,7 @@ pub fn framegen_describe() -> String {
         } else {
             "LSFG"
         };
-        let ready = st.layer_found && st.dll_found && st.vulkan_active;
+        let ready = st.layer_found && (st.dll_found || st.native_backend) && st.vulkan_active;
         let mut out = String::new();
         if !ready {
             let why = if !st.layer_found {
@@ -438,6 +439,8 @@ pub fn framegen_cycle_mode() {
     FG_FALLBACK.store(false, Ordering::Relaxed);
     PRESENT_REBUILD.store(true, Ordering::Relaxed);
     framegen_apply_config();
+    STATS_DIRTY.store(true, Ordering::Relaxed);
+    osd_card_invalidate();
     println!(
         "[FRAMEGEN] Mode: {} ({}x)",
         framegen_mode_name(cur_mode),

@@ -219,12 +219,12 @@ fn audio_bitstream_codec_for_kind(kind: AudioBitstreamKind) -> BitstreamCodec {
 
 // ---------------------------------------------------------------------------
 // Remote gain globals (C: uint32_t g_audio_gain_bits = 0x3F800000u,
-// int g_audio_mute_flag — defined in gc573_user_streamer.c; kept here so
-// the hotkey/IPC paths share one definition)
+// int g_audio_mute_flag — defined in gc573_user_streamer.c; aliases the
+// shared streamer/mod.rs atomics so hotkey, IPC, OSD, and playback share
+// one source of truth).
 // ---------------------------------------------------------------------------
 
-static G_AUDIO_GAIN_BITS: AtomicU32 = AtomicU32::new(0x3F80_0000); // 1.0f
-static G_AUDIO_MUTE_FLAG: AtomicI32 = AtomicI32::new(0);
+use super::{AUDIO_GAIN_BITS as G_AUDIO_GAIN_BITS, AUDIO_MUTE_FLAG as G_AUDIO_MUTE_FLAG};
 
 /// Current linear gain (C reads `g_audio_gain_bits` directly).
 pub fn audio_gain_value() -> f32 {

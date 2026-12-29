@@ -11,6 +11,7 @@
 #   sudo make uninstall                         # remove system-wide install
 
 PYTHON          ?= python3
+CARGO           ?= cargo
 PREFIX          ?= /usr/local
 DESTDIR         ?=
 BINDIR          ?= $(PREFIX)/bin
@@ -77,6 +78,7 @@ CAM_DIR    := tools/everlive-cam
 VIEWER_DIR := tools/everlive
 TESTS_DIR  := tests
 PKG_DIR    := packaging
+RUST_DIR   := rust
 
 GC573_BINS  := gc573_user_streamer everlive_userd gc573_user_probe gc573_user_diag
 GC570D_BINS := opengc570d-userd gc570d-ctl
@@ -104,7 +106,8 @@ L := $(DESTDIR)$(EVERLIVE_LIBDIR)
 
 .PHONY: all core gc573 gc570d fg-native hwsuhd cam test check asan tsan coverage fuzz \
 	fuzz-build clean osd-theme lint lint-c lint-analyzer lint-tidy lint-shell \
-	lint-python release-check abi-check bench docs-check docs-check-external
+	lint-python release-check abi-check bench docs-check docs-check-external \
+	rust rust-test rust-fmt rust-clippy rust-check
 
 all: core gc573 gc570d cam
 
@@ -222,6 +225,25 @@ abi-check: all hwsuhd
 
 bench:
 	$(PYTHON) tools/qa/perf_bench.py --offscreen --check --markdown
+
+# Experimental Rust workspace (`exp/rust` — see rust/STATUS.md).
+rust: fg-native
+	$(CARGO) build --manifest-path $(RUST_DIR)/Cargo.toml --release --workspace
+	ln -sf libgc573_v4l2.so $(RUST_DIR)/target/release/libgc573-v4l2.so
+	ln -sf libgc570d_v4l2.so $(RUST_DIR)/target/release/libgc570d-v4l2.so
+	ln -sf libhwsuhd_v4l2.so $(RUST_DIR)/target/release/libhwsuhd-v4l2.so
+	ln -sf libeverlive_cam_v4l2.so $(RUST_DIR)/target/release/libeverlive-cam-v4l2.so
+
+rust-fmt:
+	$(CARGO) fmt --manifest-path $(RUST_DIR)/Cargo.toml --check
+
+rust-clippy:
+	$(CARGO) clippy --manifest-path $(RUST_DIR)/Cargo.toml --workspace --all-targets -- -D warnings
+
+rust-test:
+	$(CARGO) test --manifest-path $(RUST_DIR)/Cargo.toml --workspace
+
+rust-check: rust-fmt rust-clippy rust-test rust
 
 
 asan:

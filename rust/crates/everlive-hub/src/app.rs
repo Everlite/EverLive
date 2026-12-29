@@ -99,6 +99,7 @@ pub struct HubApp {
     last_osd_cards_key: Option<String>,
     last_osd_mode: Option<String>,
     last_stage_resize: std::time::Instant,
+    last_volume_edit: std::time::Instant,
     logo: Option<egui::TextureHandle>,
     ctrl_led_mode: i64,
 }
@@ -124,9 +125,34 @@ impl HubApp {
         let cards = cards::detect_capture_cards(None, None);
         let telemetry = telemetry::shared();
         let settings = crate::settings::load();
+        let env_pci = std::env::var("EVERLIVE_CARD_PCI").ok();
+        let env_card = std::env::var("EVERLIVE_CARD").ok();
+        let selected = env_pci
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .and_then(|pci| cards.iter().position(|c| c.pci_bdf == pci))
+            .or_else(|| {
+                env_card
+                    .as_deref()
+                    .filter(|s| !s.is_empty())
+                    .and_then(|tok| {
+                        cards
+                            .iter()
+                            .position(|c| c.pci_bdf == tok || c.model_slug == tok)
+                    })
+            })
+            .or_else(|| {
+                if settings.card_pci.is_empty() {
+                    None
+                } else {
+                    cards.iter().position(|c| c.pci_bdf == settings.card_pci)
+                }
+            })
+            .unwrap_or(0);
+        let initial_vol = (settings.volume * 100.0).clamp(0.0, 150.0) as f32;
         let mut app = HubApp {
             cards,
-            selected: 0,
+            selected,
             ctrl_led_mode: settings.led_mode,
             ppp: 1.0,
             recorder: None,
@@ -151,7 +177,7 @@ impl HubApp {
             doctor_rx: None,
             doctor_running: false,
             doctor_output: String::new(),
-            volume: 100.0,
+            volume: initial_vol,
             launch_headless: false,
             fps_history: VecDeque::new(),
             frame_nr: 0,
@@ -167,6 +193,7 @@ impl HubApp {
             last_osd_cards_key: None,
             last_osd_mode: None,
             last_stage_resize: std::time::Instant::now() - Duration::from_secs(1),
+            last_volume_edit: std::time::Instant::now() - Duration::from_secs(1),
             logo,
         };
         app.start_poller();
@@ -268,7 +295,12 @@ impl HubApp {
         } else {
             "lsfg"
         };
-        let mult = self.settings.fg_multiplier.clamp(2, 4);
+        let mult = match self.settings.framegen_mode.as_str() {
+            "2x" => 2,
+            "3x" => 3,
+            "4x" => 4,
+            _ => self.settings.fg_multiplier.clamp(2, 4),
+        };
         let flow = self.settings.fg_flow_scale.clamp(0.5, 1.0);
         let params = format!(
             "{{\"mode\":\"{wire_mode}\",\"multiplier\":{mult},\"dedup\":{dedup},\"flow_scale\":{flow},\"perf_mode\":{},\"low_latency\":{},\"backend\":\"{backend}\"}}",
@@ -661,6 +693,9 @@ impl HubApp {
     }
 
     fn stop_engine(&mut self) {
+        if let Some(mut rec) = self.recorder.take() {
+            rec.stop();
+        }
         if let Some(mut proc) = self.engine.take() {
             proc.stop();
             self.status_message = "Engine stopped".to_string();
@@ -847,7 +882,11 @@ impl HubApp {
                 source_fps,
                 framegen_mode: &fg_mode,
                 fg_multiplier: fg_mult,
-                window_id: None,
+                window_id: if self.settings.rec_source == "window" && self.stage_xid != 0 {
+                    Some(self.stage_xid)
+                } else {
+                    None
+                },
                 audio_source,
                 v4l2_device,
                 preload_library,
@@ -1010,7 +1049,7 @@ impl HubApp {
 
     fn refresh_service_status(&mut self) {
         let out = std::process::Command::new("systemctl")
-            .args(["--user", "is-enabled", "everlive-userd"])
+            .args(["--user", "is-enabled", "everlive.service"])
             .stdin(std::process::Stdio::null())
             .stderr(std::process::Stdio::null())
             .output();
@@ -1393,14 +1432,26 @@ impl HubApp {
         );
         if let Some(i) = pick {
             if i != self.selected {
+                let was_running = self.engine.is_some();
+                if was_running {
+                    self.stop_engine();
+                }
                 self.selected = i;
+                if let Some(c) = self.selected_card() {
+                    self.settings.card_pci = c.pci_bdf.clone();
+                    crate::settings::save(&self.settings);
+                }
                 self.start_poller();
                 self.refresh_integrations();
                 let name = self
                     .selected_card()
                     .map(|c| c.display_name.clone())
                     .unwrap_or_default();
-                self.status_message = format!("Switched to {}", name);
+                if was_running {
+                    self.launch_selected(self.launch_headless);
+                } else {
+                    self.status_message = format!("Switched to {}", name);
+                }
             }
         }
     }
@@ -1628,23 +1679,26 @@ impl HubApp {
             }
 
             // 2/3. Volume slider 0-150 + label.
-            let mut vol = if t.ok {
-                (t.audio_gain * 100.0) as f32
-            } else {
-                self.volume
-            };
-            let slider = egui::Slider::new(&mut vol, 0.0..=150.0)
+            if t.ok && self.last_volume_edit.elapsed() >= Duration::from_millis(600) {
+                self.volume = (t.audio_gain * 100.0) as f32;
+            }
+            let slider = egui::Slider::new(&mut self.volume, 0.0..=150.0)
                 .show_value(false)
                 .trailing_fill(true);
             let resp = ui.add_sized([140.0, 36.0], slider);
-            if resp.changed() {
-                self.volume = vol;
-                if t.ok {
-                    let params = format!("{{\"gain\":{:.2}}}", vol as f64 / 100.0);
+            if resp.changed() || resp.drag_stopped() {
+                self.last_volume_edit = std::time::Instant::now();
+                let gain = (self.volume as f64 / 100.0).clamp(0.0, 1.5);
+                self.settings.volume = gain;
+                if resp.drag_stopped() {
+                    crate::settings::save(&self.settings);
+                }
+                if t.ok || self.engine.is_some() {
+                    let params = format!("{{\"gain\":{:.2}}}", gain);
                     self.send_command("audio.volume.set", Some(params));
                 }
             }
-            let vol_text = format!("{:.0}%", vol);
+            let vol_text = format!("{:.0}%", self.volume);
             ui.allocate_ui_with_layout(
                 Vec2::new(42.0, 36.0),
                 Layout::centered_and_justified(Direction::TopDown),
@@ -2515,11 +2569,39 @@ impl HubApp {
                     );
                 });
                 if idx != before {
-                    self.settings.edid_profile = edid_keys[idx].to_string();
-                    crate::settings::save(&self.settings);
-                    if running {
-                        let params = format!("{{\"profile\":\"{}\"}}", edid_keys[idx]);
-                        self.send_command("edid.set", Some(params));
+                    let chosen = edid_keys[idx];
+                    if chosen == "custom" {
+                        let p = self.settings.edid_custom_path.trim().to_string();
+                        if p.is_empty() || !std::path::Path::new(&p).is_file() {
+                            self.settings.edid_profile = "default".to_string();
+                            crate::settings::save(&self.settings);
+                            self.status_message =
+                                "Custom EDID path missing or unreadable — using default"
+                                    .to_string();
+                            if running {
+                                self.send_command(
+                                    "edid.set",
+                                    Some("{\"profile\":\"default\"}".to_string()),
+                                );
+                            }
+                        } else {
+                            self.settings.edid_profile = "custom".to_string();
+                            crate::settings::save(&self.settings);
+                            if running {
+                                let params = format!(
+                                    "{{\"profile\":\"custom\",\"path\":\"{}\"}}",
+                                    p.replace('\\', "\\\\").replace('"', "\\\"")
+                                );
+                                self.send_command("edid.set", Some(params));
+                            }
+                        }
+                    } else {
+                        self.settings.edid_profile = chosen.to_string();
+                        crate::settings::save(&self.settings);
+                        if running {
+                            let params = format!("{{\"profile\":\"{}\"}}", chosen);
+                            self.send_command("edid.set", Some(params));
+                        }
                     }
                 }
                 if self.settings.edid_profile == "custom" {
@@ -2614,7 +2696,7 @@ impl HubApp {
                         .show_value(false)
                         .trailing_fill(true),
                 );
-                if ev_resp.changed() {
+                if ev_resp.drag_stopped() || (ev_resp.changed() && !ev_resp.dragged()) {
                     let ev = ev20 as f64 / 10.0;
                     self.settings.hdr_exposure = ev;
                     crate::settings::save(&self.settings);
@@ -2622,6 +2704,8 @@ impl HubApp {
                         let params = format!("{{\"exposure\":{:.1}}}", ev);
                         self.send_command("hdr.exposure", Some(params));
                     }
+                } else if ev_resp.changed() {
+                    self.settings.hdr_exposure = ev20 as f64 / 10.0;
                 }
                 if widgets::styled_button(ui, "Reset", ButtonRole::Ghost, 36.0).clicked() {
                     self.settings.hdr_exposure = 0.0;
@@ -3482,10 +3566,26 @@ impl HubApp {
                 });
                 if idx != before {
                     let mode = idx as i64;
-                    let (r, g, b) = led_mode_rgb(mode);
-                    let params = format!("{{\"r\":{},\"g\":{},\"b\":{}}}", r, g, b);
                     if running {
-                        self.send_command("led.set", Some(params));
+                        match mode {
+                            8 => {
+                                self.send_command(
+                                    "led.mode.set",
+                                    Some("{\"mode\":\"wave\"}".to_string()),
+                                );
+                            }
+                            9 => {
+                                self.send_command(
+                                    "led.mode.set",
+                                    Some("{\"mode\":\"rainbow\"}".to_string()),
+                                );
+                            }
+                            _ => {
+                                let (r, g, b) = led_mode_rgb(mode);
+                                let params = format!("{{\"r\":{},\"g\":{},\"b\":{}}}", r, g, b);
+                                self.send_command("led.set", Some(params));
+                            }
+                        }
                     }
                     self.ctrl_led_mode = mode;
                     self.settings.led_mode = mode;
@@ -3560,7 +3660,7 @@ impl HubApp {
                     };
                     widgets::status_dot(ui, dot);
                     ui.label(
-                        RichText::new(format!("everlive-userd: {}", self.service_status))
+                        RichText::new(format!("everlive.service: {}", self.service_status))
                             .size(13.5)
                             .family(egui::FontFamily::Name(
                                 crate::theme::FONT_SANS_SEMIBOLD.into(),
@@ -4301,9 +4401,9 @@ impl HubApp {
             })
             .unwrap_or_else(|| {
                 (
-                    "/usr/local/lib/everlive/libeverlive-v4l2preload.so".to_string(),
-                    "everlive_gc573".to_string(),
-                    "/dev/video10".to_string(),
+                    "libgc573-v4l2.so".to_string(),
+                    "/gc573_v4l2_shm".to_string(),
+                    "/dev/video63".to_string(),
                 )
             });
         format!(
@@ -4654,6 +4754,12 @@ impl eframe::App for HubApp {
                     .unwrap_or(0);
                 let next = keys[(idx + 1) % keys.len()];
                 self.settings.framegen_mode = next.to_string();
+                match next {
+                    "2x" => self.settings.fg_multiplier = 2,
+                    "3x" => self.settings.fg_multiplier = 3,
+                    "4x" => self.settings.fg_multiplier = 4,
+                    _ => {}
+                }
                 crate::settings::save(&self.settings);
                 self.send_framegen_state();
             }
@@ -4683,11 +4789,19 @@ impl eframe::App for HubApp {
             }
             if key(egui::Key::Plus) || key(egui::Key::Equals) {
                 let gain = (t_now.audio_gain + 0.05).min(1.5);
+                self.volume = (gain * 100.0) as f32;
+                self.settings.volume = gain;
+                self.last_volume_edit = std::time::Instant::now();
+                crate::settings::save(&self.settings);
                 let params = format!("{{\"gain\":{:.2}}}", gain);
                 self.send_command("audio.volume.set", Some(params));
             }
             if key(egui::Key::Minus) {
                 let gain = (t_now.audio_gain - 0.05).max(0.0);
+                self.volume = (gain * 100.0) as f32;
+                self.settings.volume = gain;
+                self.last_volume_edit = std::time::Instant::now();
+                crate::settings::save(&self.settings);
                 let params = format!("{{\"gain\":{:.2}}}", gain);
                 self.send_command("audio.volume.set", Some(params));
             }
