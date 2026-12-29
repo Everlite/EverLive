@@ -11,7 +11,7 @@
 
 **EverLive** is an open-source Linux console gaming suite and userspace capture driver (Wayland & X11). PCIe capture cards run in Ring 3 via the in-tree Linux `vfio-pci` subsystem (no out-of-tree kernel modules or DKMS required), while supported USB cards use standard `uvcvideo` plus USB/HID controls.
 
-> **Experimental Branch (`exp/rust`):** This branch hosts the incremental **Rust single-language workspace** in [`rust/`](rust/) (on top of the `exp/native-framegen` baseline). See [`rust/STATUS.md`](rust/STATUS.md) for what is complete, verified (`721/721` Cargo tests), and still in progress (`GC570D` engine slices, HWS hardware tests, and `everlive-hub` live telemetry / Cinema Fullscreen polish).
+> **Experimental Branch (`exp/rust`):** This branch hosts the incremental **Rust single-language workspace** in [`rust/`](rust/) (on top of the `exp/native-framegen` baseline). See [`rust/STATUS.md`](rust/STATUS.md) for what is complete, live-verified (`727/727` Cargo tests, GC573 + `everlive-hub` + Native FrameGen + OSD/QuickNav), and still in progress (`GC570D` engine slices and `HWS UHD` hardware tests).
 >
 > Quick Cargo build & run:
 > ```bash

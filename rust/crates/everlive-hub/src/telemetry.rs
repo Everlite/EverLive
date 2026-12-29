@@ -73,9 +73,42 @@ pub struct Telemetry {
     pub led_g: i64,
     pub led_b: i64,
     pub age_ms: i64,
+    // host metrics (sampled in poller)
+    pub cpu_pct: f64,
+    pub gpu_pct: Option<u32>,
 }
 
 impl Telemetry {
+    /// True when the engine reports an active audio capture/playback state.
+    pub fn audio_active(&self) -> bool {
+        self.ok
+            && matches!(
+                self.audio_state.as_str(),
+                "streaming" | "running" | "lpcm" | "pcm" | "bitstream" | "ac3" | "dts"
+            )
+    }
+
+    /// Estimated PCIe DMA throughput in MB/s (YUY2 = 2 bytes/pixel).
+    pub fn dma_mb_s(&self) -> f64 {
+        if !self.ok || !self.signal_locked || self.fps <= 0.0 {
+            return 0.0;
+        }
+        let w = if self.output_width > 0 {
+            self.output_width
+        } else {
+            self.width
+        };
+        let h = if self.output_height > 0 {
+            self.output_height
+        } else {
+            self.height
+        };
+        if w <= 0 || h <= 0 {
+            return 0.0;
+        }
+        (w as f64) * (h as f64) * 2.0 * self.fps / (1024.0 * 1024.0)
+    }
+
     /// Short summary line for the status bar.
     pub fn summary(&self) -> String {
         if !self.ok {
@@ -96,7 +129,7 @@ impl Telemetry {
                 } else {
                     String::new()
                 },
-                if self.audio_state == "streaming" || self.audio_state == "running" {
+                if self.audio_active() {
                     format!(" • audio {}", self.audio_layout)
                 } else {
                     String::new()
@@ -202,6 +235,77 @@ pub fn parse_status(raw: &str) -> Telemetry {
     t
 }
 
+/// Lightweight host CPU (`/proc/stat`) and DRM GPU (`/sys/class/drm/.../gpu_busy_percent`) sampler.
+#[derive(Default)]
+struct HostSampler {
+    prev_cpu: Option<(u64, u64)>,
+    last_cpu_pct: f64,
+    gpu_busy_path: Option<std::path::PathBuf>,
+    gpu_probed: bool,
+}
+
+impl HostSampler {
+    fn sample_cpu(&mut self) -> f64 {
+        let Ok(content) = std::fs::read_to_string("/proc/stat") else {
+            return self.last_cpu_pct;
+        };
+        if let Some((total, idle)) = parse_proc_stat_line(&content) {
+            if let Some((prev_total, prev_idle)) = self.prev_cpu {
+                let dt = total.saturating_sub(prev_total);
+                let di = idle.saturating_sub(prev_idle);
+                if dt > 0 {
+                    self.last_cpu_pct =
+                        ((dt.saturating_sub(di)) as f64 / dt as f64 * 100.0).clamp(0.0, 100.0);
+                }
+            }
+            self.prev_cpu = Some((total, idle));
+        }
+        self.last_cpu_pct
+    }
+
+    fn sample_gpu(&mut self) -> Option<u32> {
+        if !self.gpu_probed {
+            self.gpu_probed = true;
+            if let Ok(entries) = std::fs::read_dir("/sys/class/drm") {
+                let mut candidates: Vec<std::path::PathBuf> = entries
+                    .flatten()
+                    .filter_map(|e| {
+                        let name = e.file_name();
+                        let s = name.to_str()?;
+                        if s.starts_with("card") && !s.contains('-') {
+                            let p = e.path().join("device/gpu_busy_percent");
+                            if p.is_file() {
+                                return Some(p);
+                            }
+                        }
+                        None
+                    })
+                    .collect();
+                candidates.sort();
+                self.gpu_busy_path = candidates.into_iter().next();
+            }
+        }
+        let path = self.gpu_busy_path.as_ref()?;
+        let raw = std::fs::read_to_string(path).ok()?;
+        raw.trim().parse::<u32>().ok().map(|v| v.min(100))
+    }
+}
+
+fn parse_proc_stat_line(content: &str) -> Option<(u64, u64)> {
+    let first = content.lines().next()?;
+    let mut parts = first.split_whitespace();
+    if parts.next()? != "cpu" {
+        return None;
+    }
+    let vals: Vec<u64> = parts.filter_map(|s| s.parse::<u64>().ok()).collect();
+    if vals.len() < 4 {
+        return None;
+    }
+    let total: u64 = vals.iter().sum();
+    let idle = vals[3].saturating_add(*vals.get(4).unwrap_or(&0));
+    Some((total, idle))
+}
+
 /// Spawn the polling thread. `socket` is the per-card control socket path;
 /// `stop` is flipped to true to end the thread (the JoinHandle is returned
 /// so the caller can join it on shutdown).
@@ -213,8 +317,26 @@ pub fn spawn_poller(
 ) -> std::thread::JoinHandle<()> {
     std::thread::spawn(move || {
         use std::sync::atomic::Ordering;
+        // Default everlive.sock, resolved once: the fallback target when
+        // the configured (per-card) socket does not answer — e.g. the Hub
+        // attached to a standalone engine that was started without
+        // --ipc-socket and therefore listens on the default path.
+        let default_sock = ipc::socket_path();
+        let mut host = HostSampler::default();
         while !stop.load(Ordering::Relaxed) {
-            let next = ipc::status_get(socket.as_deref(), Duration::from_millis(500));
+            // Try the configured socket first; on ANY failure retry the
+            // default everlive.sock (ipc::call returns None early when the
+            // path does not exist, so no separate exists() gate needed).
+            let next =
+                ipc::status_get(socket.as_deref(), Duration::from_millis(500)).or_else(|| {
+                    let default = default_sock.as_deref()?;
+                    if socket.as_deref() == Some(default) {
+                        return None;
+                    }
+                    ipc::status_get(Some(default), Duration::from_millis(500))
+                });
+            let cpu_pct = host.sample_cpu();
+            let gpu_pct = host.sample_gpu();
             {
                 let mut guard = shared.lock().unwrap_or_else(|e| e.into_inner());
                 match next {
@@ -223,6 +345,8 @@ pub fn spawn_poller(
                         guard.ok = false;
                     }
                 }
+                guard.cpu_pct = cpu_pct;
+                guard.gpu_pct = gpu_pct;
             }
             repaint();
             std::thread::sleep(Duration::from_millis(500));
@@ -302,5 +426,31 @@ mod tests {
         assert_eq!(t.width, 1920);
         assert_eq!(t.height, 0);
         assert_eq!(t.fg_multiplier, 0); // untouched default
+    }
+
+    #[test]
+    fn audio_active_and_dma_throughput() {
+        let mut t = Telemetry {
+            ok: true,
+            signal_locked: true,
+            width: 2560,
+            height: 1440,
+            output_width: 2560,
+            output_height: 1440,
+            fps: 60.0,
+            audio_state: "lpcm".into(),
+            ..Telemetry::default()
+        };
+        assert!(t.audio_active());
+        t.audio_state = "idle".into();
+        assert!(!t.audio_active());
+        // 2560 * 1440 * 2 * 60 / (1024*1024) = 421.875 MB/s
+        assert!((t.dma_mb_s() - 421.875).abs() < 0.01);
+    }
+
+    #[test]
+    fn parse_proc_stat_cpu_line() {
+        let sample = "cpu  1000 50 300 8000 200 0 50 0 0 0\ncpu0 500 ...\n";
+        assert_eq!(parse_proc_stat_line(sample), Some((9600, 8200)));
     }
 }

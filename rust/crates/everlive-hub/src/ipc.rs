@@ -28,14 +28,13 @@ pub const MAX_FRAME: usize = 65536;
 /// `everlive_core::ipc`, which ports the C `resolve_socket_path()`.
 pub fn socket_path() -> Option<String> {
     let mut buf = [0u8; everlive_core::ipc::IPC_PATH_MAX];
-    let n = everlive_core::ipc::ipc_resolve_socket_path(&mut buf, None);
-    if n < 0 {
+    // Core convention: 0 on success (path written NUL-terminated into buf),
+    // negative errno on failure — NOT a length.
+    let ret = everlive_core::ipc::ipc_resolve_socket_path(&mut buf, None);
+    if ret < 0 {
         return None;
     }
-    let end = buf[..n as usize]
-        .iter()
-        .position(|&b| b == 0)
-        .unwrap_or(n as usize);
+    let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
     std::str::from_utf8(&buf[..end]).ok().map(|s| s.to_string())
 }
 
@@ -43,14 +42,12 @@ pub fn socket_path() -> Option<String> {
 /// `ipc_resolve_card_socket_path`.
 pub fn card_socket_path(model_slug: &str, pci_bdf: Option<&str>) -> Option<String> {
     let mut buf = [0u8; everlive_core::ipc::IPC_PATH_MAX];
-    let n = everlive_core::ipc::ipc_resolve_card_socket_path(model_slug, pci_bdf, &mut buf);
-    if n < 0 {
+    // Core convention: 0 on success, negative errno on failure (see above).
+    let ret = everlive_core::ipc::ipc_resolve_card_socket_path(model_slug, pci_bdf, &mut buf);
+    if ret < 0 {
         return None;
     }
-    let end = buf[..n as usize]
-        .iter()
-        .position(|&b| b == 0)
-        .unwrap_or(n as usize);
+    let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
     std::str::from_utf8(&buf[..end]).ok().map(|s| s.to_string())
 }
 
@@ -299,14 +296,15 @@ pub struct PausedState {
 
 pub fn paused_state(card_id: Option<&str>) -> Option<PausedState> {
     let mut dir_buf = [0u8; everlive_core::ipc::IPC_PATH_MAX];
-    let n = everlive_core::ipc::ipc_runtime_dir(&mut dir_buf);
-    if n < 0 {
+    // Core convention: 0 on success, negative errno on failure.
+    let ret = everlive_core::ipc::ipc_runtime_dir(&mut dir_buf);
+    if ret < 0 {
         return None;
     }
-    let end = dir_buf[..n as usize]
+    let end = dir_buf
         .iter()
         .position(|&b| b == 0)
-        .unwrap_or(n as usize);
+        .unwrap_or(dir_buf.len());
     let dir = std::str::from_utf8(&dir_buf[..end]).ok()?;
 
     let name = match card_id {
@@ -522,5 +520,58 @@ mod tests {
         assert_eq!(json_unescape("a\\qb"), "a\\qb");
         // UTF-8 passes through untouched.
         assert_eq!(json_unescape("GC573 • 4K"), "GC573 • 4K");
+    }
+}
+
+#[cfg(test)]
+mod socket_path_tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    /// Serializes the env-mutating tests below.
+    static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+    fn restore_var(name: &str, orig: Option<String>) {
+        match orig {
+            Some(v) => std::env::set_var(name, v),
+            None => std::env::remove_var(name),
+        }
+    }
+
+    #[test]
+    fn socket_path_returns_resolved_path_not_empty() {
+        let _g = ENV_LOCK.lock().unwrap();
+        // Regression: the core resolvers return 0 on SUCCESS (C status
+        // convention), not a length. The wrappers must read the buffer up
+        // to the NUL — treating the return as a length made every path
+        // come back as Some(""), which silently disabled --ipc-socket and
+        // every socket-exists fallback.
+        let orig = std::env::var("EVERLIVE_SOCKET").ok();
+        std::env::set_var("EVERLIVE_SOCKET", "/tmp/everlive-hub-test-override.sock");
+        let p = socket_path();
+        restore_var("EVERLIVE_SOCKET", orig);
+        assert_eq!(p.as_deref(), Some("/tmp/everlive-hub-test-override.sock"));
+    }
+
+    #[test]
+    fn card_socket_path_expands_bdf_template() {
+        let _g = ENV_LOCK.lock().unwrap();
+        // Hermetic runtime dir: 0700 and owned by the euid, as
+        // validate_private_dir requires.
+        let dir =
+            std::env::temp_dir().join(format!("everlive-hub-socktest-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let orig = std::env::var("XDG_RUNTIME_DIR").ok();
+        std::env::set_var("XDG_RUNTIME_DIR", &dir);
+        let p = card_socket_path("gc573", Some("0000:0a:00.0"));
+        restore_var("XDG_RUNTIME_DIR", orig);
+        let expected = format!("{}/everlive-gc573-0a-00-0.sock", dir.display());
+        assert_eq!(p.as_deref(), Some(expected.as_str()));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

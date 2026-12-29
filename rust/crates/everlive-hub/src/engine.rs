@@ -301,6 +301,10 @@ pub struct LaunchOptions {
     pub fg_perf_mode: bool,
     pub fg_low_latency: bool,
     pub parent_winid: u64,
+    /// Per-card control socket passed as `--ipc-socket` so the engine
+    /// binds the same path the Hub polls (multi-card isolation). None
+    /// leaves the engine on its default everlive.sock.
+    pub ipc_socket: Option<String>,
 }
 
 impl Default for LaunchOptions {
@@ -327,6 +331,7 @@ impl Default for LaunchOptions {
             fg_perf_mode: false,
             fg_low_latency: true,
             parent_winid: 0,
+            ipc_socket: None,
         }
     }
 }
@@ -498,6 +503,11 @@ pub fn build_streamer_cmd(
     }
     if opts.headless {
         cmd.push("--headless".into());
+    }
+    if let Some(sock) = &opts.ipc_socket {
+        if !sock.is_empty() {
+            cmd.extend(["--ipc-socket".into(), sock.clone()]);
+        }
     }
     cmd
 }
@@ -959,6 +969,27 @@ mod tests {
         let cmd = build_streamer_cmd("/bin/streamer", "", &opts, &s);
         assert!(cmd.windows(2).any(|w| w == ["--parent-winid", "44040193"]));
         assert!(!cmd.contains(&"--fullscreen".to_string()));
+    }
+
+    #[test]
+    fn cmd_ipc_socket_passed_when_set() {
+        let s = Settings::default();
+        let mut opts = LaunchOptions::from_settings(&s);
+        // Default: no flag (engine keeps its default everlive.sock).
+        let cmd = build_streamer_cmd("/bin/streamer", "", &opts, &s);
+        assert!(!cmd.contains(&"--ipc-socket".to_string()));
+        opts.ipc_socket = Some("/run/user/1000/everlive-gc573-0000_0a_00_0.sock".into());
+        let cmd = build_streamer_cmd("/bin/streamer", "", &opts, &s);
+        assert!(cmd.windows(2).any(|w| {
+            w == [
+                "--ipc-socket",
+                "/run/user/1000/everlive-gc573-0000_0a_00_0.sock",
+            ]
+        }));
+        // Empty string must not produce a dangling flag.
+        opts.ipc_socket = Some(String::new());
+        let cmd = build_streamer_cmd("/bin/streamer", "", &opts, &s);
+        assert!(!cmd.contains(&"--ipc-socket".to_string()));
     }
 
     #[test]

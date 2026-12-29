@@ -79,8 +79,41 @@ pub struct HubApp {
     integrations: Vec<IntegrationRow>,
     service_status: String,
     autostart_done: bool,
+    /// Control socket the hub-launched engine was started with
+    /// (--ipc-socket). Authoritative while `engine` is Some; when no
+    /// hub-launched engine runs, control_socket() falls back to whatever
+    /// socket file actually exists (standalone engine attach).
+    active_socket: Option<String>,
+    /// Cinema fullscreen: all Hub chrome hidden, stage fills the screen.
+    cinema: bool,
+    /// Read offset into streamer.log for [HUB] action parsing.
+    streamer_log_offset: u64,
+    /// Last [HUB] action poll (100 ms timer like the Python Hub).
+    last_hub_action_poll: std::time::Instant,
+    /// Debounce for cinema fullscreen toggles (the embedded streamer both
+    /// prints [HUB] TOGGLE_FULLSCREEN and forwards a synthetic key event).
+    last_fs_toggle: std::time::Instant,
+    /// True while one of the Hub's text edits has keyboard focus (set during
+    /// panel drawing; hotkey gates read the previous frame's value).
+    text_input_focused: bool,
+    last_osd_cards_key: Option<String>,
+    last_osd_mode: Option<String>,
+    last_stage_resize: std::time::Instant,
     logo: Option<egui::TextureHandle>,
     ctrl_led_mode: i64,
+}
+
+/// Map an engine-reported FrameGen multiplier (`[HUB] FG_MULT <n>`) to the
+/// settings key, mirroring the Python Hub's mult_to_key map
+/// ({"0": "off", "2": "2x", "3": "3x", "4": "4x"}).
+fn fg_mode_for_mult(n: i64) -> Option<&'static str> {
+    match n {
+        0 => Some("off"),
+        2 => Some("2x"),
+        3 => Some("3x"),
+        4 => Some("4x"),
+        _ => None,
+    }
 }
 
 impl HubApp {
@@ -125,6 +158,15 @@ impl HubApp {
             integrations: Vec::new(),
             service_status: String::new(),
             autostart_done: false,
+            active_socket: None,
+            cinema: false,
+            streamer_log_offset: 0,
+            last_hub_action_poll: std::time::Instant::now(),
+            last_fs_toggle: std::time::Instant::now() - Duration::from_secs(1),
+            text_input_focused: false,
+            last_osd_cards_key: None,
+            last_osd_mode: None,
+            last_stage_resize: std::time::Instant::now() - Duration::from_secs(1),
             logo,
         };
         app.start_poller();
@@ -138,27 +180,302 @@ impl HubApp {
     }
 
     /// Socket path used for IPC mutations against the selected card.
+    ///
+    /// Resolution order:
+    /// 1. The socket a hub-launched engine was started with
+    ///    (`--ipc-socket`) — authoritative while it runs.
+    /// 2. The per-card socket when its file exists.
+    /// 3. The default `everlive.sock` when its file exists (attaching to
+    ///    a standalone engine started without `--ipc-socket`).
+    /// 4. The per-card path as the named default when nothing exists yet.
     fn control_socket(&self) -> Option<String> {
-        self.selected_card()
-            .and_then(|c| c.socket_path.clone())
-            .or_else(crate::ipc::socket_path)
+        if self.engine.is_some() {
+            if let Some(sock) = &self.active_socket {
+                return Some(sock.clone());
+            }
+        }
+        let card_sock = self.selected_card().and_then(|c| c.socket_path.clone());
+        let default_sock = crate::ipc::socket_path();
+        if let Some(card) = &card_sock {
+            if std::path::Path::new(card).exists() {
+                return Some(card.clone());
+            }
+        }
+        if let Some(default) = &default_sock {
+            if std::path::Path::new(default).exists() {
+                return Some(default.clone());
+            }
+        }
+        card_sock.or(default_sock)
     }
 
-    /// Send one IPC mutation to the running engine.
+    /// Alternate socket to retry on when the primary control socket
+    /// fails (stale socket file vs. a standalone engine on the default
+    /// path). Empty when there is nothing else to try.
+    fn alternate_socket(&self) -> Option<String> {
+        let primary = self.control_socket()?;
+        let card_sock = self.selected_card().and_then(|c| c.socket_path.clone());
+        let default_sock = crate::ipc::socket_path();
+        [card_sock, default_sock]
+            .into_iter()
+            .flatten()
+            .find(|cand| cand != &primary && std::path::Path::new(cand).exists())
+    }
+
+    /// Send one IPC mutation to the running engine. Retries once on the
+    /// alternate socket when the primary fails (stale per-card socket
+    /// file while a standalone engine listens on everlive.sock, or the
+    /// reverse).
     fn send_command(&mut self, method: &str, params: Option<String>) -> bool {
         let socket = self.control_socket();
         let params_ref = params.as_deref();
-        match crate::ipc::call(
+        let ok = crate::ipc::call(
             method,
             params_ref,
             socket.as_deref(),
             Duration::from_millis(500),
-        ) {
-            Some(_) => true,
-            None => {
-                self.status_message = format!("IPC {} failed (is the engine running?)", method);
-                false
+        )
+        .is_some();
+        if ok {
+            return true;
+        }
+        if let Some(alt) = self.alternate_socket() {
+            if crate::ipc::call(method, params_ref, Some(&alt), Duration::from_millis(500))
+                .is_some()
+            {
+                return true;
             }
+        }
+        self.status_message = format!("IPC {} failed (is the engine running?)", method);
+        false
+    }
+
+    /// Push the FULL FrameGen state in one `framegen.set`, mirroring the
+    /// Python Hub's `_apply_framegen` (viewer_card_ui.py). The complete
+    /// payload matters: a lone `{"dedup": ...}` would enable FrameGen
+    /// while the mode is off (the engine applies any non-off mode field).
+    fn send_framegen_state(&mut self) {
+        let dedup = self.settings.fg_dedup;
+        let wire_mode = if self.settings.framegen_mode == "off" {
+            "off"
+        } else if dedup {
+            "30to60"
+        } else {
+            "60to120"
+        };
+        let backend = if self.settings.fg_backend == "native" {
+            "native"
+        } else {
+            "lsfg"
+        };
+        let mult = self.settings.fg_multiplier.clamp(2, 4);
+        let flow = self.settings.fg_flow_scale.clamp(0.5, 1.0);
+        let params = format!(
+            "{{\"mode\":\"{wire_mode}\",\"multiplier\":{mult},\"dedup\":{dedup},\"flow_scale\":{flow},\"perf_mode\":{},\"low_latency\":{},\"backend\":\"{backend}\"}}",
+            self.settings.fg_perf_mode, self.settings.fg_low_latency
+        );
+        self.send_command("framegen.set", Some(params));
+        self.write_native_fg_live_cfg();
+    }
+
+    /// Mirror the Python Hub's `_write_native_fg_live_cfg`: the native
+    /// FrameGen Vulkan layer reads the HUD protection preset from this
+    /// file at runtime (atomic tmp+rename like the Python original).
+    fn write_native_fg_live_cfg(&self) {
+        let hud = match self.settings.fg_hud_preset.as_str() {
+            "crosshair" => 1,
+            "subtitles" => 2,
+            "corners" => 3,
+            "all" => 4,
+            _ => 0,
+        };
+        let dir = crate::settings::config_dir();
+        let tmp = dir.join("native_fg_live.cfg.tmp");
+        let path = dir.join("native_fg_live.cfg");
+        if std::fs::write(&tmp, format!("hud={hud}\n")).is_ok() {
+            let _ = std::fs::rename(&tmp, &path);
+        }
+    }
+
+    /// Toggle cinema fullscreen with a 250 ms debounce. The embedded
+    /// streamer both prints `[HUB] TOGGLE_FULLSCREEN` to its stdout and
+    /// forwards a synthetic X key event to this window; without the guard
+    /// one key press could toggle twice (net: nothing visible).
+    fn toggle_cinema_fullscreen(&mut self, ctx: &egui::Context) {
+        let now = std::time::Instant::now();
+        if now.duration_since(self.last_fs_toggle) < Duration::from_millis(250) {
+            return;
+        }
+        self.last_fs_toggle = now;
+        let full = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
+        let next_full = !full;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(next_full));
+        self.cinema = next_full;
+        let running = self.engine.is_some();
+        self.sync_osd_mode(running, next_full);
+    }
+
+    /// Tail `streamer.log` for `[HUB] ...` action lines the engine prints
+    /// on its stdout. This is the Python Hub's mechanism
+    /// (viewer_engine.py `_parse_streamer_line`, 100 ms poll) for hotkeys
+    /// pressed while the embedded SDL child window holds X keyboard focus:
+    /// winit drops key events while this window is not the focused one, so
+    /// the engine's stdout messages are the reliable path.
+    fn poll_streamer_hub_actions(&mut self, ctx: &egui::Context) {
+        use std::io::{Read, Seek, SeekFrom};
+        let path = crate::settings::config_dir().join("streamer.log");
+        let mut f = match std::fs::File::open(&path) {
+            Ok(f) => f,
+            Err(_) => return,
+        };
+        let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+        if self.streamer_log_offset > len {
+            // Log was truncated by a fresh launch — start over.
+            self.streamer_log_offset = 0;
+        }
+        if f.seek(SeekFrom::Start(self.streamer_log_offset)).is_err() {
+            return;
+        }
+        let mut raw = Vec::new();
+        if f.read_to_end(&mut raw).is_err() {
+            return;
+        }
+        self.streamer_log_offset = len;
+        let text = String::from_utf8_lossy(&raw);
+        for line in text.lines() {
+            self.dispatch_hub_action(line, ctx);
+        }
+    }
+
+    /// One parsed `[HUB]` line, mirroring the Python Hub's action set.
+    fn dispatch_hub_action(&mut self, line: &str, ctx: &egui::Context) {
+        if line.contains("[HUB] TOGGLE_FULLSCREEN") {
+            self.toggle_cinema_fullscreen(ctx);
+        } else if line.contains("[HUB] EXIT_FULLSCREEN") {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+            self.cinema = false;
+            let running = self.engine.is_some();
+            self.sync_osd_mode(running, false);
+        } else if line.contains("[HUB] TOGGLE_RECORD") {
+            self.toggle_recording();
+        } else if let Some(rest) = line.split("[HUB] FG_MULT ").nth(1) {
+            // The engine already applied the new multiplier itself; the
+            // Hub only mirrors it into the UI + settings like the Python
+            // Hub (mult_to_key map, no IPC send).
+            let Ok(n) = rest.trim().parse::<i64>() else {
+                return;
+            };
+            let Some(mode) = fg_mode_for_mult(n) else {
+                return;
+            };
+            self.settings.framegen_mode = mode.to_string();
+            if n >= 2 {
+                self.settings.fg_multiplier = n;
+            }
+            crate::settings::save(&self.settings);
+        } else if let Some(rest) = line.split("[HUB] SWITCH_CARD ").nth(1) {
+            // OSD card popup requested a different card. Switch the Hub's
+            // selection; an auto-relaunch like the Python Hub's full flow
+            // is deliberately NOT triggered from a log line (the user
+            // relaunches explicitly).
+            let id = rest.trim();
+            if id.is_empty() {
+                return;
+            }
+            let norm = |s: &str| s.to_ascii_lowercase().replace([':', '.', '-'], "");
+            let target = norm(id);
+            if let Some(idx) = self.cards.iter().position(|c| {
+                norm(&c.pci_bdf) == target
+                    || norm(&c.model_slug) == target
+                    || c.socket_path.as_deref().map(norm).as_deref() == Some(target.as_str())
+            }) {
+                if idx != self.selected {
+                    self.selected = idx;
+                    self.status_message = format!(
+                        "OSD requested card switch — selected {} (stop & relaunch to apply)",
+                        self.cards[idx].display_name
+                    );
+                }
+            }
+        }
+    }
+
+    /// Sync OSD mode (`osd.mode.set`: "card" vs "compact") matching Python's
+    /// `_sync_osd_mode()`, so embedded QuickNav activates when enabled.
+    fn sync_osd_mode(&mut self, connected: bool, cinema_full: bool) {
+        if !connected {
+            self.last_osd_mode = None;
+            return;
+        }
+        let mode = if self.settings.streamer_mode
+            || !self.settings.quicknav_enabled
+            || (self.settings.quicknav_fs_only && !cinema_full)
+        {
+            "compact"
+        } else {
+            "card"
+        };
+        if self.last_osd_mode.as_deref() == Some(mode) {
+            return;
+        }
+        let params = format!("{{\"mode\":\"{}\"}}", mode);
+        if self.send_command("osd.mode.set", Some(params)) {
+            self.last_osd_mode = Some(mode.to_string());
+        }
+    }
+
+    /// Push the detected card list to the running engine (`osd.cards.set`)
+    /// so the QuickNav card pill/popup knows all available cards, mirroring
+    /// Python's `_sync_osd_cards()`.
+    fn sync_osd_cards(&mut self, connected: bool) {
+        if !connected {
+            self.last_osd_cards_key = None;
+            return;
+        }
+        let clean = |s: &str| -> String {
+            s.chars()
+                .map(|c| {
+                    if matches!(c, '|' | ';' | '\r' | '\n' | '"' | '\\') {
+                        ' '
+                    } else {
+                        c
+                    }
+                })
+                .collect::<String>()
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+        };
+        let entries: Vec<String> = self
+            .cards
+            .iter()
+            .filter_map(|c| {
+                let cid = if !c.pci_bdf.is_empty() {
+                    clean(&c.pci_bdf)
+                } else {
+                    clean(&c.model_slug)
+                };
+                if cid.is_empty() {
+                    return None;
+                }
+                let short = clean(&c.model_slug.to_ascii_uppercase());
+                let short = if short.is_empty() { cid.clone() } else { short };
+                let disp = clean(&c.display_name);
+                let disp = if disp.is_empty() { short.clone() } else { disp };
+                let bus = if c.is_usb { "usb" } else { "pci" };
+                Some(format!("{cid}|{short}|{disp}|{bus}"))
+            })
+            .collect();
+        let spec = entries.join(";");
+        let active = self.selected;
+        let key = format!("{spec}@{active}");
+        if self.last_osd_cards_key.as_deref() == Some(&key) {
+            return;
+        }
+        // `clean` already stripped quotes, backslashes, and control chars.
+        let params = format!("{{\"cards\":\"{}\",\"active\":{}}}", spec, active);
+        if self.send_command("osd.cards.set", Some(params)) {
+            self.last_osd_cards_key = Some(key);
         }
     }
 
@@ -252,7 +569,7 @@ impl HubApp {
 
     /// Per-frame geometry sync: keep the X11 stage child matching the
     /// egui stage rect while an embedded engine runs.
-    fn sync_stage_geometry(&mut self, ppp: f32) {
+    fn sync_stage_geometry(&mut self, ctx: &egui::Context, ppp: f32) {
         if self.stage_xid == 0 || self.engine.is_none() {
             return;
         }
@@ -264,10 +581,19 @@ impl HubApp {
             ppp,
         );
         if geo != self.last_sent_geometry {
+            let size_changed =
+                geo.2 != self.last_sent_geometry.2 || geo.3 != self.last_sent_geometry.3;
+            if size_changed && self.last_stage_resize.elapsed() < Duration::from_millis(60) {
+                ctx.request_repaint_after(Duration::from_millis(60));
+                return;
+            }
             if let Some(stage) = &self.stage {
                 stage.move_resize(geo.0, geo.1, geo.2, geo.3);
             }
             self.last_sent_geometry = geo;
+            if size_changed {
+                self.last_stage_resize = std::time::Instant::now();
+            }
         }
     }
 
@@ -286,6 +612,11 @@ impl HubApp {
         }
         let embed = !self.settings.popout_window && !headless;
         let mut opts = LaunchOptions::from_settings(&self.settings);
+        // Bind the engine to the same per-card socket the Hub polls, so
+        // telemetry and live controls reach it (multi-card isolation).
+        // Empty/None means: no flag, engine uses everlive.sock and the
+        // Hub's socket fallback attaches to it.
+        opts.ipc_socket = card.socket_path.clone().filter(|s| !s.is_empty());
         opts.headless = headless;
         opts.fullscreen = self.settings.fullscreen;
         opts.vsync = self.settings.vsync;
@@ -301,6 +632,10 @@ impl HubApp {
         }
         match engine::launch(&card.model_slug, &card.pci_bdf, &opts, &self.settings) {
             Ok(proc) => {
+                self.active_socket = opts.ipc_socket.clone();
+                // streamer.log is truncated on every launch — restart the
+                // [HUB] action tail from the beginning.
+                self.streamer_log_offset = 0;
                 self.status_message = format!(
                     "Launched {} (pid {}){} — {}",
                     card.display_name,
@@ -330,6 +665,7 @@ impl HubApp {
             proc.stop();
             self.status_message = "Engine stopped".to_string();
         }
+        self.active_socket = None;
         self.destroy_stage();
         self.start_poller();
     }
@@ -611,7 +947,7 @@ impl HubApp {
             },
             audio_tap_ready: None,
             audio_present: if t.ok && !t.audio_state.is_empty() {
-                Some(t.audio_state == "streaming" || t.audio_state == "running")
+                Some(t.audio_active())
             } else {
                 None
             },
@@ -706,11 +1042,15 @@ impl HubApp {
         }
         match self.settings.fg_backend.as_str() {
             "native" => {
-                let found = std::env::current_exe()
+                let exe_dir_lib = std::env::current_exe()
                     .ok()
                     .and_then(|p| p.parent().map(|d| d.join("libeverlive-fg-native.so")))
-                    .map(|p| p.is_file())
-                    .unwrap_or(false);
+                    .is_some_and(|p| p.is_file());
+                let found = exe_dir_lib
+                    || std::path::Path::new("/usr/local/lib/libeverlive-fg-native.so").is_file()
+                    || std::path::Path::new("/usr/lib/libeverlive-fg-native.so").is_file()
+                    || std::path::Path::new("tools/opengc573-userd/libeverlive-fg-native.so")
+                        .is_file();
                 if found {
                     ("✓ Native Ready".to_string(), colors::MINT)
                 } else {
@@ -1314,23 +1654,24 @@ impl HubApp {
             );
 
             // 4. Audio format chip.
-            let (audio_text, audio_tone) =
-                if t.ok && (t.audio_state == "streaming" || t.audio_state == "running") {
-                    (
-                        format!(
-                            "{} · {} Hz",
-                            if t.audio_layout.is_empty() {
-                                format!("{}ch", t.audio_channels)
-                            } else {
-                                t.audio_layout.clone()
-                            },
-                            t.audio_rate_hz
-                        ),
-                        "active",
-                    )
-                } else {
-                    ("No Audio".to_string(), "idle")
-                };
+            let (audio_text, audio_tone) = if t.ok && t.audio_muted {
+                ("Audio Muted".to_string(), "warn")
+            } else if t.audio_active() {
+                (
+                    format!(
+                        "{} · {} Hz",
+                        if t.audio_layout.is_empty() {
+                            format!("{}ch", t.audio_channels)
+                        } else {
+                            t.audio_layout.clone()
+                        },
+                        t.audio_rate_hz
+                    ),
+                    "active",
+                )
+            } else {
+                ("No Audio".to_string(), "idle")
+            };
             widgets::status_chip(ui, &audio_text, tone(audio_tone), 36.0);
 
             // 5. Capture status chip (with status dot).
@@ -1393,9 +1734,7 @@ impl HubApp {
                 )
                 .clicked()
                 {
-                    let full = ui.ctx().input(|i| i.viewport().fullscreen.unwrap_or(false));
-                    ui.ctx()
-                        .send_viewport_cmd(egui::ViewportCommand::Fullscreen(!full));
+                    self.toggle_cinema_fullscreen(ui.ctx());
                 }
                 // 9. Pop-out toggle (embedding is ON by default; this is
                 // the Python chk_popout bottom-bar control).
@@ -1421,6 +1760,8 @@ impl HubApp {
                 }
                 // Status message (footerText role, right-aligned); falls
                 // back to the live telemetry summary while streaming.
+                // Bounded + ellipsized so a long launch/status message can
+                // never overlap the volume slider and status chips.
                 let msg = if !self.status_message.is_empty() {
                     self.status_message.clone()
                 } else if t.ok {
@@ -1429,7 +1770,16 @@ impl HubApp {
                     String::new()
                 };
                 if !msg.is_empty() {
-                    ui.label(crate::theme::footer_text(&msg));
+                    let max_w = ui.available_width().min(460.0);
+                    let galley = egui::WidgetText::from(crate::theme::footer_text(&msg))
+                        .into_galley(
+                            ui,
+                            Some(egui::TextWrapMode::Truncate),
+                            max_w,
+                            egui::FontSelection::Default,
+                        );
+                    let (_, rect) = ui.allocate_space(galley.size());
+                    ui.painter().galley(rect.min, galley, colors::TEXT_DIM);
                 }
             });
         });
@@ -1453,13 +1803,16 @@ impl HubApp {
             && !self.settings.onboarding_dismissed
             && self.engine.is_none()
             && !t.ok
+            && !self.cinema
         {
             self.draw_onboarding_banner(ui, &onboarding);
         }
 
         // Error recovery panel.
-        if let Some(err) = self.engine_error.clone() {
-            self.draw_error_panel(ui, &err);
+        if !self.cinema {
+            if let Some(err) = self.engine_error.clone() {
+                self.draw_error_panel(ui, &err);
+            }
         }
 
         // Video stage frame (stretch). Painted from an explicit rect:
@@ -1468,12 +1821,15 @@ impl HubApp {
         // interact_size.y), which previously collapsed the stage to its
         // 120px minimum and let content overflow the window.
         let avail = ui.available_rect_before_wrap();
-        let deck_h = if self.settings.ui_mode == "advanced" {
-            crate::theme::TELEMETRY_DECK_HEIGHT + 10.0
+        let deck_h = if self.settings.ui_mode == "advanced" && !self.cinema {
+            // Keep the deck tall enough for all 4 rows + Orbs; shrink the
+            // video stage first rather than clipping telemetry vertically.
+            let panel_h = (avail.height() - 60.0).clamp(132.0, crate::theme::TELEMETRY_DECK_HEIGHT);
+            panel_h + 10.0
         } else {
             0.0
         };
-        let stage_h = (avail.height() - deck_h).max(120.0);
+        let stage_h = (avail.height() - deck_h).max(60.0);
         let host_rect = Rect::from_min_size(avail.min, Vec2::new(avail.width(), stage_h));
         ui.allocate_exact_size(host_rect.size(), Sense::hover());
         let painter = ui.painter_at(host_rect);
@@ -1520,8 +1876,8 @@ impl HubApp {
             }
         }
 
-        // Telemetry deck (Advanced mode only).
-        if self.settings.ui_mode == "advanced" {
+        // Telemetry deck (Advanced mode only, hidden in cinema fullscreen).
+        if self.settings.ui_mode == "advanced" && !self.cinema {
             self.draw_telemetry_deck(ui, &t);
         }
     }
@@ -1704,10 +2060,10 @@ impl HubApp {
         // let the pipeline column overflow past the deck and under the
         // bottom bar.
         let avail = ui.available_rect_before_wrap();
-        let deck_rect = Rect::from_min_size(
-            avail.min,
-            Vec2::new(avail.width(), crate::theme::TELEMETRY_DECK_HEIGHT),
-        );
+        let deck_h = avail
+            .height()
+            .clamp(128.0, crate::theme::TELEMETRY_DECK_HEIGHT);
+        let deck_rect = Rect::from_min_size(avail.min, Vec2::new(avail.width(), deck_h));
         ui.allocate_exact_size(deck_rect.size(), Sense::hover());
         {
             let painter = ui.painter_at(deck_rect);
@@ -1718,198 +2074,286 @@ impl HubApp {
                 Stroke::new(1.0_f32, colors::BORDER),
             );
         }
-        let inner = deck_rect.shrink2(Vec2::new(16.0, 8.0));
+        let inner = deck_rect.shrink2(Vec2::new(16.0, 10.0));
         ui.allocate_new_ui(
             egui::UiBuilder::new()
                 .max_rect(inner)
                 .id_salt("telemetry_deck"),
             |ui| {
                 ui.set_clip_rect(inner);
+                ui.spacing_mut().interact_size.y = 18.0;
                 ui.spacing_mut().item_spacing.y = 4.0;
                 ui.label(crate::theme::section_title("TELEMETRY DECK"));
-                // Explicit row height with top-aligned columns:
-                // ui.horizontal() reserves interact_size.y (36px) per row
-                // regardless of content, which overflowed the deck.
-                let row_h = (inner.height() - 22.0).max(60.0);
-                ui.allocate_ui_with_layout(
-                    Vec2::new(inner.width(), row_h),
-                    Layout::left_to_right(Align::Min),
+                let row_h = (inner.height() - 20.0).max(64.0);
+                let total_w = inner.width();
+                let gap = if total_w < 720.0 { 8.0_f32 } else { 16.0_f32 };
+                let orbs_w = if total_w < 640.0 {
+                    142.0_f32
+                } else {
+                    160.0_f32
+                };
+                // Pin Orbs on the right and divide the remaining width among
+                // STATUS / FPS / Pipeline in explicit clipped Rects so long
+                // labels truncate instead of pushing Orbs off-screen.
+                let sep_pad = gap * 6.0 + 3.0;
+                let rem = (total_w - orbs_w - sep_pad).max(120.0);
+                let status_w = (rem * 0.36).floor();
+                let fps_w = (rem * 0.32).floor();
+                let pipe_w = (rem - status_w - fps_w).max(40.0);
+
+                let (_, content_rect) = ui.allocate_space(Vec2::new(total_w, row_h));
+                let y0 = content_rect.min.y;
+                let y1 = y0 + row_h;
+                let sep_y1 = y0 + row_h.min(96.0);
+
+                let orbs_rect = Rect::from_min_max(
+                    egui::pos2((content_rect.max.x - orbs_w).max(content_rect.min.x), y0),
+                    egui::pos2(content_rect.max.x, y1),
+                );
+                let status_x0 = content_rect.min.x;
+                let status_x1 = (status_x0 + status_w).min(orbs_rect.min.x);
+                let sep1_x = status_x1 + gap;
+                let fps_x0 = sep1_x + 1.0 + gap;
+                let fps_x1 = (fps_x0 + fps_w).min(orbs_rect.min.x);
+                let sep2_x = fps_x1 + gap;
+                let pipe_x0 = sep2_x + 1.0 + gap;
+                let pipe_x1 =
+                    (pipe_x0 + pipe_w).min((orbs_rect.min.x - gap * 2.0 - 1.0).max(pipe_x0));
+                let sep3_x = (orbs_rect.min.x - gap - 1.0).max(pipe_x1);
+
+                let status_rect =
+                    Rect::from_min_max(egui::pos2(status_x0, y0), egui::pos2(status_x1, y1));
+                let fps_rect = Rect::from_min_max(egui::pos2(fps_x0, y0), egui::pos2(fps_x1, y1));
+                let pipe_rect =
+                    Rect::from_min_max(egui::pos2(pipe_x0, y0), egui::pos2(pipe_x1, y1));
+
+                let p = ui.painter();
+                for sx in [sep1_x, sep2_x, sep3_x] {
+                    if sx > status_x0 && sx < orbs_rect.min.x {
+                        p.line_segment(
+                            [egui::pos2(sx, y0), egui::pos2(sx, sep_y1)],
+                            Stroke::new(1.0_f32, colors::BORDER),
+                        );
+                    }
+                }
+
+                // STATUS segment.
+                ui.allocate_new_ui(
+                    egui::UiBuilder::new()
+                        .max_rect(status_rect)
+                        .id_salt("telemetry_status"),
                     |ui| {
-                        ui.spacing_mut().item_spacing.x = 10.0;
-
-                        // STATUS segment.
-                        ui.vertical(|ui| {
-                            ui.spacing_mut().item_spacing.y = 3.0;
-                            ui.label(crate::theme::section_title("STATUS"));
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 8.0;
-                                let (tag, tag_color) = if t.ok && t.signal_locked {
-                                    ("● LIVE", colors::MINT)
-                                } else if t.ok {
-                                    ("● NO SIGNAL", colors::WARN)
-                                } else {
-                                    ("● STANDBY", colors::TEXT_MUTED)
-                                };
-                                ui.label(
-                                    RichText::new(tag)
-                                        .size(11.0)
-                                        .family(egui::FontFamily::Name(
-                                            crate::theme::FONT_SANS_SEMIBOLD.into(),
-                                        ))
-                                        .color(tag_color),
-                                );
-                                let signal = if t.ok && t.signal_locked {
-                                    format!(
-                                        "· {}x{} @ {:.2} Hz{}",
-                                        t.width,
-                                        t.height,
-                                        t.rate_hz,
-                                        if t.interlaced { " (i)" } else { "" }
-                                    )
-                                } else {
-                                    "· No HDMI Signal".to_string()
-                                };
-                                ui.label(crate::theme::hero_signal(&signal));
-                            });
-                            let edid_label = edid_profile_label(&self.settings.edid_profile);
-                            let route = self
-                                .selected_card()
-                                .and_then(|c| crate::cardmedia::card_media(&c.model_slug))
-                                .map(|m| {
-                                    if m.shm_name.is_empty() {
-                                        "SHM".to_string()
-                                    } else {
-                                        format!("SHM ({})", m.shm_name)
-                                    }
-                                })
-                                .unwrap_or_else(|| "SHM".to_string());
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 16.0;
-                                ui.label(crate::theme::kv_key("YUV 4:2:2 · SDR"));
-                                ui.label(crate::theme::kv_key(&format!("EDID: {}", edid_label)));
-                            });
-                            ui.label(crate::theme::kv_key(&route));
+                        ui.set_clip_rect(status_rect);
+                        ui.spacing_mut().item_spacing.y = 3.0;
+                        ui.label(crate::theme::section_title("STATUS"));
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            let (tag, tag_color) = if t.ok && t.signal_locked {
+                                ("● LIVE", colors::MINT)
+                            } else if t.ok {
+                                ("● NO SIGNAL", colors::WARN)
+                            } else {
+                                ("● STANDBY", colors::TEXT_MUTED)
+                            };
+                            ui.label(
+                                RichText::new(tag)
+                                    .size(11.0)
+                                    .family(egui::FontFamily::Name(
+                                        crate::theme::FONT_SANS_SEMIBOLD.into(),
+                                    ))
+                                    .color(tag_color),
+                            );
+                            let signal = if t.ok && t.signal_locked {
+                                format!(
+                                    "· {}x{} @ {:.2} Hz{}",
+                                    t.width,
+                                    t.height,
+                                    t.rate_hz,
+                                    if t.interlaced { " (i)" } else { "" }
+                                )
+                            } else {
+                                "· No HDMI Signal".to_string()
+                            };
+                            ui.add(egui::Label::new(crate::theme::hero_signal(&signal)).truncate());
                         });
+                        let edid_label = edid_profile_label(&self.settings.edid_profile);
+                        let route = self
+                            .selected_card()
+                            .and_then(|c| crate::cardmedia::card_media(&c.model_slug))
+                            .map(|m| {
+                                if m.shm_name.is_empty() {
+                                    "SHM".to_string()
+                                } else {
+                                    format!("SHM ({})", m.shm_name)
+                                }
+                            })
+                            .unwrap_or_else(|| "SHM".to_string());
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 12.0;
+                            let fmt_label = if self.settings.hdr_tonemap {
+                                "YUV 4:2:2 · HDR→SDR"
+                            } else {
+                                "YUV 4:2:2 · SDR"
+                            };
+                            ui.label(crate::theme::kv_key(fmt_label));
+                            ui.add(
+                                egui::Label::new(crate::theme::kv_key(&format!(
+                                    "EDID: {}",
+                                    edid_label
+                                )))
+                                .truncate(),
+                            );
+                        });
+                        ui.add(egui::Label::new(crate::theme::kv_key(&route)).truncate());
+                    },
+                );
 
-                        vsep(ui);
-
-                        // FPS segment.
-                        ui.vertical(|ui| {
-                            ui.spacing_mut().item_spacing.y = 2.0;
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 6.0;
-                                ui.label(crate::theme::fps_hero(&format!("{:.1}", t.fps)));
-                                ui.label(
-                                    RichText::new("fps")
-                                        .size(12.5)
-                                        .family(egui::FontFamily::Name(
-                                            crate::theme::FONT_SANS_SEMIBOLD.into(),
-                                        ))
-                                        .color(colors::TEXT_MUTED),
-                                );
-                                ui.label(
+                // FPS segment.
+                ui.allocate_new_ui(
+                    egui::UiBuilder::new()
+                        .max_rect(fps_rect)
+                        .id_salt("telemetry_fps"),
+                    |ui| {
+                        ui.set_clip_rect(fps_rect);
+                        ui.spacing_mut().item_spacing.y = 2.0;
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            ui.label(crate::theme::fps_hero(&format!("{:.1}", t.fps)));
+                            ui.label(
+                                RichText::new("fps")
+                                    .size(12.5)
+                                    .family(egui::FontFamily::Name(
+                                        crate::theme::FONT_SANS_SEMIBOLD.into(),
+                                    ))
+                                    .color(colors::TEXT_MUTED),
+                            );
+                            ui.add(
+                                egui::Label::new(
                                     RichText::new(format!("{} drops · 0 underrun", t.dropped))
                                         .size(13.0)
                                         .family(egui::FontFamily::Monospace)
                                         .color(colors::DROPS),
-                                );
-                            });
-                            let (srect, _) =
-                                ui.allocate_exact_size(Vec2::new(150.0, 30.0), Sense::hover());
-                            let sp = ui.painter_at(srect);
-                            sp.rect_filled(srect, 4.0, colors::SURFACE_SUNKEN);
-                            let hist: Vec<f32> = self.fps_history.iter().copied().collect();
-                            if hist.len() >= 2 {
-                                let max_v = hist.iter().copied().fold(1.0_f32, f32::max);
-                                let n = hist.len();
-                                let pts: Vec<egui::Pos2> = hist
-                                    .iter()
-                                    .enumerate()
-                                    .map(|(i, v)| {
-                                        egui::pos2(
-                                            srect.min.x
-                                                + srect.width() * (i as f32 / (n - 1) as f32),
-                                            srect.max.y
-                                                - (v / max_v) * (srect.height() - 4.0)
-                                                - 2.0,
-                                        )
-                                    })
-                                    .collect();
-                                sp.add(egui::Shape::line(pts, Stroke::new(1.5_f32, colors::MINT)));
-                            }
-                        });
-
-                        vsep(ui);
-
-                        // Pipeline bars segment.
-                        ui.vertical(|ui| {
-                            ui.spacing_mut().item_spacing.y = 3.0;
-                            let budget = if t.rate_hz > 0.0 {
-                                1000.0 / t.rate_hz
-                            } else {
-                                16.7
-                            };
-                            let lat_frac = (t.latency_ms as f32 / budget as f32).clamp(0.0, 1.0);
-                            let dma_frac = if t.signal_locked && t.rate_hz > 0.0 {
-                                (t.fps as f32 / t.rate_hz as f32).clamp(0.0, 1.0)
-                            } else {
-                                0.0
-                            };
-                            metric_bar(
-                                ui,
-                                "PCIe DMA",
-                                dma_frac,
-                                Color32::from_rgb(0x38, 0xBD, 0xF8),
-                            );
-                            metric_bar(
-                                ui,
-                                "Latency",
-                                lat_frac,
-                                Color32::from_rgb(0x5E, 0xD4, 0xB2),
-                            );
-                            ui.label(
-                                RichText::new(format!("Budget {:.1} ms / frame", budget))
-                                    .size(13.0)
-                                    .family(egui::FontFamily::Monospace)
-                                    .color(colors::KV_KEY),
-                            );
-                            let fg_text = if t.ok && t.fg_mode != "off" && !t.fg_mode.is_empty() {
-                                format!(
-                                    "{} {}x: {:.0}→{:.0} FPS",
-                                    if t.fg_backend == "native" {
-                                        "Native"
-                                    } else {
-                                        "LSFG"
-                                    },
-                                    t.fg_multiplier,
-                                    t.fg_raw_fps,
-                                    t.fg_output_fps
                                 )
-                            } else {
-                                "FrameGen off".to_string()
-                            };
-                            ui.label(RichText::new(fg_text).size(13.0).color(colors::TEXT_MUTED));
+                                .truncate(),
+                            );
                         });
+                        let spark_w = (fps_w - 4.0).max(40.0);
+                        let (srect, _) =
+                            ui.allocate_exact_size(Vec2::new(spark_w, 30.0), Sense::hover());
+                        let sp = ui.painter_at(srect);
+                        sp.rect_filled(srect, 4.0, colors::SURFACE_SUNKEN);
+                        let hist: Vec<f32> = self.fps_history.iter().copied().collect();
+                        if hist.len() >= 2 {
+                            let max_v = hist.iter().copied().fold(1.0_f32, f32::max);
+                            let n = hist.len();
+                            let pts: Vec<egui::Pos2> = hist
+                                .iter()
+                                .enumerate()
+                                .map(|(i, v)| {
+                                    egui::pos2(
+                                        srect.min.x + srect.width() * (i as f32 / (n - 1) as f32),
+                                        srect.max.y - (v / max_v) * (srect.height() - 4.0) - 2.0,
+                                    )
+                                })
+                                .collect();
+                            sp.add(egui::Shape::line(pts, Stroke::new(1.5_f32, colors::MINT)));
+                        }
+                    },
+                );
 
-                        vsep(ui);
+                // Pipeline bars segment.
+                ui.allocate_new_ui(
+                    egui::UiBuilder::new()
+                        .max_rect(pipe_rect)
+                        .id_salt("telemetry_pipe"),
+                    |ui| {
+                        ui.set_clip_rect(pipe_rect);
+                        ui.spacing_mut().item_spacing.y = 3.0;
+                        let budget = if t.rate_hz > 0.0 {
+                            1000.0 / t.rate_hz
+                        } else {
+                            16.7
+                        };
+                        let eff_lat_ms = if t.latency_ms > 0.0 {
+                            t.latency_ms
+                        } else if t.ok && t.fg_mode != "off" && t.fg_output_fps > 0.0 {
+                            1000.0 / t.fg_output_fps
+                        } else if t.ok && t.fps > 0.0 {
+                            1000.0 / t.fps
+                        } else {
+                            0.0
+                        };
+                        let lat_frac = (eff_lat_ms as f32 / budget as f32).clamp(0.0, 1.0);
+                        let dma_frac = (t.dma_mb_s() as f32 / 1000.0).clamp(0.0, 1.0);
+                        let bar_w = (pipe_w - 72.0).max(32.0);
+                        metric_bar(
+                            ui,
+                            "PCIe DMA",
+                            dma_frac,
+                            bar_w,
+                            Color32::from_rgb(0x38, 0xBD, 0xF8),
+                        );
+                        metric_bar(
+                            ui,
+                            "Latency",
+                            lat_frac,
+                            bar_w,
+                            Color32::from_rgb(0x5E, 0xD4, 0xB2),
+                        );
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(format!(
+                                    "Budget {:.1} ms · Lat {:.1} ms",
+                                    budget, eff_lat_ms
+                                ))
+                                .size(13.0)
+                                .family(egui::FontFamily::Monospace)
+                                .color(colors::KV_KEY),
+                            )
+                            .truncate(),
+                        );
+                        let fg_text = if t.ok && t.fg_mode != "off" && !t.fg_mode.is_empty() {
+                            format!(
+                                "{} {}x: {:.0}→{:.0} FPS",
+                                if t.fg_backend == "native" {
+                                    "Native"
+                                } else {
+                                    "LSFG"
+                                },
+                                t.fg_multiplier,
+                                t.fg_raw_fps,
+                                t.fg_output_fps
+                            )
+                        } else {
+                            "FrameGen off".to_string()
+                        };
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(fg_text).size(13.0).color(colors::TEXT_MUTED),
+                            )
+                            .truncate(),
+                        );
+                    },
+                );
 
-                        // Orbs segment.
+                // Orbs segment (pinned right).
+                ui.allocate_new_ui(
+                    egui::UiBuilder::new()
+                        .max_rect(orbs_rect)
+                        .id_salt("telemetry_orbs"),
+                    |ui| {
+                        ui.set_clip_rect(orbs_rect);
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 8.0;
-                            let budget = if t.rate_hz > 0.0 {
-                                1000.0 / t.rate_hz
-                            } else {
-                                16.7
-                            };
-                            let dma_frac = if t.signal_locked && t.rate_hz > 0.0 {
-                                (t.fps as f32 / t.rate_hz as f32).clamp(0.0, 1.0)
-                            } else {
-                                0.0
-                            };
-                            let lat_frac = (t.latency_ms as f32 / budget as f32).clamp(0.0, 1.0);
+                            let dma_frac = (t.dma_mb_s() as f32 / 1000.0).clamp(0.0, 1.0);
+                            let gpu_frac = t
+                                .gpu_pct
+                                .map(|g| (g as f32 / 100.0).clamp(0.0, 1.0))
+                                .unwrap_or(0.0);
+                            let cpu_frac = (t.cpu_pct as f32 / 100.0).clamp(0.0, 1.0);
                             perf_orb(ui, "DMA", dma_frac, Color32::from_rgb(0x38, 0xBD, 0xF8));
-                            perf_orb(ui, "GPU", lat_frac, Color32::from_rgb(0x5E, 0xD4, 0xB2));
-                            perf_orb(ui, "CPU", 0.0, colors::TEXT_DIM);
+                            perf_orb(ui, "GPU", gpu_frac, Color32::from_rgb(0x5E, 0xD4, 0xB2));
+                            perf_orb(ui, "CPU", cpu_frac, Color32::from_rgb(0xA7, 0x8B, 0xFA));
                         });
                     },
                 );
@@ -2035,7 +2479,9 @@ impl HubApp {
     }
 
     fn draw_tab_video(&mut self, ui: &mut egui::Ui, t: &Telemetry) {
-        let running = t.ok;
+        // Live controls must keep working while telemetry is still
+        // catching up after launch (t.ok lags a second or two).
+        let running = t.ok || self.engine.is_some();
 
         // PICTURE & HDR.
         widgets::section_card(
@@ -2079,7 +2525,10 @@ impl HubApp {
                 if self.settings.edid_profile == "custom" {
                     ui.horizontal(|ui| {
                         ui.label(crate::theme::field_label("Custom EDID path"));
-                        ui.text_edit_singleline(&mut self.settings.edid_custom_path);
+                        let r = ui.text_edit_singleline(&mut self.settings.edid_custom_path);
+                        if r.has_focus() {
+                            self.text_input_focused = true;
+                        }
                     });
                 }
                 // Aspect ratio.
@@ -2228,8 +2677,7 @@ impl HubApp {
                     self.settings.fg_backend = backend.to_string();
                     crate::settings::save(&self.settings);
                     if running {
-                        let params = format!("{{\"backend\":\"{}\"}}", backend);
-                        self.send_command("framegen.set", Some(params));
+                        self.send_framegen_state();
                     }
                 }
                 // Multiplier.
@@ -2264,8 +2712,7 @@ impl HubApp {
                     }
                     crate::settings::save(&self.settings);
                     if running {
-                        let params = format!("{{\"mode\":\"{}\"}}", mode);
-                        self.send_command("framegen.set", Some(params));
+                        self.send_framegen_state();
                     }
                 }
                 // Flow scale.
@@ -2281,23 +2728,36 @@ impl HubApp {
                     if resp.changed() {
                         self.settings.fg_flow_scale = flow as f64 / 100.0;
                         crate::settings::save(&self.settings);
+                        if running {
+                            self.send_framegen_state();
+                        }
                     }
                 });
-                // Toggles (applied at launch via the environment).
+                // Toggles (applied live via framegen.set when the engine
+                // runs, and via the environment at launch).
                 let mut dedup = self.settings.fg_dedup;
                 if widgets::toggle_row(ui, "30 FPS Dedup (PS5 / PS4)", "", &mut dedup, true) {
                     self.settings.fg_dedup = dedup;
                     crate::settings::save(&self.settings);
+                    if running {
+                        self.send_framegen_state();
+                    }
                 }
                 let mut perf = self.settings.fg_perf_mode;
                 if widgets::toggle_row(ui, "Performance Mode (LSFG)", "", &mut perf, true) {
                     self.settings.fg_perf_mode = perf;
                     crate::settings::save(&self.settings);
+                    if running {
+                        self.send_framegen_state();
+                    }
                 }
                 let mut ll = self.settings.fg_low_latency;
                 if widgets::toggle_row(ui, "Low-Latency Swapchain (2×)", "", &mut ll, true) {
                     self.settings.fg_low_latency = ll;
                     crate::settings::save(&self.settings);
+                    if running {
+                        self.send_framegen_state();
+                    }
                 }
                 // HUD protection.
                 let hud_items = [
@@ -2326,6 +2786,7 @@ impl HubApp {
                 if hidx != hbefore {
                     self.settings.fg_hud_preset = hud_keys[hidx].to_string();
                     crate::settings::save(&self.settings);
+                    self.write_native_fg_live_cfg();
                 }
             },
         );
@@ -2426,12 +2887,18 @@ impl HubApp {
                 ) {
                     self.settings.quicknav_enabled = qn;
                     crate::settings::save(&self.settings);
+                    let connected = t.ok || self.engine.is_some();
+                    let cinema = self.cinema;
+                    self.sync_osd_mode(connected, cinema);
                 }
                 let mut qnfs = self.settings.quicknav_fs_only;
                 if widgets::toggle_row(ui, "Quick Navigation: Fullscreen Only", "", &mut qnfs, true)
                 {
                     self.settings.quicknav_fs_only = qnfs;
                     crate::settings::save(&self.settings);
+                    let connected = t.ok || self.engine.is_some();
+                    let cinema = self.cinema;
+                    self.sync_osd_mode(connected, cinema);
                 }
                 let mut clean = self.settings.streamer_mode;
                 if widgets::toggle_row(
@@ -2443,6 +2910,13 @@ impl HubApp {
                 ) {
                     self.settings.streamer_mode = clean;
                     crate::settings::save(&self.settings);
+                    let connected = t.ok || self.engine.is_some();
+                    if connected {
+                        let osd_on = !clean && self.settings.osd_enabled;
+                        self.send_command("osd.set", Some(format!("{{\"enabled\":{}}}", osd_on)));
+                    }
+                    let cinema = self.cinema;
+                    self.sync_osd_mode(connected, cinema);
                 }
             },
         );
@@ -2662,12 +3136,15 @@ impl HubApp {
                         .inner_margin(egui::Margin::symmetric(8.0, 4.0));
                     f.show(ui, |ui| {
                         ui.set_min_width(ui.available_width());
-                        ui.add(
+                        let r = ui.add(
                             egui::TextEdit::singleline(&mut self.settings.rec_dir)
                                 .frame(false)
                                 .desired_width(f32::INFINITY)
                                 .text_color(colors::LABEL),
                         );
+                        if r.has_focus() {
+                            self.text_input_focused = true;
+                        }
                     });
                 });
                 // Record button + progress.
@@ -2967,7 +3444,7 @@ impl HubApp {
     }
 
     fn draw_tab_system(&mut self, ui: &mut egui::Ui, t: &Telemetry) {
-        let running = t.ok;
+        let running = t.ok || self.engine.is_some();
         if self.frame_nr % 300 == 0 {
             self.refresh_service_status();
         }
@@ -3133,7 +3610,7 @@ impl HubApp {
 
     /// Pinned EDID & HANDSHAKE card (edidCard).
     fn draw_edid_card(&mut self, ui: &mut egui::Ui, t: &Telemetry) {
-        let running = t.ok;
+        let running = t.ok || self.engine.is_some();
         widgets::section_card(
             ui,
             "EDID & HANDSHAKE",
@@ -3734,7 +4211,11 @@ impl HubApp {
                             if self.settings.edid_profile == "custom" {
                                 ui.horizontal(|ui| {
                                     ui.label(crate::theme::field_label("Custom EDID path"));
-                                    ui.text_edit_singleline(&mut self.settings.edid_custom_path);
+                                    let r = ui
+                                        .text_edit_singleline(&mut self.settings.edid_custom_path);
+                                    if r.has_focus() {
+                                        self.text_input_focused = true;
+                                    }
                                 });
                             }
                         },
@@ -3911,16 +4392,7 @@ fn tone(name: &str) -> (Color32, Color32, Color32) {
     }
 }
 
-fn vsep(ui: &mut egui::Ui) {
-    let h = ui.available_height().min(96.0);
-    let (rect, _) = ui.allocate_exact_size(Vec2::new(1.0, h), Sense::hover());
-    ui.painter_at(rect).line_segment(
-        [rect.min, egui::pos2(rect.min.x, rect.min.y + h)],
-        Stroke::new(1.0_f32, colors::BORDER),
-    );
-}
-
-fn metric_bar(ui: &mut egui::Ui, label: &str, frac: f32, color: Color32) {
+fn metric_bar(ui: &mut egui::Ui, label: &str, frac: f32, bar_w: f32, color: Color32) {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;
         ui.label(
@@ -3931,7 +4403,7 @@ fn metric_bar(ui: &mut egui::Ui, label: &str, frac: f32, color: Color32) {
                 ))
                 .color(colors::TEXT_MUTED),
         );
-        let (rect, _) = ui.allocate_exact_size(Vec2::new(96.0, 6.0), Sense::hover());
+        let (rect, _) = ui.allocate_exact_size(Vec2::new(bar_w, 6.0), Sense::hover());
         let p = ui.painter_at(rect);
         p.rect_filled(rect, 3.0, colors::SURFACE_HOVER);
         if frac > 0.0 {
@@ -4083,15 +4555,30 @@ impl eframe::App for HubApp {
         self.ppp = ppp;
 
         // Keyboard shortcuts (Python Hub _init_shortcuts).
+        // `text_input_focused` reflects the PREVIOUS frame (text edits set
+        // it while panels draw below): only real text inputs suppress the
+        // letter hotkeys — egui's wants_keyboard_input() is true for any
+        // focused widget (buttons, sliders), which killed the hotkeys after
+        // any click, unlike the Python Hub's QShortcut behaviour.
         let mods = ctx.input(|i| i.modifiers);
-        let typing = ctx.wants_keyboard_input();
+        let typing = self.text_input_focused;
         let key = |k: egui::Key| ctx.input(|i| i.key_pressed(k));
         if key(egui::Key::F11) || (key(egui::Key::F) && !typing) {
-            let full = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
-            ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(!full));
+            self.toggle_cinema_fullscreen(ctx);
         }
         if key(egui::Key::Escape) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+            if self.cinema {
+                self.cinema = false;
+                let connected = self.engine.is_some();
+                self.sync_osd_mode(connected, false);
+            }
+        }
+        if mods.alt && key(egui::Key::Z) {
+            let connected = self.engine.is_some();
+            if connected {
+                self.send_command("osd.quicknav.toggle", None);
+            }
         }
         if mods.ctrl && key(egui::Key::Q) {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
@@ -4120,7 +4607,12 @@ impl eframe::App for HubApp {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone();
-        if t_now.ok && !typing && !mods.ctrl && !mods.shift && !mods.alt {
+        let cinema_now = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
+        self.cinema = cinema_now;
+        self.sync_osd_cards(t_now.ok);
+        self.sync_osd_mode(t_now.ok, cinema_now);
+        if (t_now.ok || self.engine.is_some()) && !typing && !mods.ctrl && !mods.shift && !mods.alt
+        {
             if key(egui::Key::M) {
                 let params = format!("{{\"muted\":{}}}", !t_now.audio_muted);
                 self.send_command("audio.mute.set", Some(params));
@@ -4163,8 +4655,7 @@ impl eframe::App for HubApp {
                 let next = keys[(idx + 1) % keys.len()];
                 self.settings.framegen_mode = next.to_string();
                 crate::settings::save(&self.settings);
-                let params = format!("{{\"mode\":\"{}\"}}", next);
-                self.send_command("framegen.set", Some(params));
+                self.send_framegen_state();
             }
             if key(egui::Key::A) {
                 let keys = crate::settings::ASPECT_KEYS;
@@ -4223,11 +4714,17 @@ impl eframe::App for HubApp {
             }
         }
 
-        // Repaint periodically while an engine runs so telemetry and the
-        // stage geometry stay live.
+        // Repaint periodically while an engine runs so telemetry, the
+        // stage geometry and the [HUB] stdout actions stay live (100 ms
+        // like the Python Hub's action poll timer).
         if self.engine.is_some() || self.doctor_running {
-            ctx.request_repaint_after(Duration::from_millis(500));
+            ctx.request_repaint_after(Duration::from_millis(100));
         }
+
+        // Reset the text-input focus flag; the text edits below set it
+        // again while the panels draw (hotkeys above read last frame's
+        // value).
+        self.text_input_focused = false;
 
         // Reap an engine that exited on its own.
         if let Some(p) = &mut self.engine {
@@ -4240,9 +4737,22 @@ impl eframe::App for HubApp {
                     format!("Engine exited — last log: {}", last)
                 };
                 self.engine = None;
+                self.active_socket = None;
                 self.destroy_stage();
                 self.start_poller();
             }
+        }
+
+        // Cinema fullscreen (F / F11 / Esc): hide all Hub chrome and let
+        // the video stage fill 100% of the screen.
+        let cinema = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
+        self.cinema = cinema;
+
+        // [HUB] action lines from the engine's stdout (100 ms poll like
+        // the Python Hub's timer).
+        if self.last_hub_action_poll.elapsed() >= Duration::from_millis(100) {
+            self.last_hub_action_poll = std::time::Instant::now();
+            self.poll_streamer_hub_actions(ctx);
         }
 
         // Dialogs.
@@ -4256,55 +4766,65 @@ impl eframe::App for HubApp {
         let header_frame = egui::Frame::none()
             .fill(colors::SURFACE_RAISED)
             .inner_margin(egui::Margin::symmetric(16.0, 0.0));
-        egui::TopBottomPanel::top("header_bar")
-            .exact_height(crate::theme::HEADER_HEIGHT)
-            .frame(header_frame)
-            .show(ctx, |ui| {
-                let r = ui.max_rect();
-                ui.painter().line_segment(
-                    [
-                        egui::pos2(r.min.x, r.max.y - 0.5),
-                        egui::pos2(r.max.x, r.max.y - 0.5),
-                    ],
-                    Stroke::new(1.0_f32, colors::BORDER),
-                );
-                self.draw_header(ui);
-            });
+        if !cinema {
+            egui::TopBottomPanel::top("header_bar")
+                .exact_height(crate::theme::HEADER_HEIGHT)
+                .frame(header_frame)
+                .show(ctx, |ui| {
+                    let r = ui.max_rect();
+                    ui.painter().line_segment(
+                        [
+                            egui::pos2(r.min.x, r.max.y - 0.5),
+                            egui::pos2(r.max.x, r.max.y - 0.5),
+                        ],
+                        Stroke::new(1.0_f32, colors::BORDER),
+                    );
+                    self.draw_header(ui);
+                });
+        }
 
         // Bottom bar (full-bleed, 56px).
         let bottom_frame = egui::Frame::none()
             .fill(colors::SURFACE_RAISED)
             .inner_margin(egui::Margin::symmetric(16.0, 0.0));
-        egui::TopBottomPanel::bottom("bottom_bar")
-            .exact_height(crate::theme::BOTTOM_BAR_HEIGHT)
-            .frame(bottom_frame)
-            .show(ctx, |ui| {
-                let r = ui.max_rect();
-                ui.painter().line_segment(
-                    [
-                        egui::pos2(r.min.x, r.min.y + 0.5),
-                        egui::pos2(r.max.x, r.min.y + 0.5),
-                    ],
-                    Stroke::new(1.0_f32, colors::BORDER),
-                );
-                self.draw_bottom_bar(ui);
-            });
+        if !cinema {
+            egui::TopBottomPanel::bottom("bottom_bar")
+                .exact_height(crate::theme::BOTTOM_BAR_HEIGHT)
+                .frame(bottom_frame)
+                .show(ctx, |ui| {
+                    let r = ui.max_rect();
+                    ui.painter().line_segment(
+                        [
+                            egui::pos2(r.min.x, r.min.y + 0.5),
+                            egui::pos2(r.max.x, r.min.y + 0.5),
+                        ],
+                        Stroke::new(1.0_f32, colors::BORDER),
+                    );
+                    self.draw_bottom_bar(ui);
+                });
+        }
 
         // Central workspace: stage column + right inspector dock.
-        egui::CentralPanel::default()
-            .frame(egui::Frame::none().inner_margin(egui::Margin {
+        // In cinema fullscreen the stage fills the whole screen.
+        let central_margin = if cinema {
+            egui::Margin::symmetric(0.0, 0.0)
+        } else {
+            egui::Margin {
                 left: 14.0,
                 right: 14.0,
                 top: 10.0,
                 bottom: 10.0,
-            }))
+            }
+        };
+        egui::CentralPanel::default()
+            .frame(egui::Frame::none().inner_margin(central_margin))
             .show(ctx, |ui| {
                 // Explicit rects: nested horizontal/vertical layouts give
                 // children a shrunken max_rect (ui.horizontal() sizes its
                 // child to interact_size.y), which collapsed the stage and
                 // pushed the inspector dock past the window's right edge.
                 let avail = ui.available_rect_before_wrap();
-                let advanced = self.settings.ui_mode == "advanced";
+                let advanced = self.settings.ui_mode == "advanced" && !cinema;
                 let dock_w = if advanced {
                     crate::theme::INSPECTOR_WIDTH + 10.0
                 } else {
@@ -4338,7 +4858,7 @@ impl eframe::App for HubApp {
             });
 
         // Keep the X11 stage child geometry-synced to the egui rect.
-        self.sync_stage_geometry(ppp);
+        self.sync_stage_geometry(ctx, ppp);
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
@@ -4357,5 +4877,22 @@ impl Drop for HubApp {
     fn drop(&mut self) {
         self.stop_poller();
         self.destroy_stage();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fg_mult_mapping_matches_python() {
+        // Python Hub mult_to_key: {"0": "off", "2": "2x", "3": "3x", "4": "4x"}
+        assert_eq!(fg_mode_for_mult(0), Some("off"));
+        assert_eq!(fg_mode_for_mult(2), Some("2x"));
+        assert_eq!(fg_mode_for_mult(3), Some("3x"));
+        assert_eq!(fg_mode_for_mult(4), Some("4x"));
+        assert_eq!(fg_mode_for_mult(1), None);
+        assert_eq!(fg_mode_for_mult(5), None);
+        assert_eq!(fg_mode_for_mult(-1), None);
     }
 }

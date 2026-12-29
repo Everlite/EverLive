@@ -2727,6 +2727,12 @@ pub unsafe fn everlive_osd_build_stats(
         content_w = row2_w;
     }
     content_w += pad_x * 2;
+    // Keep a stable minimum panel width while streaming so digit/FPS jitter
+    // never makes the stats pill visibly grow and shrink every update.
+    let min_panel_w = ((400.0_f32 * scale) as c_int).max(260);
+    if signal_live && content_w < min_panel_w {
+        content_w = min_panel_w;
+    }
     let mut panel_w = if content_w < max_width {
         content_w
     } else {

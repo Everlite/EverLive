@@ -965,9 +965,6 @@ pub unsafe fn osd_update(
             stats_append(&mut fields, tag.to_bytes());
         }
     }
-    if VSYNC.load(Ordering::Relaxed) {
-        stats_append(&mut fields, b"VSync");
-    }
     let fg = c_buf(&framegen_describe(), 128);
     let fg_bytes = fg.to_bytes();
     if !fg_bytes.is_empty() {
@@ -975,12 +972,18 @@ pub unsafe fn osd_update(
     }
 
     let fields_str = String::from_utf8_lossy(c_bytes(&fields)).into_owned();
+    let aspect_str = aspect_name(aspect_from_i32(ASPECT.load(Ordering::Relaxed)));
+    let is_int = SCALE_MODE.load(Ordering::Relaxed) == StreamScale::Integer as i32;
     let row2 = c_buf(
         &format_stats_row2(
             signal_live,
-            Some("YUYV"),
-            Some(aspect_name(aspect_from_i32(ASPECT.load(Ordering::Relaxed)))),
-            SCALE_MODE.load(Ordering::Relaxed) == StreamScale::Integer as i32,
+            None,
+            if aspect_str != "auto" {
+                Some(aspect_str)
+            } else {
+                None
+            },
+            is_int,
             audio_ch,
             muted,
             vol,
@@ -992,6 +995,10 @@ pub unsafe fn osd_update(
         ),
         384,
     );
+
+    if !unsafe { ensure_fonts() } {
+        return;
+    }
 
     let max_width = stats_max_width(win_w, state_ref().card.width, scale);
     let hover = action_from_i32(STATS_HOVER_ACTION.load(Ordering::Relaxed));
