@@ -54,6 +54,28 @@ pub const REC_ENCODER_KEYS: [&str; 6] = [
 pub const REC_QUALITY_KEYS: [&str; 3] = ["high", "ultra", "balanced"];
 pub const REC_FORMAT_KEYS: [&str; 2] = ["mkv", "mp4"];
 pub const REC_AUDIO_KEYS: [&str; 3] = ["everlive", "desktop", "mute"];
+pub const DEFAULT_REC_DIR: &str = "~/Videos/EverLive";
+
+/// Format a recording directory for display (`$HOME` contracted to `~`,
+/// empty replaced with `DEFAULT_REC_DIR`).
+pub fn format_rec_dir_display(dir: &str) -> String {
+    let trimmed = dir.trim();
+    if trimmed.is_empty() {
+        return DEFAULT_REC_DIR.to_string();
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        let home = home.trim_end_matches('/');
+        if !home.is_empty() {
+            if trimmed == home {
+                return "~".to_string();
+            }
+            if let Some(rest) = trimmed.strip_prefix(&format!("{}/", home)) {
+                return format!("~/{}", rest);
+            }
+        }
+    }
+    trimmed.to_string()
+}
 
 /// Legacy FrameGen mode aliases (FRAMEGEN_ALIASES).
 pub fn framegen_alias(raw: &str) -> String {
@@ -193,7 +215,7 @@ impl Default for Settings {
             rec_quality: "high".into(),
             rec_format: "mkv".into(),
             rec_audio: "everlive".into(),
-            rec_dir: String::new(),
+            rec_dir: DEFAULT_REC_DIR.into(),
             led_mode: 4,
             edid_profile: "default".into(),
             edid_custom_path: String::new(),
@@ -365,7 +387,10 @@ pub fn load_from(path: &std::path::Path) -> Settings {
     enum_key!(rec_quality, "rec_quality", REC_QUALITY_KEYS, "high");
     enum_key!(rec_format, "rec_format", REC_FORMAT_KEYS, "mkv");
     enum_key!(rec_audio, "rec_audio", REC_AUDIO_KEYS, "everlive");
-    str_key!(rec_dir, "rec_dir", "");
+    str_key!(rec_dir, "rec_dir", DEFAULT_REC_DIR);
+    if s.rec_dir.trim().is_empty() {
+        s.rec_dir = DEFAULT_REC_DIR.to_string();
+    }
     s.led_mode = everlive_core::json::json_get_long(json, "led_mode").unwrap_or(4);
     // "bitstream" migrates to the unified default profile.
     let edid = get_str(json, "edid_profile", &mut scratch).unwrap_or_else(|| "default".to_string());
@@ -746,5 +771,27 @@ mod tests {
         assert!(merged.contains("\"preset\": \"gaming\""));
         assert!(merged.contains("\"pip_enabled\": true"));
         assert!(merged.contains("\"multiview_volumes\": {\"0000:0a:00.0\": 0.8}"));
+    }
+
+    #[test]
+    fn empty_rec_dir_defaults_and_home_contracts() {
+        let dir = std::env::temp_dir().join(format!("everlive-hub-recdir-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        std::fs::write(&path, "{\"rec_dir\": \"\"}").unwrap();
+        let s = load_from(&path);
+        assert_eq!(s.rec_dir, DEFAULT_REC_DIR);
+        std::fs::remove_dir_all(&dir).ok();
+
+        if let Ok(home) = std::env::var("HOME") {
+            let home = home.trim_end_matches('/');
+            if !home.is_empty() {
+                assert_eq!(
+                    format_rec_dir_display(&format!("{}/Videos/EverLive", home)),
+                    "~/Videos/EverLive"
+                );
+            }
+        }
+        assert_eq!(format_rec_dir_display("   "), DEFAULT_REC_DIR);
     }
 }

@@ -15,6 +15,7 @@ pub struct CardMedia {
     pub preload_nodes: Vec<String>,
     pub preload_library: String,
     pub shm_name: String,
+    pub engine_dir: String,
 }
 
 impl CardMedia {
@@ -32,6 +33,16 @@ impl CardMedia {
     pub fn preload_node_refs(&self) -> Vec<&str> {
         self.preload_nodes.iter().map(|s| s.as_str()).collect()
     }
+
+    /// Comma-separated list of preload V4L2 device nodes.
+    pub fn format_preload_nodes(&self) -> String {
+        self.preload_nodes.join(", ")
+    }
+
+    /// Comma-separated list of V4L2 loopback device nodes.
+    pub fn format_v4l2_nodes(&self) -> String {
+        self.v4l2_nodes.join(", ")
+    }
 }
 
 /// Compiled-in defaults mirroring data/cards/*.json at port time.
@@ -42,18 +53,21 @@ fn builtin_media(model: &str) -> Option<CardMedia> {
             preload_nodes: vec!["/dev/video63".into()],
             preload_library: "libgc573-v4l2.so".into(),
             shm_name: "/gc573_v4l2_shm".into(),
+            engine_dir: "opengc573-userd".into(),
         },
         "gc570d" => CardMedia {
             v4l2_nodes: vec!["/dev/video10".into(), "/dev/video11".into()],
             preload_nodes: vec!["/dev/video60".into(), "/dev/video61".into()],
             preload_library: "libgc570d-v4l2.so".into(),
             shm_name: "/gc570d_v4l2_shm".into(),
+            engine_dir: "opengc570d-userd".into(),
         },
         "hwsuhd" => CardMedia {
             v4l2_nodes: vec!["/dev/video10".into()],
             preload_nodes: vec!["/dev/video64".into()],
             preload_library: "libhwsuhd-v4l2.so".into(),
             shm_name: "/hwsuhd_v4l2_shm".into(),
+            engine_dir: "openhws-userd".into(),
         },
         // gc553g2 (USB/UVC) has no VFIO/preload media nodes.
         "gc553g2" => CardMedia {
@@ -61,6 +75,7 @@ fn builtin_media(model: &str) -> Option<CardMedia> {
             preload_nodes: vec!["/dev/video65".into()],
             preload_library: String::new(),
             shm_name: String::new(),
+            engine_dir: String::new(),
         },
         _ => return None,
     };
@@ -158,9 +173,123 @@ fn card_media_in(model: &str, dirs: &[std::path::PathBuf]) -> Option<CardMedia> 
                 media.shm_name = v;
             }
         }
+        if let Some(v) = manifest_get_string(&content, "engine_dir") {
+            if !v.is_empty() {
+                media.engine_dir = v;
+            }
+        }
         break;
     }
     Some(media)
+}
+
+/// Deduplicated filename candidates for a card's preload library:
+/// manifest name (`libgc570d-v4l2.so`), Cargo cdylib name (`libgc570d_v4l2.so`),
+/// and `libeverlive_v4l2_<model>.so`.
+pub fn preload_library_candidates(model: &str, preload_library: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut push_unique = |cand: String| {
+        if !cand.is_empty() && !out.contains(&cand) {
+            out.push(cand);
+        }
+    };
+    if !preload_library.is_empty() {
+        push_unique(preload_library.to_string());
+        push_unique(preload_library.replace('-', "_"));
+    }
+    if !model.is_empty() {
+        push_unique(format!("libeverlive_v4l2_{}.so", model.replace('-', "_")));
+    }
+    out
+}
+
+/// Locate the first matching preload library in `search_dirs`.
+pub fn find_preload_library_in(
+    model: &str,
+    preload_library: &str,
+    search_dirs: &[std::path::PathBuf],
+) -> Option<std::path::PathBuf> {
+    let candidates = preload_library_candidates(model, preload_library);
+    if candidates.is_empty() {
+        return None;
+    }
+    for dir in search_dirs {
+        for cand in &candidates {
+            let p = dir.join(cand);
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+    None
+}
+
+fn preload_search_dirs(engine_dir: &str) -> Vec<std::path::PathBuf> {
+    let mut dirs = Vec::new();
+    let mut push_unique = |p: std::path::PathBuf| {
+        if !dirs.contains(&p) {
+            dirs.push(p);
+        }
+    };
+    if let Ok(env_dir) = std::env::var("EVERLIVE_HUB_ENGINE_DIR") {
+        if !env_dir.is_empty() {
+            push_unique(std::path::PathBuf::from(env_dir));
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(parent) = exe.parent() {
+            push_unique(parent.to_path_buf());
+        }
+    }
+    for origin in [std::env::current_exe().ok(), std::env::current_dir().ok()]
+        .into_iter()
+        .flatten()
+    {
+        let mut cur = if origin.is_file() {
+            origin.parent().map(|p| p.to_path_buf())
+        } else {
+            Some(origin)
+        };
+        for _ in 0..6 {
+            let Some(dir) = cur else {
+                break;
+            };
+            if !engine_dir.is_empty() {
+                push_unique(dir.join("tools").join(engine_dir));
+            }
+            push_unique(dir.join("rust").join("target").join("release"));
+            push_unique(dir.join("rust").join("target").join("debug"));
+            cur = dir.parent().map(|p| p.to_path_buf());
+        }
+    }
+    for sys in [
+        "/usr/local/lib/everlive",
+        "/usr/local/lib",
+        "/usr/lib/everlive",
+        "/usr/lib",
+        "/usr/lib64",
+    ] {
+        push_unique(std::path::PathBuf::from(sys));
+    }
+    if let Ok(home) = std::env::var("HOME") {
+        if !home.is_empty() {
+            push_unique(std::path::PathBuf::from(home).join(".local").join("lib"));
+        }
+    }
+    dirs
+}
+
+/// Locate the card-specific preload library across build-tree and system paths.
+pub fn find_preload_library(
+    model: &str,
+    preload_library: &str,
+    engine_dir: &str,
+) -> Option<std::path::PathBuf> {
+    if preload_library.is_empty() {
+        return None;
+    }
+    let dirs = preload_search_dirs(engine_dir);
+    find_preload_library_in(model, preload_library, &dirs)
 }
 
 /// `card_shm_env`: EVERLIVE_SHM + EVERLIVE_SHM_<SLUG> for the preload
@@ -239,5 +368,32 @@ mod tests {
         assert_eq!(m.preload_library, "libcustom.so");
         assert_eq!(m.shm_name, "/custom_shm");
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn preload_nodes_and_library_resolution() {
+        let gc570d = card_media("gc570d").expect("gc570d media");
+        assert_eq!(gc570d.format_preload_nodes(), "/dev/video60, /dev/video61");
+        let gc573 = card_media("gc573").expect("gc573 media");
+        assert_eq!(gc573.format_preload_nodes(), "/dev/video63");
+
+        let base =
+            std::env::temp_dir().join(format!("everlive-hub-preload-{}", std::process::id()));
+        std::fs::create_dir_all(&base).unwrap();
+
+        for cand in [
+            "libgc570d-v4l2.so",
+            "libgc570d_v4l2.so",
+            "libeverlive_v4l2_gc570d.so",
+        ] {
+            let dir = base.join(cand.trim_end_matches(".so"));
+            std::fs::create_dir_all(&dir).unwrap();
+            let file = dir.join(cand);
+            std::fs::write(&file, b"elf").unwrap();
+            let found =
+                find_preload_library_in("gc570d", "libgc570d-v4l2.so", std::slice::from_ref(&dir));
+            assert_eq!(found.as_deref(), Some(file.as_path()));
+        }
+        std::fs::remove_dir_all(&base).ok();
     }
 }

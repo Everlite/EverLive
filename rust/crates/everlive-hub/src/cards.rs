@@ -52,6 +52,12 @@ impl HubCard {
         self.has_cap(CAP_EDID_PASSTHROUGH) && !self.uses_edid_policy()
     }
 
+    pub fn supports_edid(&self) -> bool {
+        self.has_cap(CAP_EDID_PASSTHROUGH)
+            || self.uses_edid_policy()
+            || self.supports_edid_presets()
+    }
+
     pub fn refresh_vfio_bound(&mut self) {
         if !self.is_usb && !self.pci_bdf.is_empty() {
             self.is_vfio_bound = card::is_pci_vfio_bound(&self.pci_bdf, None);
@@ -185,6 +191,7 @@ mod tests {
         assert!(gc573.supports_framegen());
         assert!(!gc573.uses_edid_policy());
         assert!(gc573.supports_edid_presets());
+        assert!(gc573.supports_edid());
 
         let gc570d = make("gc570d", false);
         assert!(gc570d.supports_dual_input());
@@ -192,6 +199,7 @@ mod tests {
         assert!(gc570d.supports_framegen());
         assert!(gc570d.uses_edid_policy());
         assert!(!gc570d.supports_edid_presets());
+        assert!(gc570d.supports_edid());
 
         let gc553g2 = make("gc553g2", true);
         assert!(!gc553g2.supports_dual_input());
@@ -199,6 +207,7 @@ mod tests {
         assert!(!gc553g2.supports_framegen());
         assert!(!gc553g2.uses_edid_policy());
         assert!(gc553g2.supports_edid_presets());
+        assert!(gc553g2.supports_edid());
 
         let hwsuhd = make("hwsuhd", false);
         assert!(!hwsuhd.supports_dual_input());
@@ -206,6 +215,7 @@ mod tests {
         assert!(!hwsuhd.supports_framegen());
         assert!(!hwsuhd.uses_edid_policy());
         assert!(!hwsuhd.supports_edid_presets());
+        assert!(!hwsuhd.supports_edid());
     }
 
     #[test]

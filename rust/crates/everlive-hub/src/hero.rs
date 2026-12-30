@@ -196,14 +196,19 @@ pub fn paint_standby_hero(
             Color32::from_rgba_unmultiplied(74, 111, 165, 225),
         ),
     );
-    // Red diagonal slash corner-to-corner with dark under-stroke.
-    let slash = Stroke::new((5.0 * s).max(3.0), colors::HERO_SLASH);
-    let under = Stroke::new(
-        (7.0 * s).max(4.5),
-        Color32::from_rgba_unmultiplied(8, 11, 18, 215),
-    );
-    painter.line_segment([mon_rect.left_top(), mon_rect.right_bottom()], under);
-    painter.line_segment([mon_rect.left_top(), mon_rect.right_bottom()], slash);
+    // Red diagonal slash inset inside the monitor screen with rounded caps.
+    let slash_rect = mon_rect.shrink2(Vec2::new(mon_rect.width() * 0.14, mon_rect.height() * 0.16));
+    let p0 = slash_rect.left_top();
+    let p1 = slash_rect.right_bottom();
+    let under_w = (7.0 * s).max(4.5);
+    let slash_w = (5.0 * s).max(3.0);
+    let under_col = Color32::from_rgba_unmultiplied(8, 11, 18, 215);
+    painter.circle_filled(p0, under_w * 0.5, under_col);
+    painter.circle_filled(p1, under_w * 0.5, under_col);
+    painter.line_segment([p0, p1], Stroke::new(under_w, under_col));
+    painter.circle_filled(p0, slash_w * 0.5, colors::HERO_SLASH);
+    painter.circle_filled(p1, slash_w * 0.5, colors::HERO_SLASH);
+    painter.line_segment([p0, p1], Stroke::new(slash_w, colors::HERO_SLASH));
 
     // Headline title: mono bold max(14, 34s), color (226,232,240),
     // centered below the monitor.

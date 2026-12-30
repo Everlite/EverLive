@@ -42,6 +42,7 @@ pub struct Telemetry {
     pub audio_layout: String,
     pub audio_gain: f64,
     pub audio_muted: bool,
+    pub audio_underruns: i64,
     // v4l2{}
     pub v4l2_path: String,
     pub v4l2_configured: bool,
@@ -78,6 +79,8 @@ pub struct Telemetry {
     // host metrics (sampled in poller)
     pub cpu_pct: f64,
     pub gpu_pct: Option<u32>,
+    pub vram_used_bytes: Option<u64>,
+    pub vram_total_bytes: Option<u64>,
 }
 
 impl Telemetry {
@@ -111,7 +114,38 @@ impl Telemetry {
         (w as f64) * (h as f64) * 2.0 * self.fps / (1024.0 * 1024.0)
     }
 
+    /// Clear capture/signal metrics when the engine stops while preserving
+    /// host CPU/GPU/VRAM samples.
+    pub fn reset_capture_state(&mut self) {
+        self.ok = false;
+        self.streaming = false;
+        self.signal_locked = false;
+        self.fps = 0.0;
+        self.dropped = 0;
+        self.audio_underruns = 0;
+        self.latency_ms = 0.0;
+        self.rate_hz = 0.0;
+        self.width = 0;
+        self.height = 0;
+    }
+
+    /// Formatted VRAM usage (`"VRAM: X.X / Y.Y GB"`) when sysfs reports it.
+    pub fn vram_summary(&self) -> Option<String> {
+        let used = self.vram_used_bytes?;
+        let total = self.vram_total_bytes?;
+        if total == 0 {
+            return None;
+        }
+        const GIB: f64 = 1_073_741_824.0;
+        Some(format!(
+            "VRAM: {:.1} / {:.1} GB",
+            used as f64 / GIB,
+            total as f64 / GIB
+        ))
+    }
+
     /// Short summary line for the status bar.
+    #[allow(dead_code)]
     pub fn summary(&self) -> String {
         if !self.ok {
             return "no engine".to_string();
@@ -199,6 +233,7 @@ pub fn parse_status(raw: &str) -> Telemetry {
         t.audio_layout = s.get_string("layout").unwrap_or_default();
         t.audio_gain = s.get_double("gain").unwrap_or(1.0);
         t.audio_muted = s.get_bool("muted").unwrap_or(false);
+        t.audio_underruns = s.get_long("underruns").unwrap_or(0);
     }
     if let Some(v) = r.get_raw("v4l2") {
         let s = ipc::CallResult { raw: v };
@@ -245,6 +280,8 @@ struct HostSampler {
     prev_cpu: Option<(u64, u64)>,
     last_cpu_pct: f64,
     gpu_busy_path: Option<std::path::PathBuf>,
+    vram_used_path: Option<std::path::PathBuf>,
+    vram_total_path: Option<std::path::PathBuf>,
     gpu_probed: bool,
 }
 
@@ -286,12 +323,68 @@ impl HostSampler {
                     })
                     .collect();
                 candidates.sort();
-                self.gpu_busy_path = candidates.into_iter().next();
+                for busy in &candidates {
+                    if self.gpu_busy_path.is_none() {
+                        self.gpu_busy_path = Some(busy.clone());
+                    }
+                    if let Some(dev) = busy.parent() {
+                        let used = dev.join("mem_info_vram_used");
+                        let total = dev.join("mem_info_vram_total");
+                        if used.is_file() && total.is_file() {
+                            self.gpu_busy_path = Some(busy.clone());
+                            self.vram_used_path = Some(used);
+                            self.vram_total_path = Some(total);
+                            break;
+                        }
+                    }
+                }
+            }
+            if self.vram_total_path.is_none() {
+                if let Ok(entries) = std::fs::read_dir("/sys/class/drm") {
+                    let mut cards: Vec<std::path::PathBuf> = entries
+                        .flatten()
+                        .filter_map(|e| {
+                            let name = e.file_name();
+                            let s = name.to_str()?;
+                            if s.starts_with("card") && !s.contains('-') {
+                                Some(e.path().join("device"))
+                            } else {
+                                None
+                            }
+                        })
+                        .collect();
+                    cards.sort();
+                    for dev in cards {
+                        let used = dev.join("mem_info_vram_used");
+                        let total = dev.join("mem_info_vram_total");
+                        if used.is_file() && total.is_file() {
+                            self.vram_used_path = Some(used);
+                            self.vram_total_path = Some(total);
+                            break;
+                        }
+                    }
+                }
             }
         }
         let path = self.gpu_busy_path.as_ref()?;
         let raw = std::fs::read_to_string(path).ok()?;
         raw.trim().parse::<u32>().ok().map(|v| v.min(100))
+    }
+
+    fn sample_vram(&mut self) -> (Option<u64>, Option<u64>) {
+        let Some(used_p) = self.vram_used_path.as_ref() else {
+            return (None, None);
+        };
+        let Some(total_p) = self.vram_total_path.as_ref() else {
+            return (None, None);
+        };
+        let used = std::fs::read_to_string(used_p)
+            .ok()
+            .and_then(|s| s.trim().parse::<u64>().ok());
+        let total = std::fs::read_to_string(total_p)
+            .ok()
+            .and_then(|s| s.trim().parse::<u64>().ok());
+        (used, total)
     }
 }
 
@@ -341,16 +434,17 @@ pub fn spawn_poller(
                 });
             let cpu_pct = host.sample_cpu();
             let gpu_pct = host.sample_gpu();
+            let (vram_used, vram_total) = host.sample_vram();
             {
                 let mut guard = shared.lock().unwrap_or_else(|e| e.into_inner());
                 match next {
                     Some(r) => *guard = parse_status(&r.raw),
-                    None => {
-                        guard.ok = false;
-                    }
+                    None => guard.reset_capture_state(),
                 }
                 guard.cpu_pct = cpu_pct;
                 guard.gpu_pct = gpu_pct;
+                guard.vram_used_bytes = vram_used;
+                guard.vram_total_bytes = vram_total;
             }
             repaint();
             std::thread::sleep(Duration::from_millis(500));
@@ -464,5 +558,25 @@ mod tests {
     fn parse_proc_stat_cpu_line() {
         let sample = "cpu  1000 50 300 8000 200 0 50 0 0 0\ncpu0 500 ...\n";
         assert_eq!(parse_proc_stat_line(sample), Some((9600, 8200)));
+    }
+
+    #[test]
+    fn reset_capture_state_clears_fps_and_preserves_host_metrics() {
+        let mut t = parse_status(SAMPLE);
+        t.cpu_pct = 23.5;
+        t.gpu_pct = Some(41);
+        t.vram_used_bytes = Some(4 * 1_073_741_824);
+        t.vram_total_bytes = Some(16 * 1_073_741_824);
+        t.audio_underruns = 2;
+
+        t.reset_capture_state();
+        assert!(!t.ok);
+        assert!(!t.signal_locked);
+        assert_eq!(t.fps, 0.0);
+        assert_eq!(t.dropped, 0);
+        assert_eq!(t.audio_underruns, 0);
+        assert_eq!(t.cpu_pct, 23.5);
+        assert_eq!(t.gpu_pct, Some(41));
+        assert_eq!(t.vram_summary().as_deref(), Some("VRAM: 4.0 / 16.0 GB"));
     }
 }

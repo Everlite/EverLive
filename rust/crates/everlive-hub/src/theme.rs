@@ -56,7 +56,8 @@ pub const CONTROL_H: f32 = 36.0;
 // content needs more room than Qt's compact rows.
 pub const TELEMETRY_DECK_HEIGHT: f32 = 162.0;
 pub const RADIUS: f32 = 12.0;
-pub const SEGMENT_RADIUS: f32 = 6.0;
+pub const CONTROL_RADIUS: f32 = 6.0;
+pub const SEGMENT_RADIUS: f32 = CONTROL_RADIUS;
 
 /// Theme colors (ui_theme.py). egui works in sRGB bytes; these are the
 /// exact hex values of the PySide6 Hub palette.
@@ -69,6 +70,7 @@ pub mod colors {
     pub const SURFACE_SUNKEN: Color32 = Color32::from_rgb(0x16, 0x19, 0x27);
     pub const SURFACE_HOVER: Color32 = Color32::from_rgb(0x26, 0x2A, 0x3C);
     pub const BORDER: Color32 = Color32::from_rgb(0x2A, 0x2D, 0x3E);
+    pub const CONTROL_BORDER: Color32 = Color32::from_rgb(0x30, 0x3A, 0x4B);
     pub const BORDER_STRONG: Color32 = Color32::from_rgb(0x3A, 0x3E, 0x54);
     pub const GROUP_BORDER: Color32 = Color32::from_rgb(0x3F, 0x45, 0x5C);
     pub const LABEL: Color32 = Color32::from_rgb(0xAE, 0xB4, 0xC4);
@@ -109,6 +111,7 @@ pub mod colors {
     pub const INPUT_BG: Color32 = Color32::from_rgb(0x25, 0x33, 0x4A);
     #[allow(dead_code)] // token parity with ui_theme.py (OSD theme)
     pub const INPUT_HOVER: Color32 = Color32::from_rgb(0x2D, 0x3E, 0x5A);
+    #[allow(dead_code)] // token parity with ui_theme.py (OSD theme)
     pub const INPUT_BORDER: Color32 = Color32::from_rgb(0x33, 0x41, 0x55);
     pub const KBD_BG: Color32 = Color32::from_rgb(0x1E, 0x26, 0x34);
     pub const KNOB: Color32 = Color32::from_rgb(0xF8, 0xFA, 0xFC);
@@ -285,22 +288,30 @@ pub fn apply_theme(ctx: &egui::Context) {
     visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, colors::BORDER);
     visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, colors::TEXT);
     visuals.widgets.inactive.bg_fill = colors::SURFACE_RAISED;
-    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, colors::GROUP_BORDER);
+    visuals.widgets.inactive.weak_bg_fill = egui::Color32::TRANSPARENT;
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, colors::CONTROL_BORDER);
     visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, colors::TEXT);
+    visuals.widgets.inactive.rounding = Rounding::same(CONTROL_RADIUS);
     visuals.widgets.hovered.bg_fill = colors::SURFACE_HOVER;
+    visuals.widgets.hovered.weak_bg_fill = egui::Color32::from_rgb(0x2A, 0x35, 0x48);
     visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, colors::BORDER_STRONG);
     visuals.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, colors::TEXT);
+    visuals.widgets.hovered.rounding = Rounding::same(CONTROL_RADIUS);
     visuals.widgets.active.bg_fill = colors::BLUE;
+    visuals.widgets.active.weak_bg_fill = colors::BLUE;
     visuals.widgets.active.bg_stroke = Stroke::new(1.0_f32, colors::BLUE_HOVER);
     visuals.widgets.active.fg_stroke = Stroke::new(1.0_f32, colors::BLUE_TEXT);
+    visuals.widgets.active.rounding = Rounding::same(CONTROL_RADIUS);
     visuals.widgets.open.bg_fill = colors::SURFACE_RAISED;
     visuals.widgets.open.bg_stroke = Stroke::new(1.0_f32, colors::BLUE_HOVER);
+    visuals.widgets.open.rounding = Rounding::same(CONTROL_RADIUS);
     visuals.selection.bg_fill = colors::BLUE;
     visuals.selection.stroke = Stroke::new(1.0_f32, colors::BLUE_TEXT);
     visuals.hyperlink_color = colors::ACCENT_SOFT;
     visuals.warn_fg_color = colors::WARN;
     visuals.error_fg_color = colors::DANGER;
     visuals.window_rounding = Rounding::same(8.0);
+    visuals.window_stroke = Stroke::new(1.0_f32, colors::GROUP_BORDER);
     visuals.window_shadow = egui::Shadow {
         offset: vec2(0.0, 4.0),
         blur: 16.0,
