@@ -13,6 +13,7 @@ mod hero;
 mod ipc;
 mod onboarding;
 mod recorder;
+mod service;
 mod settings;
 mod telemetry;
 mod theme;

@@ -41,6 +41,22 @@ struct IntegrationRow {
     tone: &'static str,
 }
 
+enum ServiceResult {
+    Status(crate::service::ServiceStatus, crate::service::ServiceConfig),
+    Action {
+        ok: bool,
+        message: String,
+        status: crate::service::ServiceStatus,
+    },
+    Logs(Result<String, String>),
+    TakeoverStopped {
+        ok: bool,
+        message: String,
+        status: crate::service::ServiceStatus,
+        headless: bool,
+    },
+}
+
 pub struct HubApp {
     cards: Vec<HubCard>,
     selected: usize,
@@ -77,7 +93,15 @@ pub struct HubApp {
     fps_history: VecDeque<f32>,
     frame_nr: u64,
     integrations: Vec<IntegrationRow>,
-    service_status: String,
+    service_status: crate::service::ServiceStatus,
+    service_cfg: crate::service::ServiceConfig,
+    service_busy: bool,
+    service_action_label: String,
+    service_rx: Option<std::sync::mpsc::Receiver<ServiceResult>>,
+    show_service_logs: bool,
+    service_logs_text: String,
+    service_logs_loading: bool,
+    service_was_active_before_takeover: bool,
     autostart_done: bool,
     /// Control socket the hub-launched engine was started with
     /// (--ipc-socket). Authoritative while `engine` is Some; when no
@@ -156,6 +180,7 @@ impl HubApp {
             })
             .unwrap_or(0);
         let initial_vol = (settings.volume * 100.0).clamp(0.0, 150.0) as f32;
+        let service_cfg = crate::service::read_config();
         let mut app = HubApp {
             cards,
             selected,
@@ -188,7 +213,15 @@ impl HubApp {
             fps_history: VecDeque::new(),
             frame_nr: 0,
             integrations: Vec::new(),
-            service_status: String::new(),
+            service_status: crate::service::ServiceStatus::default(),
+            service_cfg,
+            service_busy: false,
+            service_action_label: String::new(),
+            service_rx: None,
+            show_service_logs: false,
+            service_logs_text: String::new(),
+            service_logs_loading: false,
+            service_was_active_before_takeover: false,
             autostart_done: false,
             active_socket: None,
             cinema: false,
@@ -630,6 +663,7 @@ impl HubApp {
         self.show_shortcuts
             || self.show_diagnostics
             || self.show_doctor
+            || self.show_service_logs
             || self.show_settings
             || self.show_about
     }
@@ -637,6 +671,9 @@ impl HubApp {
     fn close_top_modal(&mut self) -> bool {
         if self.show_doctor {
             self.show_doctor = false;
+            true
+        } else if self.show_service_logs {
+            self.show_service_logs = false;
             true
         } else if self.show_shortcuts {
             self.show_shortcuts = false;
@@ -719,7 +756,49 @@ impl HubApp {
 
     /// Launch the streamer for the selected card. `headless` selects the
     /// Studio / headless (OBS) mode like the Python `toggle_studio`.
+    /// If `everlive.service` is active on a PCIe card, stop it first off-thread
+    /// so VFIO/hardware is released cleanly before launching the embedded engine.
     fn launch_selected(&mut self, headless: bool) {
+        self.engine_error = None;
+        let Some(card) = self.selected_card().cloned() else {
+            self.engine_error = Some("No capture card selected".to_string());
+            return;
+        };
+        if self.engine.is_some() {
+            self.engine_error = Some("An engine is already running".to_string());
+            return;
+        }
+        if !card.is_usb && self.service_status.active {
+            if self.service_busy {
+                return;
+            }
+            self.service_was_active_before_takeover = true;
+            self.service_busy = true;
+            self.service_action_label = "Stopping…".to_string();
+            self.status_message =
+                "Stopping everlive.service to take over capture in the Hub…".to_string();
+            let (tx, rx) = std::sync::mpsc::channel();
+            self.service_rx = Some(rx);
+            std::thread::spawn(move || {
+                let res = crate::service::stop();
+                let status = crate::service::status();
+                let (ok, message) = match res {
+                    Ok(m) => (true, m),
+                    Err(e) => (false, e),
+                };
+                let _ = tx.send(ServiceResult::TakeoverStopped {
+                    ok,
+                    message,
+                    status,
+                    headless,
+                });
+            });
+            return;
+        }
+        self.launch_selected_now(headless);
+    }
+
+    fn launch_selected_now(&mut self, headless: bool) {
         let ppp = self.ppp;
         self.engine_error = None;
         let Some(card) = self.selected_card().cloned() else {
@@ -1236,24 +1315,56 @@ impl HubApp {
     }
 
     fn refresh_service_status(&mut self) {
-        let out = std::process::Command::new("systemctl")
-            .args(["--user", "is-enabled", "everlive.service"])
-            .stdin(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .output();
-        self.service_status = match out {
-            Ok(o) => {
-                let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
-                if s == "enabled" {
-                    "installed (enabled)".to_string()
-                } else if s.is_empty() {
-                    "not installed".to_string()
-                } else {
-                    format!("not installed ({})", s)
-                }
-            }
-            Err(_) => "unknown".to_string(),
-        };
+        if self.service_busy || self.service_rx.is_some() {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.service_rx = Some(rx);
+        std::thread::spawn(move || {
+            let st = crate::service::status();
+            let cfg = crate::service::read_config();
+            let _ = tx.send(ServiceResult::Status(st, cfg));
+        });
+    }
+
+    fn dispatch_service_action(
+        &mut self,
+        action_label: &str,
+        f: impl FnOnce() -> Result<String, String> + Send + 'static,
+    ) {
+        if self.service_busy {
+            return;
+        }
+        self.service_busy = true;
+        self.service_action_label = action_label.to_string();
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.service_rx = Some(rx);
+        std::thread::spawn(move || {
+            let res = f();
+            let status = crate::service::status();
+            let (ok, message) = match res {
+                Ok(m) => (true, m),
+                Err(e) => (false, e),
+            };
+            let _ = tx.send(ServiceResult::Action {
+                ok,
+                message,
+                status,
+            });
+        });
+    }
+
+    fn fetch_service_logs(&mut self) {
+        if self.service_logs_loading {
+            return;
+        }
+        self.service_logs_loading = true;
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.service_rx = Some(rx);
+        std::thread::spawn(move || {
+            let res = crate::service::read_logs(120);
+            let _ = tx.send(ServiceResult::Logs(res));
+        });
     }
 
     /// FrameGen readiness badge text (lbl_fg_ready).
@@ -4037,9 +4148,6 @@ impl HubApp {
 
     fn draw_tab_system(&mut self, ui: &mut egui::Ui, t: &Telemetry) {
         let running = t.ok || self.engine.is_some();
-        if self.frame_nr % 300 == 0 {
-            self.refresh_service_status();
-        }
 
         // HARDWARE RGB LED.
         widgets::section_card(
@@ -4164,39 +4272,231 @@ impl HubApp {
             },
         );
 
-        // BACKGROUND SERVICE.
-        widgets::section_card(
-            ui,
-            "BACKGROUND SERVICE",
-            colors::DOT_MINT,
-            |_| {},
-            |ui| {
-                ui.spacing_mut().item_spacing.y = 8.0;
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 8.0;
-                    let dot = if self.service_status.contains("enabled") {
-                        colors::MINT
-                    } else {
-                        colors::TEXT_DIM
+        // BACKGROUND SERVICE (hidden for USB/UVC cards).
+        let is_usb_card = self.selected_card().map(|c| c.is_usb).unwrap_or(false);
+        if !is_usb_card {
+            widgets::section_card(
+                ui,
+                "BACKGROUND SERVICE",
+                colors::DOT_MINT,
+                |_| {},
+                |ui| {
+                    ui.spacing_mut().item_spacing.y = 8.0;
+                    let st = self.service_status.clone();
+                    let dot = match st.tone() {
+                        "live" => colors::MINT,
+                        "idle" => colors::WARN,
+                        _ => colors::TEXT_DIM,
                     };
-                    widgets::status_dot(ui, dot);
-                    ui.label(
-                        RichText::new(format!("everlive.service: {}", self.service_status))
-                            .size(13.5)
-                            .family(egui::FontFamily::Name(
-                                crate::theme::FONT_SANS_SEMIBOLD.into(),
+                    let label_color = match st.tone() {
+                        "live" => colors::MINT,
+                        "idle" => colors::WARN,
+                        _ => colors::TEXT_DIM,
+                    };
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        widgets::status_dot(ui, dot);
+                        ui.label(
+                            RichText::new(st.label())
+                                .size(13.5)
+                                .family(egui::FontFamily::Name(
+                                    crate::theme::FONT_SANS_SEMIBOLD.into(),
+                                ))
+                                .color(label_color),
+                        );
+                    });
+                    if !st.detail.is_empty() {
+                        ui.add(egui::Label::new(crate::theme::hint_text(&st.detail)).wrap());
+                    }
+
+                    if !st.systemd_available {
+                        ui.add(
+                            egui::Label::new(crate::theme::hint_text(
+                                "systemctl --user is unavailable in this session.",
                             ))
-                            .color(colors::TEXT_DIM),
-                    );
-                });
-                ui.add(
-                egui::Label::new(crate::theme::hint_text(
-                    "Background service management is not yet ported to the Rust Hub; use the Python Hub or systemctl --user.",
-                ))
-                .wrap(),
+                            .wrap(),
+                        );
+                    } else if !st.installed {
+                        let btn_text = if self.service_busy {
+                            "Installing…"
+                        } else {
+                            "Install Background Service"
+                        };
+                        let resp = ui
+                            .add_enabled_ui(!self.service_busy, |ui| {
+                                widgets::styled_button_full_width(
+                                    ui,
+                                    btn_text,
+                                    ButtonRole::Primary,
+                                    crate::theme::CONTROL_H,
+                                )
+                            })
+                            .inner;
+                        if resp.clicked() {
+                            match crate::service::find_service_exec() {
+                                Some(exec) => {
+                                    self.dispatch_service_action("Installing…", move || {
+                                        crate::service::install(&exec)
+                                    });
+                                }
+                                None => {
+                                    self.status_message =
+                                        "everlive-service was not found; reinstall EverLive first."
+                                            .to_string();
+                                }
+                            }
+                        }
+                    } else {
+                        let (toggle_text, toggle_role) = if self.service_busy
+                            && !self.service_action_label.is_empty()
+                        {
+                            (
+                                self.service_action_label.as_str(),
+                                if st.active {
+                                    ButtonRole::LaunchStop
+                                } else {
+                                    ButtonRole::Primary
+                                },
+                            )
+                        } else if st.active {
+                            ("Stop Service", ButtonRole::LaunchStop)
+                        } else {
+                            ("Start Service", ButtonRole::Primary)
+                        };
+                        let toggle_resp = ui
+                            .add_enabled_ui(!self.service_busy, |ui| {
+                                widgets::styled_button_full_width(
+                                    ui,
+                                    toggle_text,
+                                    toggle_role,
+                                    crate::theme::CONTROL_H,
+                                )
+                            })
+                            .inner;
+                        if toggle_resp.clicked() {
+                            if st.active {
+                                self.dispatch_service_action("Stopping…", crate::service::stop);
+                            } else if self.engine.is_some() {
+                                self.status_message =
+                                    "Stop the local engine first — the background service needs exclusive access to the card."
+                                        .to_string();
+                            } else {
+                                self.dispatch_service_action("Starting…", crate::service::start);
+                            }
+                        }
+
+                        let mut autostart = st.enabled;
+                        if widgets::toggle_row(
+                            ui,
+                            "Start at Login",
+                            "Enable or disable the background capture service at user login.",
+                            &mut autostart,
+                            !self.service_busy,
+                        ) {
+                            let label = if autostart {
+                                "Enabling…"
+                            } else {
+                                "Disabling…"
+                            };
+                            self.dispatch_service_action(label, move || {
+                                crate::service::set_enabled(autostart)
+                            });
+                        }
+
+                        let mut v4l2 = self.service_cfg.v4l2_enabled;
+                        if widgets::toggle_row(
+                            ui,
+                            "Publish to /dev/video10",
+                            "Pass --v4l2 /dev/video10 to the background engine when available.",
+                            &mut v4l2,
+                            !self.service_busy,
+                        ) {
+                            self.service_cfg.v4l2_enabled = v4l2;
+                            let cfg = self.service_cfg.clone();
+                            let was_active = st.active;
+                            self.dispatch_service_action("Applying…", move || {
+                                crate::service::write_config(&cfg)?;
+                                if was_active {
+                                    crate::service::restart()?;
+                                    Ok("Service config updated and restarted.".to_string())
+                                } else {
+                                    Ok("Service config updated.".to_string())
+                                }
+                            });
+                        }
+
+                        let supports_audio_tap = self
+                            .selected_card()
+                            .map(|c| c.model_slug == crate::theme::MODEL_GC573)
+                            .unwrap_or(false);
+                        if supports_audio_tap {
+                            let mut tap = self.service_cfg.audio_tap;
+                            if widgets::toggle_row(
+                                ui,
+                                "Virtual Audio Track",
+                                "Publish clean HDMI audio to the PipeWire source for OBS.",
+                                &mut tap,
+                                !self.service_busy,
+                            ) {
+                                self.service_cfg.audio_tap = tap;
+                                let cfg = self.service_cfg.clone();
+                                let was_active = st.active;
+                                self.dispatch_service_action("Applying…", move || {
+                                    crate::service::write_config(&cfg)?;
+                                    if was_active {
+                                        crate::service::restart()?;
+                                        Ok("Service config updated and restarted.".to_string())
+                                    } else {
+                                        Ok("Service config updated.".to_string())
+                                    }
+                                });
+                            }
+                        }
+
+                        let col_w = ((ui.available_width() - 8.0) * 0.5).max(60.0);
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            if widgets::styled_button_exact(
+                                ui,
+                                "View Logs",
+                                ButtonRole::Ghost,
+                                col_w,
+                                crate::theme::CONTROL_H,
+                            )
+                            .clicked()
+                            {
+                                self.show_service_logs = true;
+                                self.fetch_service_logs();
+                            }
+
+                            let can_uninstall = !self.service_busy && st.user_owned;
+                            let mut uninstall_resp = ui
+                                .add_enabled_ui(can_uninstall, |ui| {
+                                    widgets::styled_button_exact(
+                                        ui,
+                                        "Uninstall",
+                                        ButtonRole::DangerGhost,
+                                        col_w,
+                                        crate::theme::CONTROL_H,
+                                    )
+                                })
+                                .inner;
+                            if !st.user_owned {
+                                uninstall_resp = uninstall_resp.on_disabled_hover_text(
+                                    "Package-owned unit — remove via your package manager",
+                                );
+                            }
+                            if uninstall_resp.clicked() {
+                                self.dispatch_service_action(
+                                    "Uninstalling…",
+                                    crate::service::uninstall,
+                                );
+                            }
+                        });
+                    }
+                },
             );
-            },
-        );
+        }
 
         // DIAGNOSTICS & HELP.
         widgets::section_card(
@@ -4405,6 +4705,7 @@ impl HubApp {
         self.draw_shortcuts_window(ctx);
         self.draw_checklist_window(ctx);
         self.draw_doctor_window(ctx);
+        self.draw_service_logs_window(ctx);
         self.draw_settings_window(ctx);
         self.draw_about_window(ctx);
 
@@ -4919,6 +5220,101 @@ impl HubApp {
         }
         if close {
             self.show_doctor = false;
+        }
+    }
+
+    fn draw_service_logs_window(&mut self, ctx: &egui::Context) {
+        if !self.show_service_logs {
+            return;
+        }
+        let mut close = false;
+        let resp = egui::Window::new("EverLive Background Service Logs")
+            .title_bar(false)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, Vec2::ZERO)
+            .order(egui::Order::Foreground)
+            .frame(Self::window_frame())
+            .fixed_size(Vec2::new(680.0, 0.0))
+            .show(ctx, |ui| {
+                ui.label(
+                    RichText::new("EverLive Background Service Logs")
+                        .size(16.0)
+                        .family(egui::FontFamily::Name(
+                            crate::theme::FONT_SANS_SEMIBOLD.into(),
+                        ))
+                        .color(colors::TEXT),
+                );
+                ui.add_space(6.0);
+                egui::ScrollArea::vertical()
+                    .max_height(380.0)
+                    .show(ui, |ui| {
+                        let text = if self.service_logs_loading && self.service_logs_text.is_empty()
+                        {
+                            "Loading journalctl --user -u everlive.service…".to_string()
+                        } else {
+                            self.service_logs_text.clone()
+                        };
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(text)
+                                    .size(11.5)
+                                    .family(egui::FontFamily::Monospace)
+                                    .color(colors::TEXT),
+                            )
+                            .wrap(),
+                        );
+                    });
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if widgets::styled_button(
+                            ui,
+                            "Close",
+                            ButtonRole::Default,
+                            crate::theme::CONTROL_H,
+                        )
+                        .clicked()
+                        {
+                            close = true;
+                        }
+                        if widgets::styled_button(
+                            ui,
+                            "Copy",
+                            ButtonRole::Ghost,
+                            crate::theme::CONTROL_H,
+                        )
+                        .clicked()
+                        {
+                            ui.ctx().copy_text(self.service_logs_text.clone());
+                            self.status_message =
+                                "Service logs copied to the clipboard".to_string();
+                        }
+                        let refresh_resp = ui
+                            .add_enabled_ui(!self.service_logs_loading, |ui| {
+                                widgets::styled_button(
+                                    ui,
+                                    if self.service_logs_loading {
+                                        "Refreshing…"
+                                    } else {
+                                        "Refresh"
+                                    },
+                                    ButtonRole::Ghost,
+                                    crate::theme::CONTROL_H,
+                                )
+                            })
+                            .inner;
+                        if refresh_resp.clicked() {
+                            self.fetch_service_logs();
+                        }
+                    });
+                });
+            });
+        if let Some(r) = resp {
+            Self::finish_modal_frame(ctx, r.response.rect);
+        }
+        if close {
+            self.show_service_logs = false;
         }
     }
 
@@ -5753,6 +6149,71 @@ impl eframe::App for HubApp {
             }
         }
 
+        if self.service_busy || self.service_rx.is_some() || self.service_logs_loading {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
+        let service_event = self.service_rx.as_ref().map(|rx| rx.try_recv());
+        if let Some(ev) = service_event {
+            match ev {
+                Ok(ServiceResult::Status(st, cfg)) => {
+                    self.service_rx = None;
+                    self.service_status = st;
+                    self.service_cfg = cfg;
+                }
+                Ok(ServiceResult::Action {
+                    ok,
+                    message,
+                    status,
+                }) => {
+                    self.service_rx = None;
+                    self.service_busy = false;
+                    self.service_action_label.clear();
+                    self.service_status = status;
+                    if !message.is_empty() {
+                        self.status_message = if ok {
+                            message
+                        } else {
+                            format!("Service error: {}", message)
+                        };
+                    }
+                }
+                Ok(ServiceResult::Logs(res)) => {
+                    self.service_rx = None;
+                    self.service_logs_loading = false;
+                    self.service_logs_text = match res {
+                        Ok(t) => t,
+                        Err(e) => format!("Failed to read service logs: {}", e),
+                    };
+                }
+                Ok(ServiceResult::TakeoverStopped {
+                    ok,
+                    message,
+                    status,
+                    headless,
+                }) => {
+                    self.service_rx = None;
+                    self.service_busy = false;
+                    self.service_action_label.clear();
+                    self.service_status = status;
+                    if ok || !self.service_status.active {
+                        self.launch_selected_now(headless);
+                    } else {
+                        self.engine_error = Some(format!(
+                            "Failed to stop everlive.service before takeover: {}",
+                            message
+                        ));
+                    }
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.service_rx = None;
+                    self.service_busy = false;
+                    self.service_action_label.clear();
+                    self.service_logs_loading = false;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
+        }
+
         if self.browse_dir_rx.is_some() {
             ctx.request_repaint_after(Duration::from_millis(100));
         }
@@ -5774,6 +6235,71 @@ impl eframe::App for HubApp {
                 }
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     self.browse_dir_rx = None;
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
+        }
+
+        if self.service_busy || self.service_rx.is_some() || self.service_logs_loading {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
+        let service_event = self.service_rx.as_ref().map(|rx| rx.try_recv());
+        if let Some(ev) = service_event {
+            match ev {
+                Ok(ServiceResult::Status(st, cfg)) => {
+                    self.service_rx = None;
+                    self.service_status = st;
+                    self.service_cfg = cfg;
+                }
+                Ok(ServiceResult::Action {
+                    ok,
+                    message,
+                    status,
+                }) => {
+                    self.service_rx = None;
+                    self.service_busy = false;
+                    self.service_action_label.clear();
+                    self.service_status = status;
+                    if !message.is_empty() {
+                        self.status_message = if ok {
+                            message
+                        } else {
+                            format!("Service error: {}", message)
+                        };
+                    }
+                }
+                Ok(ServiceResult::Logs(res)) => {
+                    self.service_rx = None;
+                    self.service_logs_loading = false;
+                    self.service_logs_text = match res {
+                        Ok(t) => t,
+                        Err(e) => format!("Failed to read service logs: {}", e),
+                    };
+                }
+                Ok(ServiceResult::TakeoverStopped {
+                    ok,
+                    message,
+                    status,
+                    headless,
+                }) => {
+                    self.service_rx = None;
+                    self.service_busy = false;
+                    self.service_action_label.clear();
+                    self.service_status = status;
+                    if ok || !self.service_status.active {
+                        self.launch_selected_now(headless);
+                    } else {
+                        self.engine_error = Some(format!(
+                            "Failed to stop everlive.service before takeover: {}",
+                            message
+                        ));
+                    }
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.service_rx = None;
+                    self.service_busy = false;
+                    self.service_action_label.clear();
+                    self.service_logs_loading = false;
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
             }

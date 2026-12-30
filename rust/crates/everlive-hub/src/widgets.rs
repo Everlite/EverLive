@@ -753,6 +753,7 @@ pub fn stacked_field(ui: &mut Ui, label: &str, control: impl FnOnce(&mut Ui)) {
 pub enum ButtonRole {
     Default,
     Ghost,
+    DangerGhost,
     Primary,
     #[allow(dead_code)]
     LaunchStart,
@@ -812,6 +813,14 @@ fn styled_button_sized(
             colors::BORDER_STRONG,
             14.0,
         ),
+        ButtonRole::DangerGhost => (
+            Color32::TRANSPARENT,
+            colors::DANGER_BG,
+            colors::DANGER,
+            colors::DANGER_BORDER,
+            colors::DANGER,
+            14.0,
+        ),
         ButtonRole::Primary => (
             colors::BLUE,
             colors::BLUE_HOVER,
@@ -837,6 +846,8 @@ fn styled_button_sized(
             12.0,
         ),
     };
+    let enabled = ui.is_enabled();
+    let fg = if enabled { fg } else { colors::TEXT_DIM };
     let galley = ui.painter().layout_no_wrap(
         text.to_string(),
         egui::FontId::new(
@@ -850,8 +861,9 @@ fn styled_button_sized(
     let response = response.on_hover_text(text);
     let painter = ui.painter();
     let radius = crate::theme::CONTROL_RADIUS;
+    let hovered = enabled && response.hovered();
     if role == ButtonRole::LaunchStart {
-        let (a, b) = if response.hovered() {
+        let (a, b) = if hovered {
             (colors::LAUNCH_GRAD_HOVER_A, colors::LAUNCH_GRAD_HOVER_B)
         } else {
             (colors::LAUNCH_GRAD_A, colors::LAUNCH_GRAD_B)
@@ -860,17 +872,23 @@ fn styled_button_sized(
         paint_horizontal_gradient(painter, fill_rect, egui::Rounding::same(fill_r), a, b);
         stroke_framed_rect(painter, rect, radius, border);
     } else {
-        let fill = if role == ButtonRole::Primary && response.is_pointer_button_down_on() {
-            colors::INPUT_BG
-        } else if response.hovered() {
-            hover_fill
+        let (fill, active_border) = if !enabled {
+            match role {
+                ButtonRole::Ghost | ButtonRole::DangerGhost => {
+                    (Color32::TRANSPARENT, colors::BORDER)
+                }
+                _ => (fill, colors::BORDER),
+            }
         } else {
-            fill
-        };
-        let active_border = if response.hovered() {
-            hover_border
-        } else {
-            border
+            let f = if role == ButtonRole::Primary && response.is_pointer_button_down_on() {
+                colors::INPUT_BG
+            } else if hovered {
+                hover_fill
+            } else {
+                fill
+            };
+            let b = if hovered { hover_border } else { border };
+            (f, b)
         };
         paint_framed_rect(painter, rect, radius, fill, active_border);
     }
