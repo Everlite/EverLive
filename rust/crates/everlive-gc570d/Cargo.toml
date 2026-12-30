@@ -9,3 +9,4 @@ rust-version.workspace = true
 [dependencies]
 libc = "0.2"
 everlive-core = { path = "../everlive-core" }
+everlive-osd = { path = "../everlive-osd" }

@@ -18,6 +18,8 @@ pub struct Telemetry {
     pub pid: i64,
     pub headless: bool,
     pub streaming: bool,
+    pub input: Option<i64>,
+    pub edid: String,
     // signal{}
     pub signal_locked: bool,
     pub width: i64,
@@ -162,6 +164,8 @@ pub fn parse_status(raw: &str) -> Telemetry {
     t.pid = r.get_long("pid").unwrap_or(0);
     t.headless = r.get_bool("headless").unwrap_or(false);
     t.streaming = r.get_bool("streaming").unwrap_or(false);
+    t.input = r.get_long("input");
+    t.edid = r.get_string("edid").unwrap_or_default();
     t.aspect = r.get_string("aspect").unwrap_or_default();
     t.scale = r.get_string("scale").unwrap_or_default();
     t.vsync = r.get_bool("vsync").unwrap_or(false);
@@ -393,6 +397,14 @@ mod tests {
         assert_eq!(t.led_g, 204);
         assert_eq!(t.led_b, 255);
         assert_eq!(t.age_ms, 12);
+    }
+
+    #[test]
+    fn parses_gc570d_input_and_edid_fields() {
+        let t = parse_status("{\"pid\":99,\"input\":2,\"edid\":\"copy\"}");
+        assert!(t.ok);
+        assert_eq!(t.input, Some(2));
+        assert_eq!(t.edid, "copy");
     }
 
     #[test]

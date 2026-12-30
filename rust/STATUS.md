@@ -1,7 +1,7 @@
 # EverLive Rust Port Status (`exp/rust`)
 
 **Baseline:** `exp/native-framegen` (`cf0c27d`) — includes the shared `everlive_framegen` core, Native Vulkan + RIFE v4.6 pipeline, and multi-card FrameGen support.  
-**Last Verified:** `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (**727/727 passing**), `cargo build --release`.
+**Last Verified:** `cargo fmt --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` (**754/754 passing**), `cargo build --release`.
 
 ---
 
@@ -34,6 +34,11 @@
 - Binaries: `hws_user_probe`, `hws_user_streamer`
 - CLI differentials verified against C; **not yet tested on a physical HWS UHD card**.
 
+### Phase 3B (Part 2) — GC570D Engine (`everlive-gc570d`) — **Code Complete, Needs Physical Hardware Test**
+- Modules: `regs`, `runtime`, `mmio` (`Bar0Mmio` + `MockMmio`), `dev`, `irq`, `i2c`, `hw`, `receiver` + `receiver_tables`, `splitter` (incl. `test_edid`), `dmamap`, `dma`, `config`, `video` (Channel 0 / HDMI IN 1 + Channel 1 / HDMI IN 2), `audio` (dual-channel 48 kHz stereo + `everlive_core::audio_tap`), `led`, `everlive` (SDL2/X11/Vulkan presentation, `everlive-osd`, `everlive_core::framegen`), `jsonrpc` (`IpcServer` control socket), `userspace` (CLI, VFIO/handoff, SHM framestore, V4L2 loopback, watchdog)
+- Binary: `opengc570d-userd`
+- Unit/mock-tested across all modules; **not yet tested on a physical GC570D card**.
+
 ### Phase 4 — Rust Hub GUI (`everlive-hub`) — **Live-Verified on GC573**
 - Native Rust GUI using `eframe`/`egui` (`rust/crates/everlive-hub/`):
   - `settings.rs` (compatible both ways with Python Hub's `~/.config/everlive/settings.json`, including `rec_*` enum keys)
@@ -53,22 +58,13 @@
 
 ## 2. In Progress / Paused at Clean Checkpoint
 
-### Phase 3B (Part 2) — GC570D Engine (`everlive-gc570d`) — **~70% Complete**
-Ported and unit/mock-tested:
-- `build.rs` (512-word HDR LUT), `regs`, `runtime`, `mmio` (`Bar0Mmio` + `MockMmio`), `dev`, `irq`, `i2c`, `hw`, `receiver` + `receiver_tables`, `splitter` (incl. `test_edid`), `dmamap`, `dma`, `config`, `video` (channel 1 `video_thread`, recovery, streaming lifecycle).
-
-**Remaining work for GC570D** *(ideal for contributors with GC570D hardware)*:
-1. **`video0_*` path (`video.rs`):** Channel 0 / HDMI IN 1 (4-slot SG ring, event ring, format table).
-2. **`audio.rs`:** Port of `gc570d-audio.c` (reusing `everlive_core::audio_tap` where applicable).
-3. **`userspace.rs` + binary entrypoint:** Port of `gc570d-userspace.c` / `main.c` (probe, IRQ thread, PipeWire publication).
-4. **`everlive.rs` + `jsonrpc.rs`:** Control socket server (`everlive.sock`), LED/ctl/config, and shared `everlive_core::framegen` integration (`exp/native-framegen`).
-5. **Hardware testing on physical GC570D** (see Section 4).
+*(All planned engine crates are now code-complete pending hardware testing on HWS UHD and GC570D.)*
 
 ---
 
 ## 3. Next Up (Active Roadmap)
 
-1. **Finish GC570D Engine** (Section 2 above — ~4 slices left, ideal for contributors with GC570D hardware).
+1. **Hardware Testing on Physical GC570D & HWS UHD** (see Section 4).
 2. **Hub Extras:** `doctor`-based permission classifier, `pw-link` helper, and multi-window mode in `everlive-hub`.
 3. **Library / Packaging Mapping:** Cargo outputs `lib*_v4l2.so` (underscores) while existing scripts expect `lib*-v4l2.so` (hyphens); wire into `Makefile` / `packaging/install-manifest.sh` / Arch `PKGBUILD`.
 4. **VFIO Handoff GID Parity:** Restore `/dev/vfio/<group>` group/gid permission check in `everlive_userd`'s `HandoffHolder` (currently same-UID auth only).
@@ -92,8 +88,8 @@ Ported and unit/mock-tested:
 - [ ] `rust/target/release/hws_user_streamer` (window + OSD card clicks + popups + hotkeys)
 - [ ] `rust/target/release/hws_user_streamer --parent-winid <XID>` (Hub embedding)
 
-### GC570D (Once Remaining 4 Slices Land — Needs Contributor with GC570D Hardware)
-- [ ] Dual-channel capture (HDMI IN 1 + HDMI IN 2), splitter EDID, audio, `everlive.sock` IPC, Native FrameGen
+### GC570D (Code Complete — Needs Contributor with GC570D Hardware)
+- [ ] `rust/target/release/opengc570d-userd` (dual-channel capture HDMI IN 1 + HDMI IN 2, splitter EDID, stereo audio + PipeWire tap, `everlive-gc570d.sock` IPC, SDL2/X11 embedding, Native/LSFG FrameGen)
 
 ---
 

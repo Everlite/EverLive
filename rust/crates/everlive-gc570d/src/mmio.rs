@@ -44,66 +44,39 @@ pub trait Mmio: Send + Sync {
 /// after all threads that hold a reference to the device have been joined
 /// (mirrors the C teardown order).
 pub struct Bar0Mmio {
-    ptr: *mut u8,
-    len: usize,
+    bar0: everlive_core::Bar0,
 }
 
-// SAFETY: see the struct docs — the mapping outlives all users and is
-// accessed through volatile reads/writes only.
-unsafe impl Send for Bar0Mmio {}
-// SAFETY: same; concurrent MMIO access is exactly what the hardware
-// expects (the C driver accesses BAR0 from several threads).
-unsafe impl Sync for Bar0Mmio {}
-
 impl Bar0Mmio {
+    /// Wrap a validated `everlive_core::Bar0` mapping.
+    pub fn from_bar0(bar0: everlive_core::Bar0) -> Self {
+        Bar0Mmio { bar0 }
+    }
+
     /// Wrap an existing BAR0 mapping.
     ///
     /// # Safety
-    /// `ptr` must be valid for `len` bytes for the lifetime of the value
-    /// (see the struct docs).
+    /// `ptr` must be non-null and valid for `len` (> 0) bytes for the
+    /// lifetime of the value (see the struct docs).
     pub unsafe fn new(ptr: *mut u8, len: usize) -> Self {
-        Bar0Mmio { ptr, len }
+        // SAFETY: caller upholds the `Bar0::from_raw` contract.
+        let bar0 = unsafe { everlive_core::Bar0::from_raw(ptr, len) }
+            .expect("Bar0Mmio requires non-null, non-empty BAR0");
+        Bar0Mmio { bar0 }
     }
 }
 
 impl Mmio for Bar0Mmio {
     fn readl(&self, offset: u32) -> u32 {
-        debug_assert!(
-            (offset as usize) + 4 <= self.len,
-            "readl out of BAR0 bounds: offset=0x{:x} len=0x{:x}",
-            offset,
-            self.len
-        );
-        // SAFETY: bounds checked above (and guaranteed by the constructor
-        // contract in release builds, matching C's unchecked access); the
-        // mapping is valid per the struct invariants. Volatile read plus
-        // acquire fence matches everlive_compat.h `readl`.
-        unsafe {
-            let p = self.ptr.add(offset as usize) as *const u32;
-            let val = std::ptr::read_volatile(p);
-            std::sync::atomic::fence(Ordering::Acquire);
-            u32::from_le(val)
-        }
+        self.bar0.readl(offset as usize)
     }
 
     fn writel(&self, offset: u32, val: u32) {
-        debug_assert!(
-            (offset as usize) + 4 <= self.len,
-            "writel out of BAR0 bounds: offset=0x{:x} len=0x{:x}",
-            offset,
-            self.len
-        );
-        // SAFETY: same argument as readl; release fence before the
-        // volatile write matches everlive_compat.h `writel`.
-        unsafe {
-            std::sync::atomic::fence(Ordering::Release);
-            let p = self.ptr.add(offset as usize) as *mut u32;
-            std::ptr::write_volatile(p, val.to_le());
-        }
+        self.bar0.writel(offset as usize, val);
     }
 
     fn len(&self) -> usize {
-        self.len
+        self.bar0.len()
     }
 }
 

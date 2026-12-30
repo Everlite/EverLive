@@ -35,7 +35,7 @@ pub const GC570D_IT68051_EDID: [u8; 256] = [
 
 use crate::dev::Gc570dDev;
 use crate::i2c::{i2c_read8, i2c_write8};
-use crate::regs::{I2cBus, GC570D_I2C_RECEIVER_ADDR8, GC570D_RECEIVER_BUSES};
+use crate::regs::{I2cBus, GC570D_AUDIO_RATE_HZ, GC570D_I2C_RECEIVER_ADDR8, GC570D_RECEIVER_BUSES};
 use std::sync::atomic::Ordering;
 
 /// C `gc570d_receiver_read8`: read one receiver register (slave 0x90).
@@ -1608,6 +1608,330 @@ pub fn it68051_video_output_on(dev: &Gc570dDev) -> i32 {
     }
 
     // out_restore_page:
+    let restore_ret = it68051_select_page(dev, 0);
+    if ret == 0 {
+        ret = restore_ret;
+    }
+    ret
+}
+
+/// C `gc570d_it68051_audio_rate` (gc570d-splitter.c:7634).
+pub fn it68051_audio_rate(b5: u8, b6: u8) -> u32 {
+    let code = (b5 & 0x0f) | ((b6 >> 2) & 0x30);
+    match code {
+        0x03 => 32000,
+        0x00 => 44100,
+        0x02 => 48000,
+        0x08 => 88200,
+        0x0a => 96000,
+        0x0c => 176400,
+        0x0e => 192000,
+        _ => 0,
+    }
+}
+
+/// C `gc570d_it68051_audio_channels` (gc570d-splitter.c:7659).
+pub fn it68051_audio_channels(b1: u8) -> u32 {
+    let mask = b1 & 0x3f;
+    if mask == 0 {
+        2
+    } else {
+        2 * (8 - mask.leading_zeros())
+    }
+}
+
+/// C `gc570d_it68051_audio_output_set` (gc570d-splitter.c:7752).
+pub fn it68051_audio_output_set(dev: &Gc570dDev, enable: bool) -> i32 {
+    let bus = &GC570D_RECEIVER_BUSES[0];
+    let mut prev_b0: u8 = 0;
+    let mut prev_b1: u8 = 0;
+    let mut prev_b5: u8 = 0;
+    let mut prev_b6: u8 = 0;
+    let mut prev_ready = false;
+    let mut saw_ready = false;
+    let mut reg19: u8 = 0;
+    let mut reg10: u8 = 0;
+    let mut regb0: u8 = 0;
+    let mut regb1: u8 = 0;
+    let mut regb5: u8 = 0;
+    let mut regb6: u8 = 0;
+    let mut reg8a: u8 = 0;
+    let mut old_c7: u8 = 0;
+    let mut last_irq: u32 = 0;
+    let mut last_status: u32 = 0;
+    let mut channels: u32;
+    let mut rate: u32;
+
+    let mut ret = it68051_select_page(dev, 1);
+    if ret != 0 {
+        let _ = it68051_select_page(dev, 0);
+        return ret;
+    }
+    ret = receiver_read8(
+        dev,
+        bus,
+        0xc7,
+        Some(&mut old_c7),
+        Some(&mut last_irq),
+        Some(&mut last_status),
+    );
+    if ret != 0 {
+        let _ = it68051_select_page(dev, 0);
+        return ret;
+    }
+    if !enable {
+        ret = receiver_write8(dev, bus, 0xc7, 0x7f);
+        let restore_ret = it68051_select_page(dev, 0);
+        return if ret == 0 { restore_ret } else { ret };
+    }
+
+    ret = it68051_select_page(dev, 0);
+    if ret != 0 {
+        let _ = it68051_select_page(dev, 0);
+        return ret;
+    }
+
+    macro_rules! audio_read {
+        ($l:lifetime, $reg:expr, $val:ident) => {
+            ret = receiver_read8(
+                dev,
+                bus,
+                $reg,
+                Some(&mut $val),
+                Some(&mut last_irq),
+                Some(&mut last_status),
+            );
+            if ret != 0 {
+                break $l;
+            }
+        };
+    }
+
+    let mut restore_output = true;
+    'out: {
+        audio_read!('out, 0x19, reg19);
+        audio_read!('out, 0x10, reg10);
+        audio_read!('out, 0xb1, regb1);
+        if reg19 & 0x80 == 0 {
+            dev_dbg(
+                dev.dev_name(),
+                &format!(
+                    "IT68051 audio SCDT not present: reg19={:02x} regb1={:02x}",
+                    reg19, regb1
+                ),
+            );
+            ret = -libc::ENODATA;
+            break 'out;
+        }
+
+        if reg10 & 0x80 != 0 {
+            ret = receiver_write8(dev, bus, 0x10, 0x80);
+            if ret != 0 {
+                break 'out;
+            }
+        }
+        for _ in 0..15 {
+            audio_read!('out, 0x19, reg19);
+            audio_read!('out, 0xb0, regb0);
+            audio_read!('out, 0xb1, regb1);
+            audio_read!('out, 0xb5, regb5);
+            audio_read!('out, 0xb6, regb6);
+            if reg19 & 0x80 == 0 {
+                break;
+            }
+            channels = it68051_audio_channels(regb1);
+            rate = it68051_audio_rate(regb5, regb6);
+            if regb1 & 0x80 != 0 {
+                saw_ready = true;
+                if (regb0 & 0xf0) == 0
+                    && (2..=8).contains(&channels)
+                    && rate == GC570D_AUDIO_RATE_HZ
+                {
+                    break;
+                }
+                if prev_ready
+                    && regb0 == prev_b0
+                    && regb1 == prev_b1
+                    && regb5 == prev_b5
+                    && regb6 == prev_b6
+                {
+                    break;
+                }
+                prev_ready = true;
+                prev_b0 = regb0;
+                prev_b1 = regb1;
+                prev_b5 = regb5;
+                prev_b6 = regb6;
+            } else {
+                prev_ready = false;
+            }
+            msleep(20);
+        }
+        if ret != 0 {
+            break 'out;
+        }
+        if reg19 & 0x80 == 0 {
+            dev_dbg(
+                dev.dev_name(),
+                &format!(
+                    "IT68051 audio SCDT not present: reg19={:02x} regb1={:02x}",
+                    reg19, regb1
+                ),
+            );
+            ret = -libc::ENODATA;
+            break 'out;
+        }
+        channels = it68051_audio_channels(regb1);
+        rate = it68051_audio_rate(regb5, regb6);
+        if saw_ready && (regb1 & 0x80 != 0) {
+            if regb0 & 0xf0 != 0 {
+                crate::dev::dev_warn_ratelimited(
+                    dev.dev_name(),
+                    &format!(
+                        "IT68051 non-LPCM audio stream rejected: regb0={:02x} regb1={:02x}",
+                        regb0, regb1
+                    ),
+                );
+                ret = -libc::EOPNOTSUPP;
+                break 'out;
+            }
+            if !(2..=8).contains(&channels) || rate != GC570D_AUDIO_RATE_HZ {
+                crate::dev::dev_warn_ratelimited(
+                    dev.dev_name(),
+                    &format!(
+                        "IT68051 unsupported LPCM audio format: channels={} rate={} (regb1={:02x} regb5={:02x} regb6={:02x})",
+                        channels, rate, regb1, regb5, regb6
+                    ),
+                );
+                ret = -libc::ERANGE;
+                break 'out;
+            }
+        }
+
+        // RequestAudio: disable forced audio and mute the receiver pins.
+        ret = receiver_update8(dev, bus, 0x81, 0x40, 0x00);
+        if ret != 0 {
+            break 'out;
+        }
+        ret = it68051_select_page(dev, 1);
+        if ret != 0 {
+            break 'out;
+        }
+        ret = receiver_write8(dev, bus, 0xc7, 0x7f);
+        if ret != 0 {
+            break 'out;
+        }
+
+        // WaitForReady: exact page-0 0x8c[4] pulse, 80-ms wait, and optional 20-ms W1C clear.
+        ret = it68051_select_page(dev, 0);
+        if ret != 0 {
+            break 'out;
+        }
+        if (reg10 & 0x80 != 0) || (regb1 & 0x80 == 0) {
+            ret = receiver_update8(dev, bus, 0x22, 0x02, 0x02);
+            if ret == 0 {
+                ret = receiver_update8(dev, bus, 0x22, 0x02, 0x00);
+            }
+            if ret == 0 && (reg10 & 0x80 != 0) {
+                ret = receiver_write8(dev, bus, 0x10, 0x80);
+            }
+            if ret != 0 {
+                break 'out;
+            }
+        }
+        ret = receiver_update8(dev, bus, 0x8c, 0x10, 0x10);
+        if ret == 0 {
+            ret = receiver_update8(dev, bus, 0x8c, 0x10, 0x00);
+        }
+        if ret != 0 {
+            break 'out;
+        }
+        msleep(80);
+        audio_read!('out, 0x10, reg10);
+        if reg10 & 0x80 != 0 {
+            ret = receiver_write8(dev, bus, 0x10, 0x80);
+            if ret != 0 {
+                break 'out;
+            }
+            msleep(20);
+        }
+        audio_read!('out, 0x19, reg19);
+        audio_read!('out, 0xb1, regb1);
+        if (reg19 & 0x80 == 0) || (regb1 & 0x80 == 0) {
+            dev_dbg(
+                dev.dev_name(),
+                &format!(
+                    "IT68051 audio not ready after reset: reg19={:02x} regb1={:02x}",
+                    reg19, regb1
+                ),
+            );
+            ret = -libc::ENODATA;
+            break 'out;
+        }
+        audio_read!('out, 0xb0, regb0);
+        audio_read!('out, 0xb5, regb5);
+        audio_read!('out, 0xb6, regb6);
+        channels = it68051_audio_channels(regb1);
+        rate = it68051_audio_rate(regb5, regb6);
+        if regb0 & 0xf0 != 0 {
+            crate::dev::dev_warn_ratelimited(
+                dev.dev_name(),
+                &format!(
+                    "IT68051 non-LPCM audio stream rejected: regb0={:02x} regb1={:02x}",
+                    regb0, regb1
+                ),
+            );
+            ret = -libc::EOPNOTSUPP;
+            break 'out;
+        }
+        if !(2..=8).contains(&channels) || rate != GC570D_AUDIO_RATE_HZ {
+            crate::dev::dev_warn_ratelimited(
+                dev.dev_name(),
+                &format!(
+                    "IT68051 unsupported LPCM audio format: channels={} rate={} (regb1={:02x} regb5={:02x} regb6={:02x})",
+                    channels, rate, regb1, regb5, regb6
+                ),
+            );
+            ret = -libc::ERANGE;
+            break 'out;
+        }
+
+        // AudioOn: the official driver reset pulse and four reg8a rewrites.
+        ret = receiver_update8(dev, bus, 0x22, 0x02, 0x02);
+        if ret == 0 {
+            ret = receiver_update8(dev, bus, 0x22, 0x02, 0x00);
+        }
+        if ret != 0 {
+            break 'out;
+        }
+        audio_read!('out, 0x8a, reg8a);
+        for _ in 0..4 {
+            ret = receiver_write8(dev, bus, 0x8a, reg8a);
+            if ret != 0 {
+                break 'out;
+            }
+        }
+        ret = it68051_select_page(dev, 1);
+        if ret == 0 {
+            ret = receiver_write8(dev, bus, 0xc7, 0x00);
+        }
+        if ret == 0 {
+            dev.audio0_channels.store(channels as u8, Ordering::SeqCst);
+            dev.audio0_rate.store(rate as u16, Ordering::SeqCst);
+            dev_info(
+                dev.dev_name(),
+                &format!(
+                    "IT68051 LPCM output enabled: channels={} rate={} p1_c7=00",
+                    channels, rate
+                ),
+            );
+            restore_output = false;
+        }
+    }
+
+    if restore_output && it68051_select_page(dev, 1) == 0 {
+        let _ = receiver_write8(dev, bus, 0xc7, old_c7);
+    }
     let restore_ret = it68051_select_page(dev, 0);
     if ret == 0 {
         ret = restore_ret;

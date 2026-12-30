@@ -20,21 +20,32 @@
 //! - `hw`: gc570d-hw.c (control IRQs, Xilinx access, HDR LUT, diagnostics)
 //! - `splitter`: the EDID bridge/validate/merge slice (with the ported
 //!   `tests/test_edid.c` suite)
-//! - `receiver`: the IT68051 EDID table
+//! - `receiver`: the IT68051 EDID table and receiver setup
+//! - `video`: Channel 0 (`video0_*`) and Channel 1 (`video_*`) streaming
+//! - `audio`: dual-channel stereo PCM capture, recovery, and PipeWire tap
+//! - `led`: enclosure RGB LED controller (`gc570d-led.c`)
+//! - `everlive`: SDL2/X11/Vulkan presentation, OSD, and `everlive_core::framegen`
+//! - `jsonrpc`: JSON-RPC 2.0 Unix domain socket control plane
+//! - `userspace`: CLI, VFIO/handoff probe, SHM framestore, loopback, lifecycle
 //!
-//! Further modules land incrementally.
+//! All GC570D engine modules are ported.
 
+pub mod audio;
 pub mod config;
 pub mod dev;
 pub mod dma;
 pub mod dmamap;
+pub mod everlive;
 pub mod hw;
 pub mod i2c;
 pub mod irq;
+pub mod jsonrpc;
+pub mod led;
 pub mod mmio;
 pub mod receiver;
 pub mod receiver_tables;
 pub mod regs;
 pub mod runtime;
 pub mod splitter;
+pub mod userspace;
 pub mod video;

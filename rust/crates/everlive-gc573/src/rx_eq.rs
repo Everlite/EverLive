@@ -292,8 +292,8 @@ fn ced_latch(bar0: Bar0, p: &PortCtx, out: &mut RxCed) -> Result<(), i32> {
     // 0xe9[6:5] selects the channel whose count shows in 0xea/0xeb.
     const SELECT: [u8; TMDS_CHANNELS] = [0x00, 0x20, 0x40];
 
-    for ch in 0..TMDS_CHANNELS {
-        wr(bar0, p, BANK3, 0xe9, SELECT[ch])?;
+    for (ch, &sel) in SELECT.iter().enumerate() {
+        wr(bar0, p, BANK3, 0xe9, sel)?;
         let lo = rd(bar0, p, BANK3, 0xea)?;
         let hi = rd(bar0, p, BANK3, 0xeb)?;
         out.valid[ch] = (hi & 0x80) != 0;

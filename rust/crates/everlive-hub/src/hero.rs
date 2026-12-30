@@ -30,31 +30,51 @@ pub fn paint_standby_hero(
     // Background fill QColor(8, 11, 18).
     painter.rect_filled(rect, 0.0, colors::HERO_BG);
 
-    // Radial steel-blue glow centered (cx, 0.48h), radius 0.52*max(w,h):
-    // BLUE_HOVER alpha 26 -> (14,24,38,12) at 0.55 -> (4,6,10,140) at 1.0.
-    // egui has no radial gradients; approximate with concentric rings.
+    // Smooth single-draw radial steel-blue glow centered at (cx, 0.48h),
+    // radius 0.52*max(w,h), interpolated in a single egui::Mesh triangle fan
+    // so there are zero alpha-compounded rings or banding.
     let cx = rect.center().x;
     let cy = rect.min.y + 0.48 * h;
     let radius = 0.52 * w.max(h);
-    let rings = 48;
-    for i in (0..rings).rev() {
-        let t = i as f32 / rings as f32;
-        let r = radius * t;
-        let (col, a) = if t < 0.55 {
-            (
-                colors::BLUE_HOVER,
-                (26.0 * (1.0 - t / 0.55) + 12.0 * (t / 0.55)) as u8,
-            )
-        } else {
-            let u = (t - 0.55) / 0.45;
-            (
-                Color32::from_rgb(14, 24, 38),
-                (12.0 * (1.0 - u) + 140.0 * u) as u8,
-            )
-        };
-        let c = Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), a);
-        painter.circle_filled(Pos2::new(cx, cy), r, c);
+    let glow_center = Color32::from_rgb(14, 20, 31);
+    let glow_mid = Color32::from_rgb(10, 14, 22);
+    let glow_edge = colors::HERO_BG;
+    let segments = 64usize;
+    let mut mesh = egui::Mesh::default();
+    mesh.vertices.push(egui::epaint::Vertex {
+        pos: Pos2::new(cx, cy),
+        uv: egui::epaint::WHITE_UV,
+        color: glow_center,
+    });
+    for i in 0..=segments {
+        let angle = (i as f32 / segments as f32) * std::f32::consts::TAU;
+        let (sin_a, cos_a) = angle.sin_cos();
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos: Pos2::new(cx + radius * 0.55 * cos_a, cy + radius * 0.55 * sin_a),
+            uv: egui::epaint::WHITE_UV,
+            color: glow_mid,
+        });
     }
+    for i in 0..=segments {
+        let angle = (i as f32 / segments as f32) * std::f32::consts::TAU;
+        let (sin_a, cos_a) = angle.sin_cos();
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos: Pos2::new(cx + radius * cos_a, cy + radius * sin_a),
+            uv: egui::epaint::WHITE_UV,
+            color: glow_edge,
+        });
+    }
+    let mid_start = 1u32;
+    let outer_start = (1 + segments + 1) as u32;
+    for i in 0..segments as u32 {
+        mesh.indices
+            .extend_from_slice(&[0, mid_start + i, mid_start + i + 1]);
+        mesh.indices
+            .extend_from_slice(&[mid_start + i, outer_start + i, outer_start + i + 1]);
+        mesh.indices
+            .extend_from_slice(&[mid_start + i, outer_start + i + 1, mid_start + i + 1]);
+    }
+    painter.with_clip_rect(rect).add(egui::Shape::mesh(mesh));
 
     // Subtle grid: step = max(24, 80*h/1080), alpha 19 every 3rd line
     // else 9, color (148,163,184).
@@ -142,7 +162,7 @@ pub fn paint_standby_hero(
     painter.rect_filled(
         mon_rect,
         radius,
-        Color32::from_rgba_unmultiplied(10, 17, 28, 155),
+        Color32::from_rgba_unmultiplied(8, 11, 18, 225),
     );
     painter.rect_stroke(
         mon_rect,
@@ -180,7 +200,7 @@ pub fn paint_standby_hero(
     let slash = Stroke::new((5.0 * s).max(3.0), colors::HERO_SLASH);
     let under = Stroke::new(
         (7.0 * s).max(4.5),
-        Color32::from_rgba_unmultiplied(8, 11, 18, 185),
+        Color32::from_rgba_unmultiplied(8, 11, 18, 215),
     );
     painter.line_segment([mon_rect.left_top(), mon_rect.right_bottom()], under);
     painter.line_segment([mon_rect.left_top(), mon_rect.right_bottom()], slash);

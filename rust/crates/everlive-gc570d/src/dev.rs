@@ -17,7 +17,8 @@
 //! owned by the main thread.
 
 use std::sync::atomic::{
-    AtomicBool, AtomicI32, AtomicI64, AtomicU32, AtomicU64, AtomicU8, AtomicUsize, Ordering,
+    AtomicBool, AtomicI32, AtomicI64, AtomicU16, AtomicU32, AtomicU64, AtomicU8, AtomicUsize,
+    Ordering,
 };
 
 /// C `GC570D_HOTPLUG_PRESERVE` (gc570d.h:78).
@@ -112,6 +113,20 @@ pub fn dev_dbg(dev_name: Option<&str>, msg: &str) {
     }
 }
 
+/// C `dev_dbg_ratelimited`: logs at most once per 5 s window when debug is on.
+pub fn dev_dbg_ratelimited(dev_name: Option<&str>, msg: &str) {
+    if !debug_on() {
+        return;
+    }
+    static NEXT_NS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let now = crate::runtime::ktime_get_ns();
+    let next = NEXT_NS.load(Ordering::SeqCst);
+    if now >= next {
+        NEXT_NS.store(now + 5_000_000_000, Ordering::SeqCst);
+        log_msg("DBG ", dev_name, msg);
+    }
+}
+
 /// C `dev_err_probe`: log an error and return the errno unchanged.
 pub fn dev_err_probe(dev_name: Option<&str>, err: i32, msg: &str) -> i32 {
     log_msg("ERR ", dev_name, msg);
@@ -157,6 +172,18 @@ pub struct Video0EventRing {
     pub head: u8,
     pub tail: u8,
     pub overflow: bool,
+}
+
+/// Userspace audio ring per HDMI input (C `g_astreams[port]` in
+/// `gc570d-userspace.c:1004, 2195-2222`).
+#[derive(Default)]
+pub struct AudioStreamRing {
+    pub ring: Vec<u8>,
+    pub head: usize,
+    pub tail: usize,
+    pub fill: usize,
+    pub periods_published: u64,
+    pub prebuffering: bool,
 }
 
 /* ------------------------------------------------------------------ */
@@ -262,6 +289,40 @@ pub struct LatestFrame {
     pub height: u32,
     pub seq: u64,
     pub ts_ns: u64,
+}
+
+/// Software/hardware state for the GC570D enclosure RGB LEDs (`gc570d-led.c`).
+#[derive(Clone, Debug)]
+pub struct LedState {
+    pub active: bool,
+    pub initialized: bool,
+    pub removing: bool,
+    pub breathing: bool,
+    pub colorful: bool,
+    pub rgb: [u8; 3],
+    pub intensity: [u8; 3],
+    pub brightness: u8,
+    pub step: u8,
+    pub descending: bool,
+    pub palette_index: usize,
+}
+
+impl Default for LedState {
+    fn default() -> Self {
+        LedState {
+            active: false,
+            initialized: false,
+            removing: false,
+            breathing: false,
+            colorful: false,
+            rgb: [0, 0, regs::GC570D_LED_WINDOWS_BLUE as u8],
+            intensity: [0, 0, regs::GC570D_LED_WINDOWS_BLUE as u8],
+            brightness: regs::GC570D_LED_MAX_BRIGHTNESS as u8,
+            step: 1,
+            descending: false,
+            palette_index: 0,
+        }
+    }
 }
 
 /* ------------------------------------------------------------------ */
@@ -370,6 +431,8 @@ pub struct Gc570dDev {
     pub video0_no_signal: AtomicBool,
     pub video0_irq_active: AtomicBool,
     pub video0_sg: Mutex<[Option<crate::dmamap::DmaBuffer>; crate::regs::GC570D_DMA_BURST_FRAMES]>,
+    pub video0_dma: Mutex<[Option<crate::dmamap::DmaBuffer>; crate::regs::GC570D_DMA_BURST_FRAMES]>,
+    pub video0_dma_size: AtomicUsize,
     pub video0_no_signal_frame: Mutex<Option<Vec<u8>>>,
 
     /* Buffer queues and streaming threads (gc570d.h:340-342, 367-379,
@@ -386,12 +449,18 @@ pub struct Gc570dDev {
     pub queue_streaming: [AtomicBool; 2],
     /// C global `g_daemon_quit`.
     pub quit: AtomicBool,
+    pub removing: AtomicBool,
     pub suspended: AtomicBool,
+    pub copy_edid: AtomicBool,
     pub audio_recovering: AtomicBool,
     pub video_source_width: AtomicU32,
     pub video_source_height: AtomicU32,
     pub video_source_fps: AtomicU32,
     pub video_source_profile: AtomicU8,
+    pub video0_source_width: AtomicU32,
+    pub video0_source_height: AtomicU32,
+    pub video0_source_fps: AtomicU32,
+    pub video0_source_profile: AtomicU8,
     pub hdmi1_jack: SndJack,
     pub hdmi2_jack: SndJack,
     pub video_thread_handle: Mutex<Option<Kthread>>,
@@ -415,9 +484,38 @@ pub struct Gc570dDev {
     pub video0_receiver_extended_colorimetry: AtomicU8,
     pub video0_receiver_dual_pixel: AtomicBool,
 
-    /* Channel-0 audio recovery state (gc570d.h:451-452). */
+    /* Channel-0 and Channel-1 audio PCM state (gc570d.h:440-472). */
+    pub audio_pcm_lock: Mutex<()>,
+    pub audio_running: AtomicBool,
+    pub audio_irq_active: AtomicBool,
+    pub audio_stop_pending: AtomicBool,
+    pub audio_term_baseline: AtomicU64,
+    pub audio_thread_error: AtomicI32,
+    pub audio_pcm_pos: AtomicUsize,
+    pub audio_pcm_cursor: AtomicU32,
+    pub audio_channels: AtomicU8,
+    pub audio_rate: AtomicU16,
+    pub audio_pcm_buffers: Mutex<[Option<crate::dmamap::DmaBuffer>; 2]>,
+    pub audio_thread_handle: Mutex<Option<Kthread>>,
+
     pub audio0_running: AtomicBool,
     pub audio0_recovering: AtomicBool,
+    pub audio0_irq_active: AtomicBool,
+    pub audio0_stop_pending: AtomicBool,
+    pub audio0_term_baseline: AtomicU64,
+    pub audio0_thread_error: AtomicI32,
+    pub audio0_pcm_pos: AtomicUsize,
+    pub audio0_pcm_cursor: AtomicU32,
+    pub audio0_channels: AtomicU8,
+    pub audio0_rate: AtomicU16,
+    pub audio0_pcm_buffers: Mutex<[Option<crate::dmamap::DmaBuffer>; 2]>,
+    pub audio0_thread_handle: Mutex<Option<Kthread>>,
+
+    pub audio_streams: [Mutex<AudioStreamRing>; 2],
+    pub audio_active_port: AtomicU8,
+    pub audio_volume_pct: AtomicI32,
+    pub audio_muted: AtomicBool,
+    pub audio_tap_enabled: AtomicBool,
 
     /* Splitter measurement/state (gc570d.h:475-486). */
     pub splitter_rclk: AtomicU32,
@@ -451,7 +549,8 @@ pub struct Gc570dDev {
     /// handle (the AtomicBool above mirrors NULL vs running).
     pub splitter_pump_handle: Mutex<Option<crate::runtime::Kthread>>,
 
-    /* HDMI1 auto phase machine (gc570d.h:494-495). */
+    /* HDMI1 auto phase machine (gc570d.h:494-495, gc570d-main.c:11). */
+    pub auto_hdmi1: AtomicBool,
     pub hdmi1_auto_phase: AtomicU8,
     pub hdmi1_auto_ready: AtomicBool,
 
@@ -469,6 +568,11 @@ pub struct Gc570dDev {
     /// `synchronize_irq` is a lock/unlock pair on it.
     pub irq_sync: Mutex<()>,
     pub irq_thread: Mutex<Option<JoinHandle<()>>>,
+
+    /* Enclosure RGB LED state (gc570d-led.c). */
+    pub led_lock: Mutex<LedState>,
+    pub led_rgb: [AtomicU8; 3],
+    pub led_thread: Mutex<Option<crate::runtime::Kthread>>,
 
     /// C `GC570D_CONTROL_IRQ_TIMEOUT_US`. A field (not a constant) so
     /// unit tests can shorten the 3 s timeout; production always uses the
@@ -552,6 +656,8 @@ impl Gc570dDev {
             video0_no_signal: AtomicBool::new(false),
             video0_irq_active: AtomicBool::new(false),
             video0_sg: Mutex::new([None; crate::regs::GC570D_DMA_BURST_FRAMES]),
+            video0_dma: Mutex::new([None; crate::regs::GC570D_DMA_BURST_FRAMES]),
+            video0_dma_size: AtomicUsize::new(0),
             video0_no_signal_frame: Mutex::new(None),
             video_qlock: Mutex::new(VecDeque::new()),
             video0_buffers: Mutex::new(VecDeque::new()),
@@ -560,12 +666,18 @@ impl Gc570dDev {
             video0_sequence: AtomicU32::new(0),
             queue_streaming: [AtomicBool::new(false), AtomicBool::new(false)],
             quit: AtomicBool::new(false),
+            removing: AtomicBool::new(false),
             suspended: AtomicBool::new(false),
+            copy_edid: AtomicBool::new(false),
             audio_recovering: AtomicBool::new(false),
             video_source_width: AtomicU32::new(0),
             video_source_height: AtomicU32::new(0),
             video_source_fps: AtomicU32::new(0),
             video_source_profile: AtomicU8::new(0),
+            video0_source_width: AtomicU32::new(0),
+            video0_source_height: AtomicU32::new(0),
+            video0_source_fps: AtomicU32::new(0),
+            video0_source_profile: AtomicU8::new(0),
             hdmi1_jack: SndJack::new("HDMI1"),
             hdmi2_jack: SndJack::new("HDMI2"),
             video_thread_handle: Mutex::new(None),
@@ -582,8 +694,35 @@ impl Gc570dDev {
             video0_receiver_colorimetry: AtomicU8::new(0),
             video0_receiver_extended_colorimetry: AtomicU8::new(0),
             video0_receiver_dual_pixel: AtomicBool::new(false),
+            audio_pcm_lock: Mutex::new(()),
+            audio_running: AtomicBool::new(false),
+            audio_irq_active: AtomicBool::new(false),
+            audio_stop_pending: AtomicBool::new(false),
+            audio_term_baseline: AtomicU64::new(0),
+            audio_thread_error: AtomicI32::new(0),
+            audio_pcm_pos: AtomicUsize::new(0),
+            audio_pcm_cursor: AtomicU32::new(0),
+            audio_channels: AtomicU8::new(2),
+            audio_rate: AtomicU16::new(48000),
+            audio_pcm_buffers: Mutex::new([None, None]),
+            audio_thread_handle: Mutex::new(None),
             audio0_running: AtomicBool::new(false),
             audio0_recovering: AtomicBool::new(false),
+            audio0_irq_active: AtomicBool::new(false),
+            audio0_stop_pending: AtomicBool::new(false),
+            audio0_term_baseline: AtomicU64::new(0),
+            audio0_thread_error: AtomicI32::new(0),
+            audio0_pcm_pos: AtomicUsize::new(0),
+            audio0_pcm_cursor: AtomicU32::new(0),
+            audio0_channels: AtomicU8::new(2),
+            audio0_rate: AtomicU16::new(48000),
+            audio0_pcm_buffers: Mutex::new([None, None]),
+            audio0_thread_handle: Mutex::new(None),
+            audio_streams: std::array::from_fn(|_| Mutex::new(AudioStreamRing::default())),
+            audio_active_port: AtomicU8::new(0),
+            audio_volume_pct: AtomicI32::new(100),
+            audio_muted: AtomicBool::new(false),
+            audio_tap_enabled: AtomicBool::new(false),
             splitter_rclk: AtomicU32::new(0),
             splitter_edid_published: AtomicBool::new(false),
             splitter_eq_state: AtomicU8::new(0),
@@ -605,6 +744,7 @@ impl Gc570dDev {
             splitter_pump_last_error: AtomicI32::new(0),
             hdmi1_hotplug_policy: AtomicU8::new(GC570D_HOTPLUG_PRESERVE),
             splitter_pump_handle: Mutex::new(None),
+            auto_hdmi1: AtomicBool::new(true),
             hdmi1_auto_phase: AtomicU8::new(0),
             hdmi1_auto_ready: AtomicBool::new(false),
             video0_qlock: Mutex::new(Video0EventRing::default()),
@@ -615,6 +755,13 @@ impl Gc570dDev {
             irq_thread_stop: AtomicBool::new(false),
             irq_sync: Mutex::new(()),
             irq_thread: Mutex::new(None),
+            led_lock: Mutex::new(LedState::default()),
+            led_rgb: [
+                AtomicU8::new(0),
+                AtomicU8::new(0),
+                AtomicU8::new(regs::GC570D_LED_WINDOWS_BLUE as u8),
+            ],
+            led_thread: Mutex::new(None),
             control_irq_timeout_us: regs::GC570D_CONTROL_IRQ_TIMEOUT_US,
         }
     }

@@ -97,17 +97,62 @@ pub fn valid_bdf(bdf: &str) -> bool {
         && (b'0'..=b'7').contains(&b[11])
 }
 
-/// `resolve_vfio_bind_helper` (installed locations first).
-pub fn resolve_vfio_bind_helper() -> String {
-    for candidate in [
-        "/usr/local/libexec/everlive-vfio-bind",
-        "/usr/libexec/everlive-vfio-bind",
-    ] {
+/// Resolve `everlive-vfio-bind` across explicit installed paths and ancestor
+/// `packaging/libexec/everlive-vfio-bind` locations under `search_roots`.
+pub fn resolve_vfio_bind_helper_in(
+    installed: &[&str],
+    search_roots: &[std::path::PathBuf],
+) -> Option<String> {
+    for &candidate in installed {
         if is_executable(candidate) {
-            return candidate.to_string();
+            return Some(candidate.to_string());
         }
     }
-    "/usr/local/libexec/everlive-vfio-bind".to_string()
+    for root in search_roots {
+        for anc in root.ancestors().take(6) {
+            let cand = anc.join("packaging/libexec/everlive-vfio-bind");
+            let cand_str = cand.to_string_lossy();
+            if is_executable(&cand_str) {
+                return Some(cand_str.into_owned());
+            }
+        }
+    }
+    None
+}
+
+/// Resolve an existing, executable `everlive-vfio-bind` helper path
+/// (installed `/usr/local/libexec`, `/usr/libexec`, or repo-local
+/// `packaging/libexec/everlive-vfio-bind`).
+pub fn resolve_vfio_bind_helper_path() -> Option<String> {
+    let mut search_roots = Vec::new();
+    if let Some(dir) = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+    {
+        search_roots.push(dir);
+    }
+    if let Ok(dir) = std::env::var("EVERLIVE_HUB_ENGINE_DIR") {
+        if !dir.is_empty() {
+            search_roots.push(std::path::PathBuf::from(dir));
+        }
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        search_roots.push(cwd);
+    }
+    resolve_vfio_bind_helper_in(
+        &[
+            "/usr/local/libexec/everlive-vfio-bind",
+            "/usr/libexec/everlive-vfio-bind",
+        ],
+        &search_roots,
+    )
+}
+
+/// `resolve_vfio_bind_helper` (installed locations first, then repo-local
+/// fallback, or default `/usr/local/libexec/everlive-vfio-bind` for display).
+pub fn resolve_vfio_bind_helper() -> String {
+    resolve_vfio_bind_helper_path()
+        .unwrap_or_else(|| "/usr/local/libexec/everlive-vfio-bind".to_string())
 }
 
 fn is_executable(path: &str) -> bool {
@@ -845,5 +890,49 @@ mod tests {
         assert!(read_log_tail(log.to_string_lossy().as_ref(), 0).is_empty());
         assert!(read_log_tail("/nonexistent/log", 5).is_empty());
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn resolve_vfio_bind_helper_falls_back_to_repo_packaging() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = std::env::temp_dir().join(format!("everlive-hub-vfio-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let helper_dir = dir.join("packaging/libexec");
+        let exe_dir = dir.join("rust/target/release");
+        std::fs::create_dir_all(&helper_dir).unwrap();
+        std::fs::create_dir_all(&exe_dir).unwrap();
+        let helper = helper_dir.join("everlive-vfio-bind");
+        std::fs::write(&helper, "#!/bin/sh\nexit 0\n").unwrap();
+        let mut perms = std::fs::metadata(&helper).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&helper, perms).unwrap();
+
+        let resolved = resolve_vfio_bind_helper_in(
+            &[
+                "/nonexistent/everlive-vfio-bind-a",
+                "/nonexistent/everlive-vfio-bind-b",
+            ],
+            &[exe_dir],
+        );
+        assert_eq!(resolved.as_deref(), helper.to_str());
+
+        let empty =
+            std::env::temp_dir().join(format!("everlive-hub-vfio-empty-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&empty);
+        std::fs::create_dir_all(&empty).unwrap();
+        assert_eq!(
+            resolve_vfio_bind_helper_in(
+                &[
+                    "/nonexistent/everlive-vfio-bind-a",
+                    "/nonexistent/everlive-vfio-bind-b",
+                ],
+                std::slice::from_ref(&empty),
+            ),
+            None
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&empty);
     }
 }

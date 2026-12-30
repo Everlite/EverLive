@@ -30,7 +30,7 @@ use crate::cards::{self, HubCard};
 use crate::engine::{self, EngineProc, LaunchOptions};
 use crate::settings::Settings;
 use crate::telemetry::{self, SharedTelemetry, Telemetry};
-use crate::theme::{colors, MODEL_GC570D};
+use crate::theme::colors;
 use crate::widgets::{self, ButtonRole};
 use crate::x11_stage::StageWindow;
 
@@ -101,6 +101,9 @@ pub struct HubApp {
     last_stage_resize: std::time::Instant,
     logo: Option<egui::TextureHandle>,
     ctrl_led_mode: i64,
+    bind_rx: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
+    bind_running: bool,
+    last_telem_input: Option<i64>,
 }
 
 /// Map an engine-reported FrameGen multiplier (`[HUB] FG_MULT <n>`) to the
@@ -168,7 +171,11 @@ impl HubApp {
             last_osd_mode: None,
             last_stage_resize: std::time::Instant::now() - Duration::from_secs(1),
             logo,
+            bind_rx: None,
+            bind_running: false,
+            last_telem_input: None,
         };
+        app.refresh_vfio_binding();
         app.start_poller();
         app.refresh_integrations();
         app.refresh_service_status();
@@ -177,6 +184,12 @@ impl HubApp {
 
     fn selected_card(&self) -> Option<&HubCard> {
         self.cards.get(self.selected)
+    }
+
+    fn refresh_vfio_binding(&mut self) {
+        for c in &mut self.cards {
+            c.refresh_vfio_bound();
+        }
     }
 
     /// Socket path used for IPC mutations against the selected card.
@@ -621,6 +634,16 @@ impl HubApp {
         opts.fullscreen = self.settings.fullscreen;
         opts.vsync = self.settings.vsync;
         opts.streamer_mode = self.settings.streamer_mode;
+        if card.supports_dual_input() {
+            opts.port = Some(if self.settings.duo_input == 1 { 2 } else { 1 });
+        }
+        if card.uses_edid_policy() {
+            opts.edid_override = Some(if self.settings.duo_edid_bridge {
+                "default".to_string()
+            } else {
+                "copy".to_string()
+            });
+        }
         if embed {
             match self.ensure_stage(ppp) {
                 Some(xid) => opts.parent_winid = xid,
@@ -671,9 +694,12 @@ impl HubApp {
     }
 
     /// Bind the selected PCIe card to vfio-pci (header "Bind" button and
-    /// checklist step 2). Runs the same helper command the Python Hub
-    /// runs via pkexec; without pkexec the command is surfaced instead.
+    /// checklist step 2). Runs the helper via `pkexec` on a background thread
+    /// and reports completion or stderr errors back to the UI thread.
     fn bind_selected_card(&mut self) {
+        if self.bind_running {
+            return;
+        }
         let Some(card) = self.selected_card().cloned() else {
             self.status_message = "No capture card selected".to_string();
             return;
@@ -682,6 +708,12 @@ impl HubApp {
             self.status_message = "USB cards do not need VFIO binding".to_string();
             return;
         }
+        let Some(helper) = crate::onboarding::resolve_vfio_bind_helper_path() else {
+            self.status_message =
+                "everlive-vfio-bind helper not found — run sudo make install or launch from the repo root"
+                    .to_string();
+            return;
+        };
         let info = crate::onboarding::CardInfo {
             model: card.model_slug.clone(),
             name: card.display_name.clone(),
@@ -692,32 +724,63 @@ impl HubApp {
                 String::new()
             },
         };
-        let cmd = crate::onboarding::bind_command_for_card(&info);
+        let mut cmd = crate::onboarding::bind_command_for_card(&info);
         if cmd.is_empty() {
             self.status_message = "No bind command available for this card".to_string();
             return;
         }
+        cmd[0] = helper;
         let have_pkexec = crate::recorder::which("pkexec").is_some();
-        if have_pkexec {
-            let mut c = std::process::Command::new("pkexec");
-            c.args(&cmd);
-            match c.spawn() {
-                Ok(_) => {
-                    self.status_message = format!(
-                        "Binding {} to vfio-pci… (authenticate in the dialog)",
-                        card.display_name
-                    );
-                }
-                Err(e) => {
-                    self.status_message = format!("Failed to run pkexec: {}", e);
-                }
-            }
-        } else {
+        if !have_pkexec {
             self.status_message = format!(
                 "pkexec not found — run '{}' in a terminal, then Re-Detect",
                 cmd.join(" ")
             );
+            return;
         }
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.bind_rx = Some(rx);
+        self.bind_running = true;
+        let card_name = card.display_name.clone();
+        self.status_message = format!(
+            "Binding {} to vfio-pci… (authenticate in the dialog)",
+            card_name
+        );
+
+        std::thread::spawn(move || {
+            let out = std::process::Command::new("pkexec")
+                .args(&cmd)
+                .stdin(std::process::Stdio::null())
+                .output();
+            let result = match out {
+                Ok(o) if o.status.success() => Ok(card_name),
+                Ok(o) => {
+                    let code = o.status.code().unwrap_or(-1);
+                    let stderr = String::from_utf8_lossy(&o.stderr);
+                    let stdout = String::from_utf8_lossy(&o.stdout);
+                    let detail = stderr
+                        .lines()
+                        .chain(stdout.lines())
+                        .map(|l| l.trim())
+                        .rfind(|l| !l.is_empty())
+                        .unwrap_or("");
+                    if (code == 126 || code == 127)
+                        && (detail.is_empty()
+                            || detail.to_ascii_lowercase().contains("dismiss")
+                            || detail.to_ascii_lowercase().contains("cancel"))
+                    {
+                        Err("VFIO bind cancelled".to_string())
+                    } else if detail.is_empty() {
+                        Err(format!("VFIO bind failed (exit {})", code))
+                    } else {
+                        Err(format!("VFIO bind failed (exit {}): {}", code, detail))
+                    }
+                }
+                Err(e) => Err(format!("Failed to run pkexec: {}", e)),
+            };
+            let _ = tx.send(result);
+        });
     }
 
     /// Resolve the PulseAudio/PipeWire source for recording.
@@ -1033,12 +1096,12 @@ impl HubApp {
     fn fg_ready_text(&self, t: &Telemetry) -> (String, Color32) {
         if t.ok && !t.fg_backend.is_empty() {
             if t.fg_vulkan_active {
-                return ("✓ Native Ready".to_string(), colors::MINT);
+                return ("Native Ready".to_string(), colors::MINT);
             }
             if t.fg_layer_found || t.fg_dll_found {
-                return ("✓ Ready".to_string(), colors::MINT);
+                return ("Ready".to_string(), colors::MINT);
             }
-            return ("⚠ No Layer".to_string(), colors::WARN);
+            return ("No Layer".to_string(), colors::WARN);
         }
         match self.settings.fg_backend.as_str() {
             "native" => {
@@ -1052,9 +1115,9 @@ impl HubApp {
                     || std::path::Path::new("tools/opengc573-userd/libeverlive-fg-native.so")
                         .is_file();
                 if found {
-                    ("✓ Native Ready".to_string(), colors::MINT)
+                    ("Native Ready".to_string(), colors::MINT)
                 } else {
-                    ("⚠ Build Native Lib".to_string(), colors::WARN)
+                    ("Build Native Lib".to_string(), colors::WARN)
                 }
             }
             _ => ("Checking…".to_string(), colors::TEXT_MUTED),
@@ -1108,6 +1171,27 @@ impl HubApp {
                     self.draw_card_breadcrumb(ui, &t);
                     let card = self.selected_card().cloned();
                     if let Some(c) = &card {
+                        if c.supports_dual_input() {
+                            ui.label(RichText::new("/").size(13.0).color(colors::TEXT_DIM));
+                            let mut input_idx = if self.settings.duo_input == 1 { 1 } else { 0 };
+                            if widgets::segmented(
+                                ui,
+                                &["HDMI 1", "HDMI 2"],
+                                &mut input_idx,
+                                24.0,
+                                false,
+                                12.0,
+                            ) {
+                                self.settings.duo_input = input_idx as i64;
+                                crate::settings::save(&self.settings);
+                                let port = (input_idx + 1) as i64;
+                                self.last_telem_input = Some(port);
+                                if t.ok || self.engine.is_some() {
+                                    let params = format!("{{\"port\":{}}}", port);
+                                    self.send_command("input.set", Some(params));
+                                }
+                            }
+                        }
                         if c.is_usb {
                             // sourceBusBadge "USB".
                             let f = egui::Frame::none()
@@ -1128,11 +1212,18 @@ impl HubApp {
                         }
                         if !c.is_usb && !c.is_vfio_bound {
                             // sourceBindBtn "Bind".
-                            if widgets::styled_button(ui, "Bind", ButtonRole::Primary, 24.0)
-                                .clicked()
-                            {
-                                self.bind_selected_card();
-                            }
+                            let label = if self.bind_running {
+                                "Binding…"
+                            } else {
+                                "Bind"
+                            };
+                            ui.add_enabled_ui(!self.bind_running, |ui| {
+                                if widgets::styled_button(ui, label, ButtonRole::Primary, 24.0)
+                                    .clicked()
+                                {
+                                    self.bind_selected_card();
+                                }
+                            });
                         }
                     }
                 }
@@ -1394,6 +1485,7 @@ impl HubApp {
         if let Some(i) = pick {
             if i != self.selected {
                 self.selected = i;
+                self.refresh_vfio_binding();
                 self.start_poller();
                 self.refresh_integrations();
                 let name = self
@@ -2176,9 +2268,21 @@ impl HubApp {
                             };
                             ui.add(egui::Label::new(crate::theme::hero_signal(&signal)).truncate());
                         });
-                        let edid_label = edid_profile_label(&self.settings.edid_profile);
-                        let route = self
-                            .selected_card()
+                        let card = self.selected_card();
+                        let has_hdr = card.map(|c| c.supports_hdr()).unwrap_or(true);
+                        let uses_edid_policy = card.map(|c| c.uses_edid_policy()).unwrap_or(false);
+                        let edid_label = if uses_edid_policy {
+                            let is_copy = (t.ok && t.edid == "copy")
+                                || (!t.ok && !self.settings.duo_edid_bridge);
+                            if is_copy {
+                                "Downstream Copy"
+                            } else {
+                                "Bridge EDID"
+                            }
+                        } else {
+                            edid_profile_label(&self.settings.edid_profile)
+                        };
+                        let route = card
                             .and_then(|c| crate::cardmedia::card_media(&c.model_slug))
                             .map(|m| {
                                 if m.shm_name.is_empty() {
@@ -2190,7 +2294,7 @@ impl HubApp {
                             .unwrap_or_else(|| "SHM".to_string());
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = 12.0;
-                            let fmt_label = if self.settings.hdr_tonemap {
+                            let fmt_label = if has_hdr && self.settings.hdr_tonemap {
                                 "YUV 4:2:2 · HDR→SDR"
                             } else {
                                 "YUV 4:2:2 · SDR"
@@ -2483,6 +2587,21 @@ impl HubApp {
         // catching up after launch (t.ok lags a second or two).
         let running = t.ok || self.engine.is_some();
 
+        let card_caps = self.selected_card().cloned();
+        let has_edid_presets = card_caps
+            .as_ref()
+            .map(|c| c.supports_edid_presets())
+            .unwrap_or(true);
+        let has_edid_policy = card_caps
+            .as_ref()
+            .map(|c| c.uses_edid_policy())
+            .unwrap_or(false);
+        let has_framegen = card_caps
+            .as_ref()
+            .map(|c| c.supports_framegen())
+            .unwrap_or(true);
+        let has_hdr = card_caps.as_ref().map(|c| c.supports_hdr()).unwrap_or(true);
+
         // PICTURE & HDR.
         widgets::section_card(
             ui,
@@ -2491,45 +2610,56 @@ impl HubApp {
             |_| {},
             |ui| {
                 ui.spacing_mut().item_spacing.y = 12.0;
-                // EDID profile.
-                let edid_items = [
-                    "Default (4K60 / 1440p120)",
-                    "Force 1440p @ 120 Hz",
-                    "Force 1080p @ 240 Hz",
-                    "Load Custom EDID (.bin)...",
-                ];
-                let edid_keys = ["default", "1440p120", "1080p240", "custom"];
-                let mut idx = edid_keys
-                    .iter()
-                    .position(|k| *k == self.settings.edid_profile)
-                    .unwrap_or(0);
-                let before = idx;
-                widgets::stacked_field(ui, "EDID Profile", |ui| {
-                    widgets::combo(
-                        ui,
-                        "edid_profile",
-                        edid_items[idx],
-                        ui.available_width(),
-                        &edid_items,
-                        &mut idx,
-                    );
-                });
-                if idx != before {
-                    self.settings.edid_profile = edid_keys[idx].to_string();
-                    crate::settings::save(&self.settings);
-                    if running {
-                        let params = format!("{{\"profile\":\"{}\"}}", edid_keys[idx]);
-                        self.send_command("edid.set", Some(params));
-                    }
-                }
-                if self.settings.edid_profile == "custom" {
-                    ui.horizontal(|ui| {
-                        ui.label(crate::theme::field_label("Custom EDID path"));
-                        let r = ui.text_edit_singleline(&mut self.settings.edid_custom_path);
-                        if r.has_focus() {
-                            self.text_input_focused = true;
-                        }
+                if has_edid_presets {
+                    // EDID profile.
+                    let edid_items = [
+                        "Default (4K60 / 1440p120)",
+                        "Force 1440p @ 120 Hz",
+                        "Force 1080p @ 240 Hz",
+                        "Load Custom EDID (.bin)...",
+                    ];
+                    let edid_keys = ["default", "1440p120", "1080p240", "custom"];
+                    let mut idx = edid_keys
+                        .iter()
+                        .position(|k| *k == self.settings.edid_profile)
+                        .unwrap_or(0);
+                    let before = idx;
+                    widgets::stacked_field(ui, "EDID Profile", |ui| {
+                        widgets::combo(
+                            ui,
+                            "edid_profile",
+                            edid_items[idx],
+                            ui.available_width(),
+                            &edid_items,
+                            &mut idx,
+                        );
                     });
+                    if idx != before {
+                        self.settings.edid_profile = edid_keys[idx].to_string();
+                        crate::settings::save(&self.settings);
+                        if running {
+                            let params = format!("{{\"profile\":\"{}\"}}", edid_keys[idx]);
+                            self.send_command("edid.set", Some(params));
+                        }
+                    }
+                    if self.settings.edid_profile == "custom" {
+                        ui.horizontal(|ui| {
+                            ui.label(crate::theme::field_label("Custom EDID path"));
+                            let r = ui.text_edit_singleline(&mut self.settings.edid_custom_path);
+                            if r.has_focus() {
+                                self.text_input_focused = true;
+                            }
+                        });
+                    }
+                } else if has_edid_policy {
+                    ui.add(
+                        egui::Label::new(
+                            RichText::new("EDID mode is managed in EDID & HANDSHAKE below.")
+                                .size(12.0)
+                                .color(colors::TEXT_DIM),
+                        )
+                        .wrap(),
+                    );
                 }
                 // Aspect ratio.
                 let aspect_items = [
@@ -2588,208 +2718,229 @@ impl HubApp {
                         self.send_command("scale.set", Some(params));
                     }
                 }
-                // HDR tonemap toggle.
-                let mut hdr = self.settings.hdr_tonemap;
-                if widgets::toggle_row(ui, "HDR → SDR Tonemapping", "Hotkey H", &mut hdr, running)
-                {
-                    self.settings.hdr_tonemap = hdr;
-                    crate::settings::save(&self.settings);
-                    let mode = if hdr { "auto" } else { "off" };
-                    let params = format!("{{\"mode\":\"{}\"}}", mode);
-                    self.send_command("hdr.set", Some(params));
-                }
-                // Exposure bias.
-                ui.horizontal(|ui| {
-                    ui.label(crate::theme::field_label("Exposure Bias"));
-                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                        ui.label(crate::theme::numeric_value(&format!(
-                            "{:+.1} EV",
-                            self.settings.hdr_exposure
-                        )));
-                    });
-                });
-                let mut ev20 = (self.settings.hdr_exposure * 10.0).round() as i32;
-                let ev_resp = ui.add(
-                    egui::Slider::new(&mut ev20, -20..=20)
-                        .show_value(false)
-                        .trailing_fill(true),
-                );
-                if ev_resp.changed() {
-                    let ev = ev20 as f64 / 10.0;
-                    self.settings.hdr_exposure = ev;
-                    crate::settings::save(&self.settings);
-                    if running {
-                        let params = format!("{{\"exposure\":{:.1}}}", ev);
-                        self.send_command("hdr.exposure", Some(params));
+                if has_hdr {
+                    // HDR tonemap toggle.
+                    let mut hdr = self.settings.hdr_tonemap;
+                    if widgets::toggle_row(
+                        ui,
+                        "HDR → SDR Tonemapping",
+                        "Hotkey H",
+                        &mut hdr,
+                        running,
+                    ) {
+                        self.settings.hdr_tonemap = hdr;
+                        crate::settings::save(&self.settings);
+                        let mode = if hdr { "auto" } else { "off" };
+                        let params = format!("{{\"mode\":\"{}\"}}", mode);
+                        self.send_command("hdr.set", Some(params));
                     }
-                }
-                if widgets::styled_button(ui, "Reset", ButtonRole::Ghost, 36.0).clicked() {
-                    self.settings.hdr_exposure = 0.0;
-                    crate::settings::save(&self.settings);
-                    if running {
-                        self.send_command("hdr.exposure", Some("{\"exposure\":0.0}".to_string()));
+                    // Exposure bias.
+                    ui.horizontal(|ui| {
+                        ui.label(crate::theme::field_label("Exposure Bias"));
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            ui.label(crate::theme::numeric_value(&format!(
+                                "{:+.1} EV",
+                                self.settings.hdr_exposure
+                            )));
+                        });
+                    });
+                    let mut ev20 = (self.settings.hdr_exposure * 10.0).round() as i32;
+                    let ev_resp = ui.add(
+                        egui::Slider::new(&mut ev20, -20..=20)
+                            .show_value(false)
+                            .trailing_fill(true),
+                    );
+                    if ev_resp.changed() {
+                        let ev = ev20 as f64 / 10.0;
+                        self.settings.hdr_exposure = ev;
+                        crate::settings::save(&self.settings);
+                        if running {
+                            let params = format!("{{\"exposure\":{:.1}}}", ev);
+                            self.send_command("hdr.exposure", Some(params));
+                        }
+                    }
+                    if widgets::styled_button(ui, "Reset", ButtonRole::Ghost, 36.0).clicked() {
+                        self.settings.hdr_exposure = 0.0;
+                        crate::settings::save(&self.settings);
+                        if running {
+                            self.send_command(
+                                "hdr.exposure",
+                                Some("{\"exposure\":0.0}".to_string()),
+                            );
+                        }
                     }
                 }
             },
         );
 
-        // FRAME GENERATION.
-        let (fg_ready, fg_color) = self.fg_ready_text(t);
-        widgets::section_card(
-            ui,
-            "FRAME GENERATION",
-            colors::DOT_VIOLET,
-            |ui| {
-                ui.label(RichText::new(&fg_ready).size(11.0).color(fg_color));
-            },
-            |ui| {
-                ui.spacing_mut().item_spacing.y = 12.0;
-                ui.label(
-                    RichText::new("EXPERIMENTAL")
-                        .size(11.0)
-                        .family(egui::FontFamily::Name(
-                            crate::theme::FONT_SANS_SEMIBOLD.into(),
-                        ))
-                        .color(colors::DOT_VIOLET),
-                );
-                // Engine backend.
-                let backend_items = [
-                    "LSFG-VK (External, Beta)",
-                    "EverLive Native (Vulkan Compute, Experimental)",
-                ];
-                let mut bidx = crate::settings::FG_BACKEND_KEYS
-                    .iter()
-                    .position(|k| *k == self.settings.fg_backend)
-                    .unwrap_or(0);
-                let bbefore = bidx;
-                widgets::stacked_field(ui, "Engine", |ui| {
-                    widgets::combo(
-                        ui,
-                        "fg_backend",
-                        backend_items[bidx],
-                        ui.available_width(),
-                        &backend_items,
-                        &mut bidx,
+        if has_framegen {
+            // FRAME GENERATION.
+            let (fg_ready, fg_color) = self.fg_ready_text(t);
+            widgets::section_card(
+                ui,
+                "FRAME GENERATION",
+                colors::DOT_VIOLET,
+                |ui| {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 5.0;
+                        widgets::status_dot(ui, fg_color);
+                        ui.label(RichText::new(&fg_ready).size(11.0).color(fg_color));
+                    });
+                },
+                |ui| {
+                    ui.spacing_mut().item_spacing.y = 12.0;
+                    ui.label(
+                        RichText::new("EXPERIMENTAL")
+                            .size(11.0)
+                            .family(egui::FontFamily::Name(
+                                crate::theme::FONT_SANS_SEMIBOLD.into(),
+                            ))
+                            .color(colors::DOT_VIOLET),
                     );
-                });
-                if bidx != bbefore {
-                    let backend = crate::settings::FG_BACKEND_KEYS[bidx];
-                    self.settings.fg_backend = backend.to_string();
-                    crate::settings::save(&self.settings);
-                    if running {
-                        self.send_framegen_state();
-                    }
-                }
-                // Multiplier.
-                let fg_items = [
-                    "Off — Native Ultra-Low Latency",
-                    "2× Frame Gen",
-                    "3× Frame Gen",
-                    "4× Frame Gen",
-                ];
-                let mut fidx = crate::settings::FRAMEGEN_KEYS
-                    .iter()
-                    .position(|k| *k == self.settings.framegen_mode)
-                    .unwrap_or(0);
-                let fbefore = fidx;
-                widgets::stacked_field(ui, "Multiplier", |ui| {
-                    widgets::combo(
-                        ui,
-                        "fg_mode",
-                        fg_items[fidx],
-                        ui.available_width(),
-                        &fg_items,
-                        &mut fidx,
-                    );
-                });
-                if fidx != fbefore {
-                    let mode = crate::settings::FRAMEGEN_KEYS[fidx];
-                    self.settings.framegen_mode = mode.to_string();
-                    if mode.len() == 2 && mode.ends_with('x') {
-                        if let Ok(m) = mode[..1].parse::<i64>() {
-                            self.settings.fg_multiplier = m;
-                        }
-                    }
-                    crate::settings::save(&self.settings);
-                    if running {
-                        self.send_framegen_state();
-                    }
-                }
-                // Flow scale.
-                ui.horizontal(|ui| {
-                    ui.label(crate::theme::field_label("Flow Scale"));
-                    let mut flow = (self.settings.fg_flow_scale * 100.0).round() as i32;
-                    let resp = ui.add(
-                        egui::Slider::new(&mut flow, 50..=100)
-                            .show_value(false)
-                            .trailing_fill(true),
-                    );
-                    ui.label(crate::theme::numeric_value(&format!("{}%", flow)));
-                    if resp.changed() {
-                        self.settings.fg_flow_scale = flow as f64 / 100.0;
+                    // Engine backend.
+                    let backend_items = [
+                        "LSFG-VK (External, Beta)",
+                        "EverLive Native (Vulkan Compute, Experimental)",
+                    ];
+                    let mut bidx = crate::settings::FG_BACKEND_KEYS
+                        .iter()
+                        .position(|k| *k == self.settings.fg_backend)
+                        .unwrap_or(0);
+                    let bbefore = bidx;
+                    widgets::stacked_field(ui, "Engine", |ui| {
+                        widgets::combo(
+                            ui,
+                            "fg_backend",
+                            backend_items[bidx],
+                            ui.available_width(),
+                            &backend_items,
+                            &mut bidx,
+                        );
+                    });
+                    if bidx != bbefore {
+                        let backend = crate::settings::FG_BACKEND_KEYS[bidx];
+                        self.settings.fg_backend = backend.to_string();
                         crate::settings::save(&self.settings);
                         if running {
                             self.send_framegen_state();
                         }
                     }
-                });
-                // Toggles (applied live via framegen.set when the engine
-                // runs, and via the environment at launch).
-                let mut dedup = self.settings.fg_dedup;
-                if widgets::toggle_row(ui, "30 FPS Dedup (PS5 / PS4)", "", &mut dedup, true) {
-                    self.settings.fg_dedup = dedup;
-                    crate::settings::save(&self.settings);
-                    if running {
-                        self.send_framegen_state();
+                    // Multiplier.
+                    let fg_items = [
+                        "Off — Native Ultra-Low Latency",
+                        "2× Frame Gen",
+                        "3× Frame Gen",
+                        "4× Frame Gen",
+                    ];
+                    let mut fidx = crate::settings::FRAMEGEN_KEYS
+                        .iter()
+                        .position(|k| *k == self.settings.framegen_mode)
+                        .unwrap_or(0);
+                    let fbefore = fidx;
+                    widgets::stacked_field(ui, "Multiplier", |ui| {
+                        widgets::combo(
+                            ui,
+                            "fg_mode",
+                            fg_items[fidx],
+                            ui.available_width(),
+                            &fg_items,
+                            &mut fidx,
+                        );
+                    });
+                    if fidx != fbefore {
+                        let mode = crate::settings::FRAMEGEN_KEYS[fidx];
+                        self.settings.framegen_mode = mode.to_string();
+                        if mode.len() == 2 && mode.ends_with('x') {
+                            if let Ok(m) = mode[..1].parse::<i64>() {
+                                self.settings.fg_multiplier = m;
+                            }
+                        }
+                        crate::settings::save(&self.settings);
+                        if running {
+                            self.send_framegen_state();
+                        }
                     }
-                }
-                let mut perf = self.settings.fg_perf_mode;
-                if widgets::toggle_row(ui, "Performance Mode (LSFG)", "", &mut perf, true) {
-                    self.settings.fg_perf_mode = perf;
-                    crate::settings::save(&self.settings);
-                    if running {
-                        self.send_framegen_state();
+                    let is_native = self.settings.fg_backend == "native";
+                    // Toggles (applied live via framegen.set when the engine
+                    // runs, and via the environment at launch).
+                    let mut dedup = self.settings.fg_dedup;
+                    if widgets::toggle_row(ui, "30 FPS Dedup (PS5 / PS4)", "", &mut dedup, true) {
+                        self.settings.fg_dedup = dedup;
+                        crate::settings::save(&self.settings);
+                        if running {
+                            self.send_framegen_state();
+                        }
                     }
-                }
-                let mut ll = self.settings.fg_low_latency;
-                if widgets::toggle_row(ui, "Low-Latency Swapchain (2×)", "", &mut ll, true) {
-                    self.settings.fg_low_latency = ll;
-                    crate::settings::save(&self.settings);
-                    if running {
-                        self.send_framegen_state();
+                    if !is_native {
+                        // Flow scale (LSFG-VK).
+                        ui.horizontal(|ui| {
+                            ui.label(crate::theme::field_label("Flow Scale"));
+                            let mut flow = (self.settings.fg_flow_scale * 100.0).round() as i32;
+                            let resp = ui.add(
+                                egui::Slider::new(&mut flow, 50..=100)
+                                    .show_value(false)
+                                    .trailing_fill(true),
+                            );
+                            ui.label(crate::theme::numeric_value(&format!("{}%", flow)));
+                            if resp.changed() {
+                                self.settings.fg_flow_scale = flow as f64 / 100.0;
+                                crate::settings::save(&self.settings);
+                                if running {
+                                    self.send_framegen_state();
+                                }
+                            }
+                        });
+                        let mut perf = self.settings.fg_perf_mode;
+                        if widgets::toggle_row(ui, "Performance Mode (LSFG)", "", &mut perf, true) {
+                            self.settings.fg_perf_mode = perf;
+                            crate::settings::save(&self.settings);
+                            if running {
+                                self.send_framegen_state();
+                            }
+                        }
+                        let mut ll = self.settings.fg_low_latency;
+                        if widgets::toggle_row(ui, "Low-Latency Swapchain (2×)", "", &mut ll, true)
+                        {
+                            self.settings.fg_low_latency = ll;
+                            crate::settings::save(&self.settings);
+                            if running {
+                                self.send_framegen_state();
+                            }
+                        }
+                    } else {
+                        // HUD protection (EverLive Native).
+                        let hud_items = [
+                            "Auto Heuristic",
+                            "Crosshair Guard",
+                            "Bottom Subtitles",
+                            "4 Corner Zones",
+                            "Crosshair + Corners",
+                        ];
+                        let hud_keys = ["auto", "crosshair", "subtitles", "corners", "all"];
+                        let mut hidx = hud_keys
+                            .iter()
+                            .position(|k| *k == self.settings.fg_hud_preset)
+                            .unwrap_or(0);
+                        let hbefore = hidx;
+                        widgets::stacked_field(ui, "HUD Protection (Native)", |ui| {
+                            widgets::combo(
+                                ui,
+                                "fg_hud",
+                                hud_items[hidx],
+                                ui.available_width(),
+                                &hud_items,
+                                &mut hidx,
+                            );
+                        });
+                        if hidx != hbefore {
+                            self.settings.fg_hud_preset = hud_keys[hidx].to_string();
+                            crate::settings::save(&self.settings);
+                            self.write_native_fg_live_cfg();
+                        }
                     }
-                }
-                // HUD protection.
-                let hud_items = [
-                    "Auto Heuristic",
-                    "Crosshair Guard",
-                    "Bottom Subtitles",
-                    "4 Corner Zones",
-                    "Crosshair + Corners",
-                ];
-                let hud_keys = ["auto", "crosshair", "subtitles", "corners", "all"];
-                let mut hidx = hud_keys
-                    .iter()
-                    .position(|k| *k == self.settings.fg_hud_preset)
-                    .unwrap_or(0);
-                let hbefore = hidx;
-                widgets::stacked_field(ui, "HUD Protection (Native)", |ui| {
-                    widgets::combo(
-                        ui,
-                        "fg_hud",
-                        hud_items[hidx],
-                        ui.available_width(),
-                        &hud_items,
-                        &mut hidx,
-                    );
-                });
-                if hidx != hbefore {
-                    self.settings.fg_hud_preset = hud_keys[hidx].to_string();
-                    crate::settings::save(&self.settings);
-                    self.write_native_fg_live_cfg();
-                }
-            },
-        );
+                },
+            );
+        }
 
         // AUDIO.
         widgets::section_card(
@@ -3618,7 +3769,21 @@ impl HubApp {
             |_| {},
             |ui| {
                 ui.spacing_mut().item_spacing.y = 10.0;
-                let mode_label = edid_profile_label(&self.settings.edid_profile);
+                let uses_edid_policy = self
+                    .selected_card()
+                    .map(|c| c.uses_edid_policy())
+                    .unwrap_or(false);
+                let mode_label = if uses_edid_policy {
+                    let is_copy =
+                        (t.ok && t.edid == "copy") || (!t.ok && !self.settings.duo_edid_bridge);
+                    if is_copy {
+                        "Downstream Copy"
+                    } else {
+                        "Bridge EDID"
+                    }
+                } else {
+                    edid_profile_label(&self.settings.edid_profile)
+                };
                 ui.add(
                     egui::Label::new(
                         RichText::new(format!("Mode: {}", mode_label))
@@ -3627,11 +3792,7 @@ impl HubApp {
                     )
                     .wrap(),
                 );
-                let is_duo = self
-                    .selected_card()
-                    .map(|c| c.model_slug == MODEL_GC570D)
-                    .unwrap_or(false);
-                if is_duo {
+                if uses_edid_policy {
                     let mut idx = if self.settings.duo_edid_bridge { 0 } else { 1 };
                     if widgets::segmented(
                         ui,
@@ -3643,6 +3804,11 @@ impl HubApp {
                     ) {
                         self.settings.duo_edid_bridge = idx == 0;
                         crate::settings::save(&self.settings);
+                        if running {
+                            let mode = if idx == 0 { "default" } else { "copy" };
+                            let params = format!("{{\"mode\":\"{}\"}}", mode);
+                            self.send_command("edid.set", Some(params));
+                        }
                     }
                 }
                 if widgets::styled_button(ui, "Pulse HPD", ButtonRole::Ghost, 36.0).clicked() {
@@ -3936,7 +4102,13 @@ impl HubApp {
                 // Action button.
                 let label = match st.key {
                     "detect" => "Re-Detect",
-                    "bind" => "Bind",
+                    "bind" => {
+                        if self.bind_running {
+                            "Binding…"
+                        } else {
+                            "Bind"
+                        }
+                    }
                     "engine" => "Start Engine",
                     "capture_node" => "Check Node",
                     "audio" => "Test Audio",
@@ -3948,42 +4120,45 @@ impl HubApp {
                 } else {
                     ButtonRole::Ghost
                 };
+                let enabled = st.key != "bind" || !self.bind_running;
                 ui.allocate_ui_with_layout(
                     Vec2::new(144.0, 36.0),
                     Layout::centered_and_justified(Direction::TopDown),
                     |ui| {
-                        if widgets::styled_button(ui, label, role, 36.0).clicked() {
-                            match st.key {
-                                "detect" => self.rescan(),
-                                "bind" => self.bind_selected_card(),
-                                "engine" => self.launch_selected(false),
-                                "capture_node" => {
-                                    let t = self
-                                        .telemetry
-                                        .lock()
-                                        .unwrap_or_else(|e| e.into_inner())
-                                        .clone();
-                                    self.status_message = if t.v4l2_path.is_empty() {
-                                        "No capture node published yet".to_string()
-                                    } else {
-                                        format!("Capture node: {}", t.v4l2_path)
-                                    };
+                        ui.add_enabled_ui(enabled, |ui| {
+                            if widgets::styled_button(ui, label, role, 36.0).clicked() {
+                                match st.key {
+                                    "detect" => self.rescan(),
+                                    "bind" => self.bind_selected_card(),
+                                    "engine" => self.launch_selected(false),
+                                    "capture_node" => {
+                                        let t = self
+                                            .telemetry
+                                            .lock()
+                                            .unwrap_or_else(|e| e.into_inner())
+                                            .clone();
+                                        self.status_message = if t.v4l2_path.is_empty() {
+                                            "No capture node published yet".to_string()
+                                        } else {
+                                            format!("Capture node: {}", t.v4l2_path)
+                                        };
+                                    }
+                                    "audio" => {
+                                        let t = self
+                                            .telemetry
+                                            .lock()
+                                            .unwrap_or_else(|e| e.into_inner())
+                                            .clone();
+                                        self.status_message = format!(
+                                            "Audio: {} {} Hz {}ch",
+                                            t.audio_state, t.audio_rate_hz, t.audio_channels
+                                        );
+                                    }
+                                    "record_test" => self.toggle_recording(),
+                                    _ => {}
                                 }
-                                "audio" => {
-                                    let t = self
-                                        .telemetry
-                                        .lock()
-                                        .unwrap_or_else(|e| e.into_inner())
-                                        .clone();
-                                    self.status_message = format!(
-                                        "Audio: {} {} Hz {}ch",
-                                        t.audio_state, t.audio_rate_hz, t.audio_channels
-                                    );
-                                }
-                                "record_test" => self.toggle_recording(),
-                                _ => {}
                             }
-                        }
+                        });
                     },
                 );
             });
@@ -4600,6 +4775,46 @@ impl eframe::App for HubApp {
         if mods.ctrl && key(egui::Key::D) {
             self.show_diagnostics = !self.show_diagnostics;
         }
+        // Poll background pkexec bind worker so the header Bind button hides
+        // as soon as vfio-pci binding completes or surfaces errors on failure.
+        if self.bind_running {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
+        let bind_event = self.bind_rx.as_ref().map(|rx| rx.try_recv());
+        if let Some(ev) = bind_event {
+            match ev {
+                Ok(Ok(card_name)) => {
+                    self.bind_rx = None;
+                    self.bind_running = false;
+                    let prev_bdf = self.selected_card().map(|c| c.pci_bdf.clone());
+                    self.cards = cards::detect_capture_cards(None, None);
+                    self.refresh_vfio_binding();
+                    if let Some(bdf) = prev_bdf {
+                        if let Some(idx) = self.cards.iter().position(|c| c.pci_bdf == bdf) {
+                            self.selected = idx;
+                        }
+                    }
+                    if self.selected >= self.cards.len() {
+                        self.selected = 0;
+                    }
+                    self.refresh_integrations();
+                    self.status_message = format!("{} bound to vfio-pci", card_name);
+                }
+                Ok(Err(err_msg)) => {
+                    self.bind_rx = None;
+                    self.bind_running = false;
+                    self.refresh_vfio_binding();
+                    self.status_message = err_msg;
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.bind_rx = None;
+                    self.bind_running = false;
+                    self.refresh_vfio_binding();
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
+        }
+
         // Engine hotkeys (work while the Hub has focus, like the Python
         // Hub's window-wide shortcuts; suppressed while typing).
         let t_now = self
@@ -4607,17 +4822,29 @@ impl eframe::App for HubApp {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone();
+        if t_now.ok {
+            if let Some(inp) = t_now.input {
+                if (inp == 1 || inp == 2) && self.last_telem_input != Some(inp) {
+                    self.last_telem_input = Some(inp);
+                    self.settings.duo_input = inp - 1;
+                }
+            }
+        }
         let cinema_now = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
         self.cinema = cinema_now;
         self.sync_osd_cards(t_now.ok);
         self.sync_osd_mode(t_now.ok, cinema_now);
+        let has_hdr = self
+            .selected_card()
+            .map(|c| c.supports_hdr())
+            .unwrap_or(true);
         if (t_now.ok || self.engine.is_some()) && !typing && !mods.ctrl && !mods.shift && !mods.alt
         {
             if key(egui::Key::M) {
                 let params = format!("{{\"muted\":{}}}", !t_now.audio_muted);
                 self.send_command("audio.mute.set", Some(params));
             }
-            if key(egui::Key::H) {
+            if has_hdr && key(egui::Key::H) {
                 let mode = if self.settings.hdr_tonemap {
                     "off"
                 } else {

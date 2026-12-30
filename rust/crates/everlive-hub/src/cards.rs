@@ -32,6 +32,32 @@ impl HubCard {
         self.capabilities & cap != 0
     }
 
+    pub fn supports_dual_input(&self) -> bool {
+        self.has_cap(CAP_DUAL_INPUT) || self.num_input_ports >= 2
+    }
+
+    pub fn supports_hdr(&self) -> bool {
+        self.has_cap(CAP_HDR10)
+    }
+
+    pub fn supports_framegen(&self) -> bool {
+        self.has_cap(CAP_FRAMEGEN)
+    }
+
+    pub fn uses_edid_policy(&self) -> bool {
+        self.has_cap(CAP_HARDWARE_SPLITTER)
+    }
+
+    pub fn supports_edid_presets(&self) -> bool {
+        self.has_cap(CAP_EDID_PASSTHROUGH) && !self.uses_edid_policy()
+    }
+
+    pub fn refresh_vfio_bound(&mut self) {
+        if !self.is_usb && !self.pci_bdf.is_empty() {
+            self.is_vfio_bound = card::is_pci_vfio_bound(&self.pci_bdf, None);
+        }
+    }
+
     /// Human-readable capability list for the details panel.
     pub fn capability_labels(&self) -> Vec<&'static str> {
         let mut out = Vec::new();
@@ -130,6 +156,56 @@ mod tests {
         assert!(labels.contains(&"4K60"));
         assert!(card.has_cap(CAP_VIDEO_CAPTURE));
         assert_eq!(card.display_name, "GC573 • LIVE GAMER 4K");
+    }
+
+    #[test]
+    fn capability_gating_helpers_match_card_manifests() {
+        let make = |slug: &str, is_usb: bool| {
+            let desc = card::find_card_by_slug(slug).expect("card must exist");
+            HubCard {
+                model_slug: slug.into(),
+                display_name: crate::theme::model_display_name(slug).into(),
+                pci_bdf: if is_usb {
+                    String::new()
+                } else {
+                    "0000:01:00.0".into()
+                },
+                is_usb,
+                is_vfio_bound: !is_usb,
+                iommu_group: 1,
+                capabilities: desc.capabilities,
+                num_input_ports: desc.num_input_ports,
+                socket_path: None,
+            }
+        };
+
+        let gc573 = make("gc573", false);
+        assert!(!gc573.supports_dual_input());
+        assert!(gc573.supports_hdr());
+        assert!(gc573.supports_framegen());
+        assert!(!gc573.uses_edid_policy());
+        assert!(gc573.supports_edid_presets());
+
+        let gc570d = make("gc570d", false);
+        assert!(gc570d.supports_dual_input());
+        assert!(!gc570d.supports_hdr());
+        assert!(gc570d.supports_framegen());
+        assert!(gc570d.uses_edid_policy());
+        assert!(!gc570d.supports_edid_presets());
+
+        let gc553g2 = make("gc553g2", true);
+        assert!(!gc553g2.supports_dual_input());
+        assert!(gc553g2.supports_hdr());
+        assert!(!gc553g2.supports_framegen());
+        assert!(!gc553g2.uses_edid_policy());
+        assert!(gc553g2.supports_edid_presets());
+
+        let hwsuhd = make("hwsuhd", false);
+        assert!(!hwsuhd.supports_dual_input());
+        assert!(!hwsuhd.supports_hdr());
+        assert!(!hwsuhd.supports_framegen());
+        assert!(!hwsuhd.uses_edid_policy());
+        assert!(!hwsuhd.supports_edid_presets());
     }
 
     #[test]

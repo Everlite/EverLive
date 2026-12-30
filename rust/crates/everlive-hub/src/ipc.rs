@@ -286,6 +286,13 @@ pub fn status_get(path: Option<&str>, timeout: Duration) -> Option<CallResult> {
     call("status.get", None, path, timeout)
 }
 
+/// `input.set` convenience wrapper (1-based HDMI port: 1 or 2).
+#[allow(dead_code)]
+pub fn input_set(port: i64, path: Option<&str>, timeout: Duration) -> Option<CallResult> {
+    let params = format!("{{\"port\":{}}}", port);
+    call("input.set", Some(&params), path, timeout)
+}
+
 /// `paused_state()`: describe an engine that handed the card to another
 /// user via the `everlive.paused[.<card_id>]` marker file. Port of the
 /// Python function including the /proc/<pid> ownership and comm checks.
@@ -497,6 +504,45 @@ mod tests {
         let r = call("hello", None, Some(&p), Duration::from_secs(2)).expect("call succeeds");
         let echo = r.get_string("echo").expect("echo field");
         assert!(!echo.contains("\"params\""), "got: {}", echo);
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn input_set_sends_port_param() {
+        let dir =
+            std::env::temp_dir().join(format!("everlive-hub-ipc-inputset-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("input.sock");
+        let _ = std::fs::remove_file(&path);
+        let listener = UnixListener::bind(&path).unwrap();
+        let p = path.to_string_lossy().to_string();
+        let handle = std::thread::spawn(move || {
+            if let Ok((mut s, _)) = listener.accept() {
+                let mut buf = [0u8; 4096];
+                let n = s.read(&mut buf).unwrap_or(0);
+                let req = &buf[..n];
+                let mut escaped = String::new();
+                for &b in req {
+                    match b {
+                        b'"' => escaped.push_str("\\\""),
+                        b'\\' => escaped.push_str("\\\\"),
+                        b'\n' => escaped.push_str("\\n"),
+                        _ => escaped.push(b as char),
+                    }
+                }
+                let resp = format!(
+                    "{{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{{\"echo\":\"{}\"}}}}\n",
+                    escaped
+                );
+                let _ = s.write_all(resp.as_bytes());
+            }
+            let _ = std::fs::remove_file(&path);
+            let _ = std::fs::remove_dir_all(&dir);
+        });
+        let r = input_set(2, Some(&p), Duration::from_secs(2)).expect("input_set succeeds");
+        let echo = r.get_string("echo").expect("echo field");
+        assert!(echo.contains("\"method\":\"input.set\""), "got: {}", echo);
+        assert!(echo.contains("\"params\":{\"port\":2}"), "got: {}", echo);
         handle.join().unwrap();
     }
 

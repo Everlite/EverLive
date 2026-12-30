@@ -305,6 +305,10 @@ pub struct LaunchOptions {
     /// binds the same path the Hub polls (multi-card isolation). None
     /// leaves the engine on its default everlive.sock.
     pub ipc_socket: Option<String>,
+    /// Optional 1-based HDMI input port (`--port 1|2`, GC570D dual-input).
+    pub port: Option<i64>,
+    /// Optional EDID mode override (`--edid default|copy`, GC570D splitter).
+    pub edid_override: Option<String>,
 }
 
 impl Default for LaunchOptions {
@@ -332,6 +336,8 @@ impl Default for LaunchOptions {
             fg_low_latency: true,
             parent_winid: 0,
             ipc_socket: None,
+            port: None,
+            edid_override: None,
         }
     }
 }
@@ -382,7 +388,11 @@ pub fn build_streamer_cmd(
     }
 
     // EDID profile advertised to the console.
-    if settings.edid_profile == "custom" {
+    if let Some(edid) = &opts.edid_override {
+        if !edid.is_empty() {
+            cmd.extend(["--edid".into(), edid.clone()]);
+        }
+    } else if settings.edid_profile == "custom" {
         if !settings.edid_custom_path.is_empty() && Path::new(&settings.edid_custom_path).is_file()
         {
             cmd.extend(["--edid".into(), settings.edid_custom_path.clone()]);
@@ -393,6 +403,10 @@ pub fn build_streamer_cmd(
         cmd.extend(["--edid".into(), settings.edid_profile.clone()]);
     } else {
         cmd.extend(["--edid".into(), "default".into()]);
+    }
+
+    if let Some(port) = opts.port {
+        cmd.extend(["--port".into(), port.to_string()]);
     }
 
     let embed_wid = if opts.parent_winid != 0 && !opts.headless {
@@ -990,6 +1004,21 @@ mod tests {
         opts.ipc_socket = Some(String::new());
         let cmd = build_streamer_cmd("/bin/streamer", "", &opts, &s);
         assert!(!cmd.contains(&"--ipc-socket".to_string()));
+    }
+
+    #[test]
+    fn cmd_port_and_edid_override_for_dual_input_cards() {
+        let s = Settings::default();
+        let mut opts = LaunchOptions::from_settings(&s);
+        let default_cmd = build_streamer_cmd("/bin/streamer", "", &opts, &s);
+        assert!(!default_cmd.contains(&"--port".to_string()));
+        assert!(default_cmd.windows(2).any(|w| w == ["--edid", "default"]));
+
+        opts.port = Some(2);
+        opts.edid_override = Some("copy".into());
+        let duo_cmd = build_streamer_cmd("/bin/streamer", "", &opts, &s);
+        assert!(duo_cmd.windows(2).any(|w| w == ["--port", "2"]));
+        assert!(duo_cmd.windows(2).any(|w| w == ["--edid", "copy"]));
     }
 
     #[test]

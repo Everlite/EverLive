@@ -662,6 +662,7 @@ name = "everlive-gc570d"
 version = "0.4.0"
 dependencies = [
  "everlive-core",
+ "everlive-osd",
  "libc",
 ]
 
