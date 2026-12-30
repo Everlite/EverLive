@@ -813,7 +813,7 @@ impl HubApp {
         if geo != self.last_sent_geometry {
             let size_changed =
                 geo.2 != self.last_sent_geometry.2 || geo.3 != self.last_sent_geometry.3;
-            if !size_changed || self.last_stage_resize.elapsed() >= Duration::from_millis(60) {
+            if !size_changed || self.last_stage_resize.elapsed() >= Duration::from_millis(150) {
                 if let Some(stage) = &self.stage {
                     stage.move_resize(geo.0, geo.1, geo.2, geo.3);
                 }
@@ -822,7 +822,7 @@ impl HubApp {
                     self.last_stage_resize = std::time::Instant::now();
                 }
             } else {
-                ctx.request_repaint_after(Duration::from_millis(60));
+                ctx.request_repaint_after(Duration::from_millis(150));
             }
         }
         let active_w = self.last_sent_geometry.2.max(1);
