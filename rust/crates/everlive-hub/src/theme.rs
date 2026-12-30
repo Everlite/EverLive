@@ -49,12 +49,18 @@ pub fn engine_bin_name(slug: &str) -> &'static str {
 pub const HEADER_HEIGHT: f32 = 64.0;
 pub const BOTTOM_BAR_HEIGHT: f32 = 56.0;
 pub const INSPECTOR_WIDTH: f32 = 424.0;
-pub const CONTROL_H: f32 = 36.0;
+pub const CONTROL_H: f32 = 34.0;
 // Python spec is 140px, but egui's ui.horizontal() rows reserve
-// interact_size.y (36px) of vertical space each regardless of content
-// (Placer::advance_after_rects expands by the frame rect), so the same
-// content needs more room than Qt's compact rows.
-pub const TELEMETRY_DECK_HEIGHT: f32 = 162.0;
+// interact_size.y of vertical space each regardless of content, so the
+// same content needs slightly more room than Qt's compact rows.
+pub const TELEMETRY_DECK_HEIGHT: f32 = 148.0;
+pub const WORKSPACE_GAP: f32 = 12.0;
+pub const CARD_PAD_X: f32 = 16.0;
+pub const CARD_PAD_Y: f32 = 14.0;
+pub const CARD_GAP: f32 = 12.0;
+pub const FIELD_GAP: f32 = 12.0;
+pub const LABEL_GAP: f32 = 6.0;
+pub const TOGGLE_ROW_H: f32 = 26.0;
 pub const RADIUS: f32 = 12.0;
 pub const CONTROL_RADIUS: f32 = 6.0;
 pub const SEGMENT_RADIUS: f32 = CONTROL_RADIUS;
@@ -331,9 +337,12 @@ pub fn apply_theme(ctx: &egui::Context) {
     ctx.set_visuals(visuals);
 
     let mut style = (*ctx.style()).clone();
-    style.spacing.item_spacing = vec2(8.0, 6.0);
+    style.spacing.item_spacing = vec2(10.0, 8.0);
     style.spacing.button_padding = vec2(14.0, 0.0);
-    style.spacing.interact_size = vec2(36.0, 36.0);
+    style.spacing.interact_size = vec2(24.0, 24.0);
+    style.spacing.scroll.bar_width = 4.0;
+    style.spacing.scroll.bar_inner_margin = 4.0;
+    style.spacing.scroll.bar_outer_margin = 2.0;
     style.spacing.slider_width = 140.0;
     style.spacing.slider_rail_height = 4.0;
     // Base type scale (ui_theme.py: QWidget/QLabel 15px, buttons 14px).

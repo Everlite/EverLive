@@ -308,60 +308,47 @@ impl HostSampler {
         if !self.gpu_probed {
             self.gpu_probed = true;
             if let Ok(entries) = std::fs::read_dir("/sys/class/drm") {
-                let mut candidates: Vec<std::path::PathBuf> = entries
+                let mut cards: Vec<std::path::PathBuf> = entries
                     .flatten()
                     .filter_map(|e| {
                         let name = e.file_name();
                         let s = name.to_str()?;
                         if s.starts_with("card") && !s.contains('-') {
-                            let p = e.path().join("device/gpu_busy_percent");
-                            if p.is_file() {
-                                return Some(p);
-                            }
+                            Some(e.path().join("device"))
+                        } else {
+                            None
                         }
-                        None
                     })
                     .collect();
-                candidates.sort();
-                for busy in &candidates {
-                    if self.gpu_busy_path.is_none() {
-                        self.gpu_busy_path = Some(busy.clone());
-                    }
-                    if let Some(dev) = busy.parent() {
+                cards.sort();
+                let candidates: Vec<(std::path::PathBuf, Option<u64>, bool)> = cards
+                    .into_iter()
+                    .map(|dev| {
                         let used = dev.join("mem_info_vram_used");
                         let total = dev.join("mem_info_vram_total");
-                        if used.is_file() && total.is_file() {
-                            self.gpu_busy_path = Some(busy.clone());
-                            self.vram_used_path = Some(used);
-                            self.vram_total_path = Some(total);
-                            break;
-                        }
+                        let vram_total = if used.is_file() && total.is_file() {
+                            std::fs::read_to_string(&total)
+                                .ok()
+                                .and_then(|s| s.trim().parse::<u64>().ok())
+                        } else {
+                            None
+                        };
+                        let has_busy = dev.join("gpu_busy_percent").is_file();
+                        (dev, vram_total, has_busy)
+                    })
+                    .collect();
+                if let Some(best_idx) = select_best_drm_card(&candidates) {
+                    let (ref dev, vram_total, has_busy) = candidates[best_idx];
+                    if vram_total.is_some() {
+                        self.vram_used_path = Some(dev.join("mem_info_vram_used"));
+                        self.vram_total_path = Some(dev.join("mem_info_vram_total"));
                     }
-                }
-            }
-            if self.vram_total_path.is_none() {
-                if let Ok(entries) = std::fs::read_dir("/sys/class/drm") {
-                    let mut cards: Vec<std::path::PathBuf> = entries
-                        .flatten()
-                        .filter_map(|e| {
-                            let name = e.file_name();
-                            let s = name.to_str()?;
-                            if s.starts_with("card") && !s.contains('-') {
-                                Some(e.path().join("device"))
-                            } else {
-                                None
-                            }
-                        })
-                        .collect();
-                    cards.sort();
-                    for dev in cards {
-                        let used = dev.join("mem_info_vram_used");
-                        let total = dev.join("mem_info_vram_total");
-                        if used.is_file() && total.is_file() {
-                            self.vram_used_path = Some(used);
-                            self.vram_total_path = Some(total);
-                            break;
-                        }
+                    if has_busy {
+                        self.gpu_busy_path = Some(dev.join("gpu_busy_percent"));
+                    } else if let Some((fb_dev, _, _)) =
+                        candidates.iter().find(|(_, _, busy)| *busy)
+                    {
+                        self.gpu_busy_path = Some(fb_dev.join("gpu_busy_percent"));
                     }
                 }
             }
@@ -386,6 +373,29 @@ impl HostSampler {
             .and_then(|s| s.trim().parse::<u64>().ok());
         (used, total)
     }
+}
+
+fn select_best_drm_card(candidates: &[(std::path::PathBuf, Option<u64>, bool)]) -> Option<usize> {
+    let mut best_vram: Option<(usize, u64, bool)> = None;
+    for (idx, (_, vram_total, has_busy)) in candidates.iter().enumerate() {
+        if let Some(total) = *vram_total {
+            if total > 0 {
+                let better = match best_vram {
+                    None => true,
+                    Some((_, best_total, best_busy)) => {
+                        total > best_total || (total == best_total && *has_busy && !best_busy)
+                    }
+                };
+                if better {
+                    best_vram = Some((idx, total, *has_busy));
+                }
+            }
+        }
+    }
+    if let Some((idx, _, _)) = best_vram {
+        return Some(idx);
+    }
+    candidates.iter().position(|(_, _, has_busy)| *has_busy)
 }
 
 fn parse_proc_stat_line(content: &str) -> Option<(u64, u64)> {
@@ -578,5 +588,36 @@ mod tests {
         assert_eq!(t.cpu_pct, 23.5);
         assert_eq!(t.gpu_pct, Some(41));
         assert_eq!(t.vram_summary().as_deref(), Some("VRAM: 4.0 / 16.0 GB"));
+    }
+
+    #[test]
+    fn select_best_drm_card_prefers_largest_vram_over_igpu_carveout() {
+        let igpu = (
+            std::path::PathBuf::from("/sys/class/drm/card0/device"),
+            Some(512 * 1024 * 1024),
+            true,
+        );
+        let dgpu = (
+            std::path::PathBuf::from("/sys/class/drm/card1/device"),
+            Some(8 * 1024 * 1024 * 1024),
+            true,
+        );
+        assert_eq!(select_best_drm_card(&[igpu, dgpu]), Some(1));
+    }
+
+    #[test]
+    fn select_best_drm_card_falls_back_to_gpu_busy_only() {
+        let c0 = (
+            std::path::PathBuf::from("/sys/class/drm/card0/device"),
+            None,
+            false,
+        );
+        let c1 = (
+            std::path::PathBuf::from("/sys/class/drm/card1/device"),
+            None,
+            true,
+        );
+        assert_eq!(select_best_drm_card(&[c0, c1]), Some(1));
+        assert_eq!(select_best_drm_card(&[]), None);
     }
 }
