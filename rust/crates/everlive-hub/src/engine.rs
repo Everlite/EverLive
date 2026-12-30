@@ -204,6 +204,7 @@ pub fn stop_vfio_daemon(wait: Duration) -> bool {
         ));
     }
     for args in [
+        vec!["systemctl", "--user", "stop", "everlive.service"],
         vec!["systemctl", "--user", "stop", "everlive-userd"],
         vec!["pkill", "-x", "everlive_userd"],
         vec!["pkill", "-x", "opengc570d-userd"],
@@ -360,6 +361,17 @@ impl LaunchOptions {
             fg_flow_scale: s.fg_flow_scale,
             fg_perf_mode: s.fg_perf_mode,
             fg_low_latency: s.fg_low_latency,
+            audio_tap: if s.audio_tap {
+                Some("everlive_tap".to_string())
+            } else {
+                None
+            },
+            v4l2_device: if s.v4l2_loopback {
+                Some("/dev/video10".to_string())
+            } else {
+                None
+            },
+            volume: s.volume.clamp(0.0, 1.5),
             ..LaunchOptions::default()
         }
     }
@@ -1071,5 +1083,23 @@ mod tests {
         );
         assert_eq!(crate::theme::engine_bin_name("hwsuhd"), "hws_user_streamer");
         assert_eq!(crate::theme::engine_bin_name("gc570d"), "opengc570d-userd");
+    }
+
+    #[test]
+    fn from_settings_forwards_tap_v4l2_and_volume() {
+        let s = Settings {
+            audio_tap: true,
+            v4l2_loopback: true,
+            volume: 0.75,
+            ..Settings::default()
+        };
+        let opts = LaunchOptions::from_settings(&s);
+        assert_eq!(opts.audio_tap.as_deref(), Some("everlive_tap"));
+        assert_eq!(opts.v4l2_device.as_deref(), Some("/dev/video10"));
+        assert!((opts.volume - 0.75).abs() < 1e-6);
+        let cmd = build_streamer_cmd("/bin/streamer", "", &opts, &s);
+        assert!(cmd.windows(2).any(|w| w == ["--audio-tap", "everlive_tap"]));
+        assert!(cmd.windows(2).any(|w| w == ["--v4l2", "/dev/video10"]));
+        assert!(cmd.windows(2).any(|w| w == ["--volume", "0.75"]));
     }
 }

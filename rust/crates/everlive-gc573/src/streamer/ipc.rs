@@ -723,6 +723,8 @@ pub unsafe fn apply_ipc_command(
             }
 
             framegen_apply_config();
+            STATS_DIRTY.store(true, Ordering::Relaxed);
+            osd_card_invalidate();
             println!(
                 "[IPC] Frame generation: {} {}x ({}, flow {}%, perf {}, low-latency {})",
                 framegen_mode_name(mode),

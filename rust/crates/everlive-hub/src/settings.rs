@@ -148,6 +148,9 @@ pub struct Settings {
     // First-run onboarding state (viewer_dialogs.py saved_cfg keys).
     pub onboarding_dismissed: bool,
     pub onboarding_completed: bool,
+    // Card selection & audio volume (persisted by Python Hub too).
+    pub volume: f64,
+    pub card_pci: String,
 }
 
 impl Default for Settings {
@@ -201,6 +204,8 @@ impl Default for Settings {
             reduced_motion: false,
             onboarding_dismissed: false,
             onboarding_completed: false,
+            volume: 1.0,
+            card_pci: String::new(),
         }
     }
 }
@@ -377,6 +382,10 @@ pub fn load_from(path: &std::path::Path) -> Settings {
     bool_key!(reduced_motion, "reduced_motion", false);
     bool_key!(onboarding_dismissed, "onboarding_dismissed", false);
     bool_key!(onboarding_completed, "onboarding_completed", false);
+    s.volume = everlive_core::json::json_get_double(json, "volume")
+        .unwrap_or(1.0)
+        .clamp(0.0, 1.5);
+    str_key!(card_pci, "card_pci", "");
     s
 }
 
@@ -459,18 +468,128 @@ pub fn to_json(s: &Settings) -> String {
     entry(&mut w, "reduced_motion", b(s.reduced_motion));
     entry(&mut w, "onboarding_dismissed", b(s.onboarding_dismissed));
     entry(&mut w, "onboarding_completed", b(s.onboarding_completed));
+    entry(&mut w, "volume", format!("{:.2}", s.volume.clamp(0.0, 1.5)));
+    entry(&mut w, "card_pci", q(&s.card_pci));
     w.push_str("\n}\n");
     w
 }
 
-/// `save_settings(data)`: merge into the current settings and write the
-/// file. Failures are swallowed like the Python original.
+const KNOWN_JSON_KEYS: &[&str] = &[
+    "v4l2_loopback",
+    "aspect_ratio",
+    "osd_enabled",
+    "osd_position",
+    "quicknav_enabled",
+    "quicknav_fs_only",
+    "audio_tap",
+    "hdr_tonemap",
+    "hdr_exposure",
+    "scale_mode",
+    "audio_channels",
+    "fg_hud_preset",
+    "framegen_mode",
+    "fg_multiplier",
+    "fg_backend",
+    "fg_dedup",
+    "fg_flow_scale",
+    "fg_perf_mode",
+    "fg_low_latency",
+    "uvc_framegen",
+    "uvc_fg_backend",
+    "uvc_fg_multiplier",
+    "uvc_fg_dedup",
+    "uvc_fullscreen_stats",
+    "minimize_to_tray",
+    "duo_input",
+    "duo_edid_bridge",
+    "popout_window",
+    "ui_mode",
+    "rec_fps",
+    "rec_source",
+    "rec_encoder",
+    "rec_quality",
+    "rec_format",
+    "rec_audio",
+    "rec_dir",
+    "led_mode",
+    "edid_profile",
+    "edid_custom_path",
+    "streamer_mode",
+    "vsync",
+    "fullscreen",
+    "autostart",
+    "reduced_motion",
+    "onboarding_dismissed",
+    "onboarding_completed",
+    "volume",
+    "card_pci",
+];
+
+/// Merge `s` with any unknown top-level keys from `existing` (e.g. Python-only
+/// fields like `preset`, `multiview_volumes`, `pip_enabled`) so shared
+/// `~/.config/everlive/settings.json` files round-trip without data loss.
+pub fn merge_json(existing: Option<&str>, s: &Settings) -> String {
+    let base = to_json(s);
+    let Some(raw) = existing else {
+        return base;
+    };
+    let bytes = raw.as_bytes();
+    let mut parser = everlive_core::jsmn::Parser::new();
+    let mut tokens = [everlive_core::jsmn::Token::UNINITIALIZED; 512];
+    let count = match everlive_core::jsmn::parse(&mut parser, bytes, Some(&mut tokens)) {
+        Ok(n) if n > 0 && tokens[0].typ == everlive_core::jsmn::JsmnType::Object => n,
+        _ => return base,
+    };
+
+    let mut extras: Vec<(&str, &str)> = Vec::new();
+    let mut i = 1usize;
+    while i + 1 < count {
+        let tok = tokens[i];
+        if tok.parent == 0 && tok.typ == everlive_core::jsmn::JsmnType::String && tok.size == 1 {
+            let ks = tok.start.max(0) as usize;
+            let ke = tok.end.max(0) as usize;
+            if ks <= ke && ke <= raw.len() {
+                let key = &raw[ks..ke];
+                let val = tokens[i + 1];
+                if !KNOWN_JSON_KEYS.contains(&key) && val.start >= 0 && val.end >= val.start {
+                    let (vs, ve) = if val.typ == everlive_core::jsmn::JsmnType::String {
+                        (
+                            (val.start as usize).saturating_sub(1),
+                            (val.end as usize + 1).min(raw.len()),
+                        )
+                    } else {
+                        (val.start as usize, (val.end as usize).min(raw.len()))
+                    };
+                    if vs <= ve && ve <= raw.len() {
+                        extras.push((key, &raw[vs..ve]));
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+
+    if extras.is_empty() {
+        return base;
+    }
+    let mut out = base.trim_end_matches("\n}\n").to_string();
+    for (k, v) in extras {
+        out.push_str(&format!(",\n  \"{}\": {}", json_escape(k), v));
+    }
+    out.push_str("\n}\n");
+    out
+}
+
+/// `save_settings(data)`: merge into the current settings file on disk and
+/// write back. Failures are swallowed like the Python original.
 pub fn save(s: &Settings) {
     let dir = config_dir();
     if std::fs::create_dir_all(&dir).is_err() {
         return;
     }
-    let _ = std::fs::write(config_file(), to_json(s));
+    let path = config_file();
+    let existing = std::fs::read_to_string(&path).ok();
+    let _ = std::fs::write(path, merge_json(existing.as_deref(), s));
 }
 
 #[cfg(test)]
@@ -603,5 +722,29 @@ mod tests {
         assert_eq!(s.osd_position, "bottom"); // alias normalized
         assert_eq!(s.edid_profile, "default"); // bitstream migrated
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn merge_json_preserves_unknown_python_keys() {
+        let existing = r#"{
+  "volume": 0.75,
+  "preset": "gaming",
+  "pip_enabled": true,
+  "multiview_volumes": {"0000:0a:00.0": 0.8},
+  "framegen_mode": "off"
+}"#;
+        let s = Settings {
+            framegen_mode: "2x".into(),
+            volume: 1.25,
+            card_pci: "0000:0a:00.0".into(),
+            ..Default::default()
+        };
+        let merged = merge_json(Some(existing), &s);
+        assert!(merged.contains("\"framegen_mode\": \"2x\""));
+        assert!(merged.contains("\"volume\": 1.25"));
+        assert!(merged.contains("\"card_pci\": \"0000:0a:00.0\""));
+        assert!(merged.contains("\"preset\": \"gaming\""));
+        assert!(merged.contains("\"pip_enabled\": true"));
+        assert!(merged.contains("\"multiview_volumes\": {\"0000:0a:00.0\": 0.8}"));
     }
 }
