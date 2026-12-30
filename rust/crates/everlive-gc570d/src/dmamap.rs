@@ -238,11 +238,15 @@ pub fn dma_alloc_coherent(dev: &Gc570dDev, size: usize) -> Option<DmaBuffer> {
             unsafe {
                 libc::munmap(vaddr, aligned);
             }
+            let exe_hint = std::env::current_exe()
+                .map(|p| p.display().to_string())
+                .unwrap_or_else(|_| "opengc570d-userd".to_string());
             eprintln!(
-                "[gc570d ERR ] VFIO_IOMMU_MAP_DMA failed (size={} iova=0x{:x}): {}\n              Fix: sudo setcap cap_ipc_lock=+ep tools/opengc570d-userd/opengc570d-userd",
+                "[gc570d ERR ] VFIO_IOMMU_MAP_DMA failed (size={} iova=0x{:x}): {}\n              Fix: sudo setcap cap_ipc_lock=+ep {}",
                 aligned,
                 iova,
-                std::io::Error::from_raw_os_error(-e)
+                std::io::Error::from_raw_os_error(-e),
+                exe_hint
             );
             return None;
         }

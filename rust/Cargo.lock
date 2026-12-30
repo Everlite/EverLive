@@ -117,6 +117,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "async-trait"
+version = "0.1.95"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1e479a42d1e9018dfd6bc42c7c719078ec5a9f697a53520cbdf076569af6fcf9"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.12",
+]
+
+[[package]]
 name = "atomic-waker"
 version = "1.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -400,6 +411,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "crossbeam-queue"
+version = "0.3.14"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "03e8bd762f7479489c70ed6c768ddca99d7296857de437a68dcb2a94365b3fae"
+dependencies = [
+ "crossbeam-utils",
+]
+
+[[package]]
 name = "crossbeam-utils"
 version = "0.8.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -589,6 +609,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "endi"
+version = "1.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "66b7e2430c6dff6a955451e2cfc438f09cea1965a9d6f87f7e3b90decc014099"
+
+[[package]]
 name = "epaint"
 version = "0.29.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -635,15 +661,16 @@ checksum = "95ed5e28ad74ffc073f621053b6e5e3e71a105add6990d4a060a455a52a53057"
 
 [[package]]
 name = "everlive-cam"
-version = "0.4.0"
+version = "2.2.1"
 dependencies = [
  "everlive-core",
  "libc",
+ "zune-jpeg",
 ]
 
 [[package]]
 name = "everlive-core"
-version = "0.4.0"
+version = "2.2.1"
 dependencies = [
  "libc",
  "serde_json",
@@ -651,7 +678,7 @@ dependencies = [
 
 [[package]]
 name = "everlive-ctl"
-version = "0.4.0"
+version = "2.2.1"
 dependencies = [
  "everlive-core",
  "libc",
@@ -659,7 +686,7 @@ dependencies = [
 
 [[package]]
 name = "everlive-gc570d"
-version = "0.4.0"
+version = "2.2.1"
 dependencies = [
  "everlive-core",
  "everlive-osd",
@@ -668,7 +695,7 @@ dependencies = [
 
 [[package]]
 name = "everlive-gc573"
-version = "0.4.0"
+version = "2.2.1"
 dependencies = [
  "everlive-core",
  "everlive-osd",
@@ -677,10 +704,12 @@ dependencies = [
 
 [[package]]
 name = "everlive-hub"
-version = "0.4.0"
+version = "2.2.1"
 dependencies = [
  "eframe",
  "everlive-core",
+ "everlive-uvc",
+ "ksni",
  "libc",
  "raw-window-handle",
  "winit",
@@ -688,7 +717,7 @@ dependencies = [
 
 [[package]]
 name = "everlive-hws"
-version = "0.4.0"
+version = "2.2.1"
 dependencies = [
  "everlive-core",
  "everlive-osd",
@@ -697,15 +726,25 @@ dependencies = [
 
 [[package]]
 name = "everlive-osd"
-version = "0.4.0"
+version = "2.2.1"
 dependencies = [
  "everlive-core",
  "libc",
 ]
 
 [[package]]
+name = "everlive-uvc"
+version = "2.2.1"
+dependencies = [
+ "everlive-core",
+ "everlive-osd",
+ "libc",
+ "zune-jpeg",
+]
+
+[[package]]
 name = "everlive-v4l2-cam"
-version = "0.4.0"
+version = "2.2.1"
 dependencies = [
  "everlive-core",
  "everlive-v4l2-preload",
@@ -713,7 +752,7 @@ dependencies = [
 
 [[package]]
 name = "everlive-v4l2-gc570d"
-version = "0.4.0"
+version = "2.2.1"
 dependencies = [
  "everlive-core",
  "everlive-v4l2-preload",
@@ -721,7 +760,7 @@ dependencies = [
 
 [[package]]
 name = "everlive-v4l2-gc570d-test"
-version = "0.4.0"
+version = "2.2.1"
 dependencies = [
  "everlive-core",
  "everlive-v4l2-preload",
@@ -729,7 +768,7 @@ dependencies = [
 
 [[package]]
 name = "everlive-v4l2-gc573"
-version = "0.4.0"
+version = "2.2.1"
 dependencies = [
  "everlive-core",
  "everlive-v4l2-preload",
@@ -737,7 +776,7 @@ dependencies = [
 
 [[package]]
 name = "everlive-v4l2-gc573-test"
-version = "0.4.0"
+version = "2.2.1"
 dependencies = [
  "everlive-core",
  "everlive-v4l2-preload",
@@ -745,7 +784,7 @@ dependencies = [
 
 [[package]]
 name = "everlive-v4l2-hwsuhd"
-version = "0.4.0"
+version = "2.2.1"
 dependencies = [
  "everlive-core",
  "everlive-v4l2-preload",
@@ -753,7 +792,7 @@ dependencies = [
 
 [[package]]
 name = "everlive-v4l2-hwsuhd-test"
-version = "0.4.0"
+version = "2.2.1"
 dependencies = [
  "everlive-core",
  "everlive-v4l2-preload",
@@ -761,7 +800,7 @@ dependencies = [
 
 [[package]]
 name = "everlive-v4l2-preload"
-version = "0.4.0"
+version = "2.2.1"
 dependencies = [
  "everlive-core",
  "libc",
@@ -769,11 +808,17 @@ dependencies = [
 
 [[package]]
 name = "everlive-v4l2-preload-tests"
-version = "0.4.0"
+version = "2.2.1"
 dependencies = [
  "everlive-core",
  "libc",
 ]
+
+[[package]]
+name = "fastrand"
+version = "2.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
 name = "fdeflate"
@@ -845,10 +890,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "futures-channel"
+version = "0.3.34"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b1f9e3d69d39e4862ffed03ed071a76f9a13ba1d9109d355b0f0aa6b15e393c4"
+dependencies = [
+ "futures-core",
+]
+
+[[package]]
 name = "futures-core"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "92d699e522242e69e3003b94ecc1f960f3a5e015aa7c5d7486e65ad01dd94f5e"
+
+[[package]]
+name = "futures-io"
+version = "0.3.34"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "53c0fa8157de1303bfffdaa1cc2a673bfffb60102f76b0ef4441659124373fed"
+
+[[package]]
+name = "futures-macro"
+version = "0.3.34"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9fb9654ba8355388abeb8dcb4fc62f511300867002afc858860463bdd9fe0c44"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.12",
+]
 
 [[package]]
 name = "futures-task"
@@ -863,6 +934,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0d50a92467f8ba5dd6e3ee5d4bd04d73ab2e4e1c44474a0674821dfce14b79bc"
 dependencies = [
  "futures-core",
+ "futures-macro",
  "futures-task",
  "pin-project-lite",
  "slab",
@@ -1079,6 +1151,12 @@ name = "hermit-abi"
 version = "0.5.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e17592d60ebacc7d5e169f4663c5f84f9161cc90328abcfe8456f41e4dfcb284"
+
+[[package]]
+name = "hex"
+version = "0.4.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
 name = "hexf-parse"
@@ -1314,6 +1392,23 @@ name = "khronos_api"
 version = "3.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
+
+[[package]]
+name = "ksni"
+version = "0.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9099ded0b0743cfa2f5a3ac0794528a51f0f22fb340b74e0c1df2e33202c76e0"
+dependencies = [
+ "crossbeam-queue",
+ "futures-channel",
+ "futures-util",
+ "pastey",
+ "rustc-hash 2.1.5",
+ "serde",
+ "task-local",
+ "zbus",
+ "zruntime 0.2.5",
+]
 
 [[package]]
 name = "libc"
@@ -1854,6 +1949,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "ordered-stream"
+version = "0.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7e27344bab6bd370563c941d3bc338c1af8c6b93245abbe4a9a75f7c03a8c41f"
+dependencies = [
+ "futures-core",
+ "pin-project-lite",
+]
+
+[[package]]
 name = "owned_ttf_parser"
 version = "0.25.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1890,6 +1995,12 @@ name = "paste"
 version = "1.0.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "57c0d7b74b563b49d38dae00a0c37d4d6de9b432382b2892f0574ddcae73fd0a"
+
+[[package]]
+name = "pastey"
+version = "0.2.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7a28d003a040eac4d70a6c40185593e79451f27a6e870dcdfb90b53fa7b2083b"
 
 [[package]]
 name = "percent-encoding"
@@ -2161,6 +2272,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8437a8b4601ee770ce0c773480d21c760ee62f8fd64acfa662c4ab70a984f7a9"
 dependencies = [
  "serde_core",
+ "serde_derive",
 ]
 
 [[package]]
@@ -2194,6 +2306,17 @@ dependencies = [
  "serde",
  "serde_core",
  "zmij",
+]
+
+[[package]]
+name = "serde_repr"
+version = "0.1.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8d3b1629de253c70a0508c3899572da79ca359fdab27c7920ff00406df418906"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.12",
 ]
 
 [[package]]
@@ -2398,6 +2521,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "task-local"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2972044a9e5e448a506a7ff6f0d03b566d8ef4cd6918a58fc59835a0f8666626"
+dependencies = [
+ "pin-project-lite",
+]
+
+[[package]]
+name = "tempfile"
+version = "3.27.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
+dependencies = [
+ "fastrand",
+ "getrandom",
+ "once_cell",
+ "rustix 1.1.7",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "termcolor"
 version = "1.4.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2554,6 +2699,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "uds_windows"
+version = "1.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f2f6fb2847f6742cd76af783a2a2c49e9375d0a111c7bef6f71cd9e738c72d6e"
+dependencies = [
+ "memoffset",
+ "tempfile",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2603,6 +2759,17 @@ name = "utf_types"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a3b425286980a367278453f3b6d28cdcb134b574e5a35824a6ff5eebad50bb6"
+
+[[package]]
+name = "uuid"
+version = "1.30.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "22fba122fa19a06b197404c06a270ca3f71336b6be37e3caacbb1f8060bd844b"
+dependencies = [
+ "js-sys",
+ "serde_core",
+ "wasm-bindgen",
+]
 
 [[package]]
 name = "version_check"
@@ -3264,6 +3431,66 @@ dependencies = [
 ]
 
 [[package]]
+name = "zbus"
+version = "6.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8be2b504253f0d71dd7b6ac3c8e192b8074715b8a1ab368be6701223a8f35788"
+dependencies = [
+ "async-trait",
+ "bitflags 2.13.3",
+ "endi",
+ "futures-core",
+ "hex",
+ "libc",
+ "ordered-stream",
+ "serde",
+ "serde_repr",
+ "uds_windows",
+ "uuid",
+ "windows-sys 0.101.0",
+ "winnow",
+ "zbus_macros",
+ "zbus_utils",
+ "zcheapstr",
+ "zocket",
+ "zruntime 0.3.1",
+]
+
+[[package]]
+name = "zbus_macros"
+version = "6.11.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "18e51f77d7cf7051b9b5857d3e9b96f441b6465aa7b32c50010ee87b67b9b404"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.12",
+ "zbus_utils",
+]
+
+[[package]]
+name = "zbus_utils"
+version = "6.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a7e8e49bed430910cae6500b5908ba2ed2cecdcf7a1a545a28cf0b7b31bc7434"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "serde",
+ "syn 3.0.12",
+ "winnow",
+]
+
+[[package]]
+name = "zcheapstr"
+version = "1.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2da34e7164b75d803c3197b86e6cf61b874106fbd472c5082575a8bc5fbd0907"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "zerocopy"
 version = "0.8.66"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3348,3 +3575,53 @@ name = "zmij"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
+
+[[package]]
+name = "zocket"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "be8eafa6d56f6eb4297814ce6df32f8a08a4f48a045e6afcc64704ef7c5cb291"
+dependencies = [
+ "libc",
+ "windows-sys 0.101.0",
+]
+
+[[package]]
+name = "zruntime"
+version = "0.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "48c0667dd8e1db295f4b839a567215743351653ab1668026f47bf8ebc848eb23"
+dependencies = [
+ "futures-core",
+ "futures-io",
+ "libc",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "zruntime"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e2cd8a3fd6e3ebdf7f59450972a15f22d86fb97c6e6b07b574f9c7391ec20e4f"
+dependencies = [
+ "futures-core",
+ "futures-io",
+ "libc",
+ "windows-sys 0.101.0",
+ "zocket",
+]
+
+[[package]]
+name = "zune-core"
+version = "0.4.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3f423a2c17029964870cfaabb1f13dfab7d092a62a29a89264f4d36990ca414a"
+
+[[package]]
+name = "zune-jpeg"
+version = "0.4.21"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "29ce2c8a9384ad323cf564b67da86e21d3cfdff87908bc1223ed5c99bc792713"
+dependencies = [
+ "zune-core",
+]

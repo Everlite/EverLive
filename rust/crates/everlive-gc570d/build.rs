@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-only
 //! Build script for everlive-gc570d.
 //!
-//! Generates the 3000-nit HDR-to-SDR lookup table from the C driver's
-//! data file (`tools/opengc570d-userd/data/gc570d_hdr_lut_3000.inc`) so the
-//! Rust port consumes the exact same 512 words as `gc570d-hw.c` instead of
-//! a re-typed copy.
+//! Generates the 3000-nit HDR-to-SDR lookup table from the crate's
+//! self-contained data file (`data/gc570d_hdr_lut_3000.inc`) so the
+//! Rust port builds standalone without referencing `tools/opengc570d-userd/`.
 
 use std::env;
 use std::fs;
@@ -12,8 +11,7 @@ use std::path::Path;
 
 fn main() {
     let manifest_dir = env::var("CARGO_MANIFEST_DIR").unwrap();
-    let inc = Path::new(&manifest_dir)
-        .join("../../../tools/opengc570d-userd/data/gc570d_hdr_lut_3000.inc");
+    let inc = Path::new(&manifest_dir).join("data/gc570d_hdr_lut_3000.inc");
     println!("cargo:rerun-if-changed={}", inc.display());
 
     let src = fs::read_to_string(&inc).unwrap_or_else(|e| {

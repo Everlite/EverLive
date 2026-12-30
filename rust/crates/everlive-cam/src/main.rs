@@ -33,6 +33,7 @@ const CAMD_DEFAULT_SHM: &str = "/everlive_cam_v4l2_shm";
 const CAMD_BUFFERS: usize = 2;
 const CAMD_MAX_W: u32 = 3840;
 const CAMD_MAX_H: u32 = 2160;
+const CAMD_V4L2_PIX_FMT_MJPEG: u32 = u32::from_le_bytes(*b"MJPG");
 
 // ---------------------------------------------------------------------------
 // getopt_long binding (glibc; not exposed by the libc crate on linux-gnu)
@@ -345,12 +346,14 @@ fn set_format(c: &mut Cam, fourcc: u32, w: u32, h: u32, fps: u32) -> i32 {
     0
 }
 
-/// Pick the first of YUYV, NV12 that runs at the requested size and rate;
+/// Pick the first of YUYV, NV12, MJPEG that runs at the requested size and rate;
 /// if none reaches the rate, the format with the best rate wins.
-///
-/// MJPEG is deliberately absent (see the crate-level parity notes).
 fn negotiate(c: &mut Cam, w: u32, h: u32, fps: u32) -> i32 {
-    const ORDER: [u32; 2] = [V4L2_PIX_FMT_YUYV, V4L2_PIX_FMT_NV12];
+    const ORDER: [u32; 3] = [
+        V4L2_PIX_FMT_YUYV,
+        V4L2_PIX_FMT_NV12,
+        CAMD_V4L2_PIX_FMT_MJPEG,
+    ];
     let mut pick = 0u32;
     let mut pick_rate = 0.0f64;
     for &fmt in ORDER.iter() {
@@ -512,6 +515,66 @@ fn nv12_to_yuyv(c: &Cam, src: &[u8], dst: &mut [u8]) -> bool {
         }
     }
     true
+}
+
+/// Convert packed RGB24 pixels (`width * height * 3`) to BT.601 YUYV (`width * height * 2`).
+fn rgb_to_yuyv(rgb: &[u8], width: usize, height: usize, dst: &mut [u8]) -> bool {
+    if width < 2
+        || width % 2 != 0
+        || rgb.len() < width * height * 3
+        || dst.len() < width * height * 2
+    {
+        return false;
+    }
+    let clamp_u8 = |v: i32| v.clamp(0, 255) as u8;
+    for y in 0..height {
+        let row = &rgb[y * width * 3..(y + 1) * width * 3];
+        let out = &mut dst[y * width * 2..(y + 1) * width * 2];
+        for x in (0..width).step_by(2) {
+            let (r0, g0, b0) = (
+                row[x * 3] as i32,
+                row[x * 3 + 1] as i32,
+                row[x * 3 + 2] as i32,
+            );
+            let (r1, g1, b1) = (
+                row[(x + 1) * 3] as i32,
+                row[(x + 1) * 3 + 1] as i32,
+                row[(x + 1) * 3 + 2] as i32,
+            );
+            let y0 = ((66 * r0 + 129 * g0 + 25 * b0 + 128) >> 8) + 16;
+            let y1 = ((66 * r1 + 129 * g1 + 25 * b1 + 128) >> 8) + 16;
+            let r_avg = (r0 + r1) >> 1;
+            let g_avg = (g0 + g1) >> 1;
+            let b_avg = (b0 + b1) >> 1;
+            let u = ((-38 * r_avg - 74 * g_avg + 112 * b_avg + 128) >> 8) + 128;
+            let v = ((112 * r_avg - 94 * g_avg - 18 * b_avg + 128) >> 8) + 128;
+            out[x * 2] = clamp_u8(y0);
+            out[x * 2 + 1] = clamp_u8(u);
+            out[x * 2 + 2] = clamp_u8(y1);
+            out[x * 2 + 3] = clamp_u8(v);
+        }
+    }
+    true
+}
+
+/// Decode an MJPEG frame via `zune-jpeg` and convert it to YUYV.
+fn mjpeg_to_yuyv(c: &Cam, src: &[u8], dst: &mut [u8]) -> bool {
+    use zune_jpeg::zune_core::colorspace::ColorSpace;
+    use zune_jpeg::zune_core::options::DecoderOptions;
+    let opts = DecoderOptions::default().jpeg_set_out_colorspace(ColorSpace::RGB);
+    let mut dec = zune_jpeg::JpegDecoder::new_with_options(src, opts);
+    let Ok(rgb) = dec.decode() else {
+        return false;
+    };
+    let Some(info) = dec.info() else {
+        return false;
+    };
+    let w = info.width as usize;
+    let h = info.height as usize;
+    if w != c.width as usize || h != c.height as usize {
+        return false;
+    }
+    rgb_to_yuyv(&rgb, w, h, dst)
 }
 
 // ---------------------------------------------------------------------------
@@ -853,6 +916,9 @@ fn run() -> i32 {
                     ok = yuyv_copy(&c, src, &mut yuyv);
                 } else if c.fourcc == V4L2_PIX_FMT_NV12 {
                     ok = nv12_to_yuyv(&c, src, &mut yuyv);
+                } else if c.fourcc == CAMD_V4L2_PIX_FMT_MJPEG {
+                    let used = (b.bytesused as usize).min(src.len());
+                    ok = mjpeg_to_yuyv(&c, &src[..used], &mut yuyv);
                 }
             }
             xioctl(c.fd, VIDIOC_QBUF, &mut b);
@@ -882,4 +948,37 @@ fn run() -> i32 {
         unsafe { libc::close(c.fd) };
     }
     rc
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rgb_to_yuyv_handles_black_and_bounds() {
+        let rgb = [0u8; 4 * 2 * 3];
+        let mut yuyv = [0u8; 4 * 2 * 2];
+        assert!(rgb_to_yuyv(&rgb, 4, 2, &mut yuyv));
+        assert_eq!(&yuyv[0..4], &[16, 128, 16, 128]);
+        assert!(!rgb_to_yuyv(&rgb, 3, 2, &mut yuyv));
+    }
+
+    #[test]
+    fn mjpeg_to_yuyv_rejects_corrupt_data() {
+        let cam = Cam {
+            fd: -1,
+            fourcc: CAMD_V4L2_PIX_FMT_MJPEG,
+            width: 2,
+            height: 2,
+            bytesperline: 0,
+            fps: 30.0,
+            nbufs: 0,
+            bufs: [CamBuf {
+                start: ptr::null_mut(),
+                length: 0,
+            }; CAMD_BUFFERS],
+        };
+        let mut yuyv = [0u8; 8];
+        assert!(!mjpeg_to_yuyv(&cam, b"not-a-jpeg", &mut yuyv));
+    }
 }

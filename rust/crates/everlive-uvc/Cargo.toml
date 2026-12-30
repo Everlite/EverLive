@@ -1,0 +1,22 @@
+[package]
+name = "everlive-uvc"
+description = "EverLive USB/UVC display engine & AVerMedia GC553G2 control (Rust port of everlive_display.c + gc553g2_control.py)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version = "1.76"
+autobins = false
+
+[lib]
+name = "everlive_uvc"
+path = "src/lib.rs"
+
+[[bin]]
+name = "everlive-display"
+path = "src/main.rs"
+
+[dependencies]
+everlive-core = { path = "../everlive-core" }
+everlive-osd = { path = "../everlive-osd" }
+libc = "0.2"
+zune-jpeg = "0.4"

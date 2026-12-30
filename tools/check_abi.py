@@ -98,6 +98,15 @@ def main() -> int:
         REPO_ROOT / "tools" / "openhws-userd" / "libhwsuhd-v4l2.so",
         REPO_ROOT / "tools" / "everlive-cam" / "libeverlive-cam-v4l2.so",
     ]
+    rust_shims = [
+        REPO_ROOT / "rust" / "target" / "release" / "libgc573_v4l2.so",
+        REPO_ROOT / "rust" / "target" / "release" / "libgc570d_v4l2.so",
+        REPO_ROOT / "rust" / "target" / "release" / "libhwsuhd_v4l2.so",
+        REPO_ROOT / "rust" / "target" / "release" / "libeverlive_cam_v4l2.so",
+    ]
+    for rs in rust_shims:
+        if rs.is_file():
+            shims.append(rs)
     vk_pacer = REPO_ROOT / "tools" / "opengc573-userd" / "libeverlive-vk-pacer.so"
     bins = [
         REPO_ROOT / "tools" / "libeverlive-core" / "everlive-ctl",

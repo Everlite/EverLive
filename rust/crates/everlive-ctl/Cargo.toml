@@ -13,3 +13,7 @@ libc = "0.2"
 [[bin]]
 name = "everlive-ctl"
 path = "src/main.rs"
+
+[[bin]]
+name = "everlive-service"
+path = "src/bin/everlive-service.rs"

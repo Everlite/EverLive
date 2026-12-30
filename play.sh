@@ -125,6 +125,11 @@ if [ "${1:-}" = "--all" ]; then
         exit 1
     fi
     ulimit -S -l "$(ulimit -H -l)" 2>/dev/null || true
+    if [ -x "${SCRIPT_DIR}/rust/target/release/everlive-hub" ]; then
+        exec "${SCRIPT_DIR}/rust/target/release/everlive-hub" --all "$@"
+    elif command -v everlive-hub >/dev/null 2>&1; then
+        exec everlive-hub --all "$@"
+    fi
     exec "$(hub_python)" "${SCRIPT_DIR}/tools/everlive/everlive_multi.py" "$@"
 fi
 
@@ -524,8 +529,12 @@ if [ "$HAS_TRAY" -eq 0 ]; then
 fi
 fi
 
-# 5. Launch EverLive Console Hub GUI
-if [ -x "${SCRIPT_DIR}/tools/everlive/.venv/bin/python3" ]; then
+# 5. Launch EverLive Console Hub GUI (prefer native Rust everlive-hub)
+if [ -x "${SCRIPT_DIR}/rust/target/release/everlive-hub" ]; then
+    exec "${SCRIPT_DIR}/rust/target/release/everlive-hub" "$@"
+elif command -v everlive-hub >/dev/null 2>&1; then
+    exec everlive-hub "$@"
+elif [ -x "${SCRIPT_DIR}/tools/everlive/.venv/bin/python3" ]; then
     exec "${SCRIPT_DIR}/tools/everlive/.venv/bin/python3" "${VIEWER}" "$@"
 elif [ -x "${SCRIPT_DIR}/tools/everlive/.venv/bin/python" ]; then
     exec "${SCRIPT_DIR}/tools/everlive/.venv/bin/python" "${VIEWER}" "$@"

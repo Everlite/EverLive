@@ -73,11 +73,43 @@ HWS_ONLY_PATHS := \
 	$(LIBEXECDIR)/hws-vfio-bind.sh \
 	$(SYSLIBDIR)/udev/rules.d/99-hwsuhd-vfio.rules
 
-.PHONY: install install-app install-system install-gc553 install-hws \
+.PHONY: install install-app install-system install-gc553 install-hws install-rust \
 	uninstall uninstall-app uninstall-system uninstall-gc553 uninstall-hws \
 	print-install-files print-install-hws-files test-install distcheck
 
 install: all install-app install-system install-gc553
+
+# Rust-native suite installation (everlive-hub, everlive-ctl, everlive-service,
+# engines, V4L2 preload shims, font licenses, and VFIO cap_ipc_lock).
+install-rust: rust
+	install -d $(DESTDIR)$(BINDIR) $(DESTDIR)$(EVERLIVE_LIBDIR) $(DESTDIR)$(LIBDIR) $(DESTDIR)$(DATADIR)/applications $(DESTDIR)$(DATADIR)/licenses/everlive
+	for b in everlive-hub everlive-ctl everlive-service gc573_user_streamer everlive_userd gc573_user_probe gc573_user_diag opengc570d-userd hws_user_streamer hws_user_probe everlive-display everlive_camd; do \
+		if [ -f rust/target/release/$$b ]; then \
+			install -Dm0755 rust/target/release/$$b $(DESTDIR)$(BINDIR)/$$b; \
+		fi; \
+	done
+	ln -sf everlive-hub $(DESTDIR)$(BINDIR)/everlive
+	for s in libgc573_v4l2.so libgc570d_v4l2.so libhwsuhd_v4l2.so libeverlive_cam_v4l2.so; do \
+		if [ -f rust/target/release/$$s ]; then \
+			install -Dm0755 rust/target/release/$$s $(DESTDIR)$(EVERLIVE_LIBDIR)/$$s; \
+		fi; \
+	done
+	ln -sf libgc573_v4l2.so $(DESTDIR)$(EVERLIVE_LIBDIR)/libgc573-v4l2.so
+	ln -sf libgc570d_v4l2.so $(DESTDIR)$(EVERLIVE_LIBDIR)/libgc570d-v4l2.so
+	ln -sf libhwsuhd_v4l2.so $(DESTDIR)$(EVERLIVE_LIBDIR)/libhwsuhd-v4l2.so
+	ln -sf libeverlive_cam_v4l2.so $(DESTDIR)$(EVERLIVE_LIBDIR)/libeverlive-cam-v4l2.so
+	install -Dm0644 $(GC573_DIR)/libeverlive-fg-native.so $(DESTDIR)$(LIBDIR)/libeverlive-fg-native.so
+	if [ -f $(GC573_DIR)/libeverlive-vk-pacer.so ]; then \
+		install -Dm0644 $(GC573_DIR)/libeverlive-vk-pacer.so $(DESTDIR)$(LIBDIR)/libeverlive-vk-pacer.so; \
+	fi
+	install -Dm0644 $(PKG_DIR)/everlive.desktop $(DESTDIR)$(DATADIR)/applications/everlive.desktop
+	install -Dm0644 rust/crates/everlive-hub/assets/fonts/LICENSE.txt $(DESTDIR)$(DATADIR)/licenses/everlive/FontAwesome-LICENSE.txt
+	install -Dm0644 rust/crates/everlive-hub/assets/fonts/NotoSans-LICENSE.txt $(DESTDIR)$(DATADIR)/licenses/everlive/NotoSans-LICENSE.txt
+	if [ -z "$(DESTDIR)" ] && command -v setcap >/dev/null 2>&1; then \
+		for b in gc573_user_streamer opengc570d-userd hws_user_streamer; do \
+			[ -x $(BINDIR)/$$b ] && setcap cap_ipc_lock=+ep $(BINDIR)/$$b || true; \
+		done; \
+	fi
 
 # Application runtime: Console Hub, launcher, desktop entry, icons and the
 # webcam bridge.  Kept separate so callers can refresh the app without

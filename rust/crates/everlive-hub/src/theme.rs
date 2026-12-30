@@ -40,7 +40,7 @@ pub fn engine_bin_name(slug: &str) -> &'static str {
         MODEL_GC573 => "gc573_user_streamer",
         MODEL_GC570D => "opengc570d-userd",
         MODEL_HWSUHD => "hws_user_streamer",
-        MODEL_GC553G2 => "everlive-cam",
+        MODEL_GC553G2 => "everlive-display",
         _ => "gc573_user_streamer",
     }
 }

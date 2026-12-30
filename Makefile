@@ -104,12 +104,14 @@ GC570D_RUNDIR := $(EVERLIVE_LIBDIR)/$(GC570D_DIR)
 
 L := $(DESTDIR)$(EVERLIVE_LIBDIR)
 
-.PHONY: all core gc573 gc570d fg-native hwsuhd cam test check asan tsan coverage fuzz \
+.PHONY: all legacy core gc573 gc570d fg-native hwsuhd cam test check asan tsan coverage fuzz \
 	fuzz-build clean osd-theme lint lint-c lint-analyzer lint-tidy lint-shell \
 	lint-python release-check abi-check bench docs-check docs-check-external \
 	rust rust-test rust-fmt rust-clippy rust-check
 
-all: core gc573 gc570d cam
+all: rust
+
+legacy: core gc573 gc570d cam
 
 core:
 	+$(MAKE) -C $(CORE_DIR)

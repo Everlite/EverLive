@@ -387,6 +387,32 @@ pub fn build_streamer_cmd(
     settings: &Settings,
 ) -> Vec<String> {
     let mut cmd: Vec<String> = vec![streamer_bin.to_string()];
+    if streamer_bin.ends_with("everlive-display") {
+        if let Some(sock) = &opts.ipc_socket {
+            if !sock.is_empty() {
+                cmd.extend(["--ipc-socket".into(), sock.clone()]);
+            }
+        }
+        if opts.parent_winid != 0 {
+            cmd.extend(["--parent-winid".into(), opts.parent_winid.to_string()]);
+        }
+        if opts.headless {
+            cmd.push("--headless".into());
+        }
+        if opts.fullscreen {
+            cmd.push("--fullscreen".into());
+        }
+        cmd.push(if opts.vsync { "--vsync" } else { "--no-vsync" }.into());
+        if opts.streamer_mode {
+            cmd.push("--streamer-mode".into());
+        }
+        cmd.extend([
+            "--volume".into(),
+            format!("{:.2}", opts.volume.clamp(0.0, 1.5)),
+        ]);
+        cmd.extend(["--hdr".into(), if opts.hdr { "auto" } else { "off" }.into()]);
+        return cmd;
+    }
     if !pci_bdf.is_empty() {
         cmd.push(pci_bdf.to_string());
     }
@@ -614,6 +640,37 @@ pub fn resolve_engine_bin(model_slug: &str) -> PathBuf {
         .get_or_insert_with(std::collections::HashMap::new)
         .insert(model_slug.to_string(), resolved.clone());
     resolved
+}
+
+/// Resolve a shared library (`lib*-v4l2.so`, `libeverlive-cam-v4l2.so`, etc.)
+/// across sibling `lib/`, `EVERLIVE_HUB_ENGINE_DIR/../lib`, and system paths.
+pub fn resolve_sibling_lib(name: &str) -> Option<PathBuf> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    if let Ok(dir) = std::env::var("EVERLIVE_HUB_ENGINE_DIR") {
+        let p = PathBuf::from(dir);
+        dirs.push(p.clone());
+        if let Some(parent) = p.parent() {
+            dirs.push(parent.join("lib"));
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(d) = exe.parent() {
+            dirs.push(d.to_path_buf());
+            if let Some(parent) = d.parent() {
+                dirs.push(parent.join("lib"));
+            }
+        }
+    }
+    dirs.push(PathBuf::from("/usr/local/lib/everlive"));
+    dirs.push(PathBuf::from("/usr/local/lib"));
+    dirs.push(PathBuf::from("/usr/lib/everlive"));
+    for d in dirs {
+        let cand = d.join(name);
+        if cand.is_file() {
+            return Some(cand);
+        }
+    }
+    None
 }
 
 fn resolve_engine_bin_uncached(model_slug: &str) -> PathBuf {

@@ -662,6 +662,135 @@ pub fn evaluate_onboarding_state(input: &OnboardingInput<'_>) -> OnboardingState
     }
 }
 
+/// Classify `everlive-ctl doctor --json` output into a structured
+/// `PermissionFailure` when an environment/permission check fails.
+pub fn classify_doctor_json(json: &str) -> Option<PermissionFailure> {
+    let mut parser = everlive_core::jsmn::Parser::new();
+    let mut tokens = [everlive_core::jsmn::Token::UNINITIALIZED; 512];
+    let count = everlive_core::jsmn::parse(&mut parser, json.as_bytes(), Some(&mut tokens)).ok()?;
+    if count == 0 {
+        return None;
+    }
+
+    let mut checks_idx: Option<usize> = None;
+    let mut i = 1usize;
+    while i + 1 < count {
+        let tok = tokens[i];
+        if tok.parent == 0 && tok.typ == everlive_core::jsmn::JsmnType::String && tok.size == 1 {
+            let ks = tok.start.max(0) as usize;
+            let ke = tok.end.max(0) as usize;
+            if ks <= ke && ke <= json.len() && &json[ks..ke] == "checks" {
+                checks_idx = Some(i + 1);
+                break;
+            }
+        }
+        i += 1;
+    }
+    let arr_idx = checks_idx? as i32;
+    if tokens[arr_idx as usize].typ != everlive_core::jsmn::JsmnType::Array {
+        return None;
+    }
+
+    let mut best: Option<(u8, PermissionFailure)> = None;
+    for tok in tokens.iter().take(count) {
+        if tok.parent != arr_idx || tok.typ != everlive_core::jsmn::JsmnType::Object {
+            continue;
+        }
+        let obj_slice = &json[tok.start.max(0) as usize..tok.end.max(0) as usize];
+        let mut buf = [0u8; 512];
+        let get = |k: &str, b: &mut [u8; 512]| -> String {
+            everlive_core::json::json_get_string(obj_slice, k, b)
+                .and_then(|n| std::str::from_utf8(&b[..n]).ok())
+                .map(crate::ipc::json_unescape)
+                .unwrap_or_default()
+        };
+        let status = get("status", &mut buf);
+        if status != "fail" && status != "error" {
+            continue;
+        }
+        let id = get("id", &mut buf);
+        let detail = get("detail", &mut buf);
+        let fix = get("fix", &mut buf);
+
+        let (prio, title, fallback_note, fallback_cmd) = match id.as_str() {
+            "kernel.iommu" => (
+                0u8,
+                "IOMMU is disabled in kernel/BIOS",
+                "Enable Intel VT-d or AMD-Vi/IOMMU in BIOS and add iommu=pt (plus intel_iommu=on on Intel) to kernel parameters.",
+                "",
+            ),
+            "vfio.group_node" | "user.video_group" => (
+                1u8,
+                "VFIO / video group permission denied",
+                "Add your user to the video/render/vfio group or apply EverLive udev rules, then re-login.",
+                "sudo usermod -aG video \"$USER\"",
+            ),
+            "user.memlock" => (
+                2u8,
+                "Insufficient DMA memlock / cap_ipc_lock",
+                "Grant cap_ipc_lock=+ep on the engine binary or raise RLIMIT_MEMLOCK to at least 64 MB.",
+                "sudo setcap cap_ipc_lock=+ep <engine-binary>",
+            ),
+            "deps.pipewire" => (
+                3u8,
+                "PipeWire runtime/CLI unavailable",
+                "Install PipeWire / wireplumber / pipewire-pulse so virtual audio routing works.",
+                "",
+            ),
+            _ => (
+                4u8,
+                "Environment check failed",
+                "Run `everlive-ctl doctor` for full diagnostics.",
+                "everlive-ctl doctor",
+            ),
+        };
+
+        let cand = PermissionFailure {
+            title: title.to_string(),
+            summary: if detail.is_empty() {
+                format!("Doctor check `{}` failed", id)
+            } else {
+                detail
+            },
+            fix_note: if fix.is_empty() {
+                fallback_note.to_string()
+            } else {
+                fix.clone()
+            },
+            fix_command: if !fix.is_empty() {
+                fix
+            } else {
+                fallback_cmd.to_string()
+            },
+        };
+        if match &best {
+            None => true,
+            Some((p, _)) => prio < *p,
+        } {
+            best = Some((prio, cand));
+        }
+    }
+    best.map(|(_, f)| f)
+}
+
+/// Run `everlive-ctl doctor --json` and classify any failing environment check.
+pub fn run_doctor_classifier() -> Option<PermissionFailure> {
+    let sibling = std::env::current_exe()
+        .ok()
+        .and_then(|p| p.parent().map(|d| d.join("everlive-ctl")))
+        .filter(|p| p.is_file())
+        .map(|p| p.to_string_lossy().into_owned());
+    let bin = sibling.or_else(|| crate::recorder::which("everlive-ctl"))?;
+    let out = std::process::Command::new(bin)
+        .args(["doctor", "--json"])
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    classify_doctor_json(&text)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -934,5 +1063,17 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(&empty);
+    }
+
+    #[test]
+    fn classify_doctor_json_extracts_priority_failures() {
+        let ok_json = r#"{"ok":true,"errors":0,"warnings":0,"checks":[{"id":"kernel.iommu","status":"pass","detail":"ok","fix":""}]}"#;
+        assert!(classify_doctor_json(ok_json).is_none());
+
+        let fail_json = r#"{"ok":false,"errors":2,"checks":[{"id":"user.memlock","status":"fail","detail":"RLIMIT_MEMLOCK too low","fix":"sudo setcap cap_ipc_lock=+ep gc573"},{"id":"vfio.group_node","status":"fail","detail":"/dev/vfio/25 denied","fix":"sudo usermod -aG video everlite"}]}"#;
+        let f = classify_doctor_json(fail_json).expect("should classify");
+        assert!(f.title.contains("VFIO"));
+        assert_eq!(f.summary, "/dev/vfio/25 denied");
+        assert_eq!(f.fix_command, "sudo usermod -aG video everlite");
     }
 }

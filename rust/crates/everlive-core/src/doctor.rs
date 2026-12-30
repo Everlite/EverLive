@@ -413,9 +413,13 @@ fn check_permissions_and_memlock(env: &DoctorEnv, uid: u32, report: &mut DoctorR
         );
     }
 
-    let mut streamer_bin = format!(
-        "{}/tools/opengc573-userd/gc573_user_streamer",
-        env.app_libdir
+    let mut streamer_bin = resolve_engine_candidate(
+        env,
+        "gc573_user_streamer",
+        &format!(
+            "{}/tools/opengc573-userd/gc573_user_streamer",
+            env.app_libdir
+        ),
     );
     if !Path::new(&streamer_bin).exists() {
         if let Some(found) = find_exe_in_path(&env.path_env, "gc573_user_streamer") {
@@ -469,17 +473,50 @@ fn check_permissions_and_memlock(env: &DoctorEnv, uid: u32, report: &mut DoctorR
     }
 }
 
-fn check_binaries_and_tools(env: &DoctorEnv, report: &mut DoctorReport) {
-    let gc573_bin = format!(
-        "{}/tools/opengc573-userd/gc573_user_streamer",
-        env.app_libdir
-    );
-    let gc573_ok = Path::new(&gc573_bin).exists()
-        || find_exe_in_path(&env.path_env, "gc573_user_streamer").is_some();
+fn resolve_engine_candidate(env: &DoctorEnv, name: &str, legacy_fallback: &str) -> String {
+    let release_cand = format!("{}/rust/target/release/{name}", env.app_libdir);
+    if Path::new(&release_cand).exists() {
+        return release_cand;
+    }
+    if let Some(found) = find_exe_in_path(&env.path_env, name) {
+        return found;
+    }
+    if env.mock_memlock_bytes < 0 {
+        if let Ok(exe) = std::env::current_exe() {
+            if let Some(dir) = exe.parent() {
+                let cand = dir.join(name);
+                if cand.exists() {
+                    return cand.to_string_lossy().into_owned();
+                }
+            }
+        }
+        for sys_dir in ["/usr/local/bin", "/usr/bin"] {
+            let cand = format!("{sys_dir}/{name}");
+            if Path::new(&cand).exists() {
+                return cand;
+            }
+        }
+    }
+    legacy_fallback.to_string()
+}
 
-    let gc570d_bin = format!("{}/tools/opengc570d-userd/opengc570d-userd", env.app_libdir);
-    let gc570d_ok = Path::new(&gc570d_bin).exists()
-        || find_exe_in_path(&env.path_env, "opengc570d-userd").is_some();
+fn check_binaries_and_tools(env: &DoctorEnv, report: &mut DoctorReport) {
+    let gc573_bin = resolve_engine_candidate(
+        env,
+        "gc573_user_streamer",
+        &format!(
+            "{}/tools/opengc573-userd/gc573_user_streamer",
+            env.app_libdir
+        ),
+    );
+    let gc573_ok = Path::new(&gc573_bin).exists();
+
+    let gc570d_bin = resolve_engine_candidate(
+        env,
+        "opengc570d-userd",
+        &format!("{}/tools/opengc570d-userd/opengc570d-userd", env.app_libdir),
+    );
+    let gc570d_ok = Path::new(&gc570d_bin).exists();
 
     if gc573_ok || gc570d_ok {
         report.add(

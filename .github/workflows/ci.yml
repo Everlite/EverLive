@@ -426,3 +426,27 @@ jobs:
           ./uninstall.sh --non-interactive --prefix=/usr
           test ! -e /usr/bin/everlive
           test ! -e /usr/lib/everlive/install-manifest.txt
+
+  rust:
+    name: Rust workspace (fmt, clippy, test, release)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Install native dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libsdl2-dev libsdl2-ttf-dev libx11-dev libxext-dev \
+            libpipewire-0.3-dev libavcodec-dev libavutil-dev libswresample-dev \
+            libusb-1.0-0-dev libncnn-dev
+      - name: Cargo fmt check
+        run: cargo fmt --manifest-path rust/Cargo.toml --check
+      - name: Cargo clippy
+        run: cargo clippy --manifest-path rust/Cargo.toml --workspace --all-targets -- -D warnings
+      - name: Cargo test
+        run: cargo test --manifest-path rust/Cargo.toml --workspace
+      - name: Cargo build release
+        run: cargo build --manifest-path rust/Cargo.toml --release --workspace

@@ -294,6 +294,14 @@ pub fn render_unit(exec_start: &str) -> String {
 
 /// Locate the `everlive-service` entrypoint script or binary.
 pub fn find_service_exec() -> Option<String> {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let sibling = dir.join("everlive-service");
+            if sibling.is_file() {
+                return Some(sibling.to_string_lossy().to_string());
+            }
+        }
+    }
     if let Some(found) = crate::recorder::which("everlive-service") {
         return Some(found);
     }
@@ -399,8 +407,7 @@ pub fn write_config(cfg: &ServiceConfig) -> Result<(), String> {
     let path = service_env_path();
     let existing = std::fs::read_to_string(&path).ok();
     let content = serialize_service_env(cfg, existing.as_deref());
-    std::fs::write(&path, content)
-        .map_err(|e| format!("Could not write {}: {}", path.display(), e))
+    std::fs::write(&path, content).map_err(|e| format!("Could not write {}: {}", path.display(), e))
 }
 
 pub fn install(exec_start: &str) -> Result<String, String> {
@@ -458,7 +465,10 @@ pub fn set_enabled(enable: bool) -> Result<String, String> {
 
 pub fn read_logs(lines: usize) -> Result<String, String> {
     let n = lines.max(1).to_string();
-    let out = run_cmd("journalctl", &["--user", "-u", UNIT_NAME, "-n", &n, "--no-pager"])?;
+    let out = run_cmd(
+        "journalctl",
+        &["--user", "-u", UNIT_NAME, "-n", &n, "--no-pager"],
+    )?;
     let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
     if !stdout.is_empty() {
         return Ok(stdout);
@@ -529,10 +539,7 @@ FragmentPath=/usr/lib/systemd/user/everlive.service
         assert!(st.enabled);
         assert!(!st.active);
         assert!(!st.user_owned);
-        assert_eq!(
-            st.label(),
-            "Background service enabled · waiting to start"
-        );
+        assert_eq!(st.label(), "Background service enabled · waiting to start");
         assert_eq!(st.tone(), "idle");
 
         // 4. Active (user-owned)

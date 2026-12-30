@@ -28,4 +28,6 @@ raw-window-handle = "0.6"
 # eframe's event_loop_builder hook (see main.rs).
 winit = "0.30"
 everlive-core = { path = "../everlive-core" }
+everlive-uvc = { path = "../everlive-uvc" }
 libc = "0.2"
+ksni = { version = "0.4", default-features = false, features = ["blocking", "zruntime"] }

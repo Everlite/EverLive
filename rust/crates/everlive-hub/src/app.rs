@@ -132,6 +132,30 @@ pub struct HubApp {
     last_telem_input: Option<i64>,
     last_status_message: String,
     status_message_at: std::time::Instant,
+    tray: Option<crate::tray::TrayHandle>,
+    tray_rx: std::sync::mpsc::Receiver<crate::tray::TrayCommand>,
+    window_visible: bool,
+    quitting: bool,
+    perm_failure: Option<crate::onboarding::PermissionFailure>,
+    // App shortcut manager modal.
+    show_shortcuts_mgr: bool,
+    shortcut_apps: Vec<crate::integrations::CameraApp>,
+    shortcut_apps_rx: Option<std::sync::mpsc::Receiver<Vec<crate::integrations::CameraApp>>>,
+    // PiP / webcam overlay state.
+    pip_enabled: bool,
+    pip_corner: String,
+    pip_size_pct: i64,
+    pip_devices: Vec<crate::cam::WebcamDevice>,
+    pip_device_idx: usize,
+    pip_controls: Vec<crate::cam::CamControl>,
+    cam_bridge: Option<crate::cam::CamBridge>,
+    // GC553G2 USB/AT control state (off-thread).
+    gc553g2_status: Option<everlive_uvc::gc553g2::Gc553g2Status>,
+    gc553g2_rx:
+        Option<std::sync::mpsc::Receiver<Result<String, everlive_uvc::gc553g2::Gc553g2Status>>>,
+    // Multi-card / Multiview mode (--all / --multi).
+    multiview: bool,
+    multi_mgr: Option<crate::multi::MultiSessionManager>,
 }
 
 /// Map an engine-reported FrameGen multiplier (`[HUB] FG_MULT <n>`) to the
@@ -148,19 +172,39 @@ fn fg_mode_for_mult(n: i64) -> Option<&'static str> {
 }
 
 impl HubApp {
-    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
+    pub fn new(cc: &eframe::CreationContext<'_>, args: crate::cli::LaunchArgs) -> Self {
         crate::theme::load_fonts(&cc.egui_ctx);
         crate::theme::apply_theme(&cc.egui_ctx);
         let logo = Some(crate::theme::logo_image(&cc.egui_ctx));
         let cards = cards::detect_capture_cards(None, None);
         let telemetry = telemetry::shared();
-        let settings = crate::settings::load();
+        let mut settings = crate::settings::load();
+        if args.popout {
+            settings.popout_window = true;
+        }
         let env_pci = std::env::var("EVERLIVE_CARD_PCI").ok();
         let env_card = std::env::var("EVERLIVE_CARD").ok();
-        let selected = env_pci
+        let selected = args
+            .pci
             .as_deref()
             .filter(|s| !s.is_empty())
             .and_then(|pci| cards.iter().position(|c| c.pci_bdf == pci))
+            .or_else(|| {
+                args.card
+                    .as_deref()
+                    .filter(|s| !s.is_empty())
+                    .and_then(|tok| {
+                        cards
+                            .iter()
+                            .position(|c| c.pci_bdf == tok || c.model_slug == tok)
+                    })
+            })
+            .or_else(|| {
+                env_pci
+                    .as_deref()
+                    .filter(|s| !s.is_empty())
+                    .and_then(|pci| cards.iter().position(|c| c.pci_bdf == pci))
+            })
             .or_else(|| {
                 env_card
                     .as_deref()
@@ -181,6 +225,17 @@ impl HubApp {
             .unwrap_or(0);
         let initial_vol = (settings.volume * 100.0).clamp(0.0, 150.0) as f32;
         let service_cfg = crate::service::read_config();
+        let (tray_tx, tray_rx) = std::sync::mpsc::channel();
+        let window_visible = !args.tray;
+        let tray = crate::tray::TrayHandle::spawn(
+            tray_tx,
+            crate::tray::TrayState {
+                visible: window_visible,
+                capturing: false,
+                recording: false,
+            },
+        );
+        let perm_failure = crate::onboarding::run_doctor_classifier();
         let mut app = HubApp {
             cards,
             selected,
@@ -209,7 +264,7 @@ impl HubApp {
             doctor_running: false,
             doctor_output: String::new(),
             volume: initial_vol,
-            launch_headless: false,
+            launch_headless: args.headless,
             fps_history: VecDeque::new(),
             frame_nr: 0,
             integrations: Vec::new(),
@@ -224,7 +279,7 @@ impl HubApp {
             service_was_active_before_takeover: false,
             autostart_done: false,
             active_socket: None,
-            cinema: false,
+            cinema: args.fullscreen,
             streamer_log_offset: 0,
             last_hub_action_poll: std::time::Instant::now(),
             last_fs_toggle: std::time::Instant::now() - Duration::from_secs(1),
@@ -240,6 +295,25 @@ impl HubApp {
             last_telem_input: None,
             last_status_message: String::new(),
             status_message_at: std::time::Instant::now() - Duration::from_secs(10),
+            tray,
+            tray_rx,
+            window_visible,
+            quitting: false,
+            perm_failure,
+            show_shortcuts_mgr: false,
+            shortcut_apps: Vec::new(),
+            shortcut_apps_rx: None,
+            pip_enabled: false,
+            pip_corner: "br".to_string(),
+            pip_size_pct: 25,
+            pip_devices: crate::cam::enumerate_webcams(),
+            pip_device_idx: 0,
+            pip_controls: Vec::new(),
+            cam_bridge: None,
+            gc553g2_status: None,
+            gc553g2_rx: None,
+            multiview: args.multi,
+            multi_mgr: None,
         };
         app.refresh_vfio_binding();
         app.start_poller();
@@ -661,6 +735,7 @@ impl HubApp {
 
     fn any_modal_open(&self) -> bool {
         self.show_shortcuts
+            || self.show_shortcuts_mgr
             || self.show_diagnostics
             || self.show_doctor
             || self.show_service_logs
@@ -671,6 +746,9 @@ impl HubApp {
     fn close_top_modal(&mut self) -> bool {
         if self.show_doctor {
             self.show_doctor = false;
+            true
+        } else if self.show_shortcuts_mgr {
+            self.show_shortcuts_mgr = false;
             true
         } else if self.show_service_logs {
             self.show_service_logs = false;
@@ -1011,6 +1089,18 @@ impl HubApp {
 
     /// Start or stop a recording (unchanged from slice 3).
     fn toggle_recording(&mut self) {
+        if self.multiview {
+            if let Some(mgr) = &mut self.multi_mgr {
+                if mgr.is_recording() {
+                    mgr.stop_all_recordings();
+                    self.status_message = "Stopped multi-card recording".to_string();
+                } else {
+                    let n = mgr.start_all_recordings(&self.settings);
+                    self.status_message = format!("Recording {n} card(s)");
+                }
+                return;
+            }
+        }
         if let Some(rec) = &mut self.recorder {
             if rec.is_recording() {
                 let (ok, msg) = rec.stop();
@@ -1095,7 +1185,7 @@ impl HubApp {
         } else {
             v4l2_device
         };
-        let input = crate::recorder::plan_input_from_hub(
+        let mut input = crate::recorder::plan_input_from_hub(
             &self.settings,
             crate::recorder::HubRecordParams {
                 model: &card.model_slug,
@@ -1118,6 +1208,15 @@ impl HubApp {
                 shm_env,
             },
         );
+        if self.pip_enabled && self.cam_bridge.is_some() {
+            input.pip = Some(crate::recorder::PipOverlay {
+                corner: self.pip_corner.clone(),
+                size_pct: self.pip_size_pct,
+                preload_library: crate::engine::resolve_sibling_lib("libeverlive-cam-v4l2.so")
+                    .map(|p| p.to_string_lossy().into_owned()),
+                ..Default::default()
+            });
+        }
         let plan = crate::recorder::build_recording_plan(&input);
         let plan_desc = format!(
             "{}x{}@{} {} ({}){}",
@@ -1191,7 +1290,7 @@ impl HubApp {
             .unwrap_or("");
         let input = crate::onboarding::OnboardingInput {
             cards: &cards,
-            perm_failure: None,
+            perm_failure: self.perm_failure.as_ref(),
             engine_binary_found: engine_bin_found,
             engine_running: Some(t.ok),
             engine_searched_paths: &searched,
@@ -1457,6 +1556,36 @@ impl HubApp {
                             );
                         } else {
                             self.draw_card_breadcrumb(ui, &t);
+                            if self.cards.len() >= 2 || self.multiview {
+                                let mv_label = if self.multiview {
+                                    "Multiview: ON"
+                                } else {
+                                    "Multiview"
+                                };
+                                let mv_role = if self.multiview {
+                                    ButtonRole::Primary
+                                } else {
+                                    ButtonRole::Ghost
+                                };
+                                if widgets::styled_button(ui, mv_label, mv_role, 24.0).clicked() {
+                                    self.multiview = !self.multiview;
+                                    if self.multiview {
+                                        self.stop_engine();
+                                        let mut mgr = crate::multi::MultiSessionManager::from_cards(
+                                            &self.cards,
+                                        );
+                                        mgr.launch_all(
+                                            self.hub_xid,
+                                            self.stage_rect,
+                                            self.ppp,
+                                            &self.settings,
+                                        );
+                                        self.multi_mgr = Some(mgr);
+                                    } else if let Some(mut mgr) = self.multi_mgr.take() {
+                                        mgr.stop_all();
+                                    }
+                                }
+                            }
                             let card = self.selected_card().cloned();
                             if let Some(c) = &card {
                                 if c.supports_dual_input() {
@@ -2212,6 +2341,32 @@ impl HubApp {
                 );
             }
 
+            // Remote / standalone engine dock, release, and takeover controls.
+            if t.ok && self.engine.is_none() {
+                if self.stage_xid == 0 {
+                    if widgets::styled_button(ui, "Dock Preview", ButtonRole::Primary, 28.0)
+                        .clicked()
+                    {
+                        let ppp = self.ppp;
+                        if let Some(xid) = self.ensure_stage(ppp) {
+                            let params =
+                                format!("{{\"mode\":\"gaming\",\"parent_winid\":{}}}", xid);
+                            self.send_command("mode.set", Some(params));
+                        }
+                    }
+                } else if widgets::styled_button(ui, "Release", ButtonRole::Ghost, 28.0).clicked() {
+                    self.send_command("mode.set", Some("{\"mode\":\"headless\"}".to_string()));
+                    self.destroy_stage();
+                }
+                if widgets::styled_button(ui, "Take Over", ButtonRole::Ghost, 28.0).clicked() {
+                    crate::engine::stop_vfio_daemon(Duration::from_secs(2));
+                    let _ = std::process::Command::new("pkill")
+                        .args(["-x", "gc573_user_streamer"])
+                        .status();
+                    self.launch_selected(false);
+                }
+            }
+
             // 6. Recording chip.
             if recording {
                 let elapsed = self
@@ -2325,6 +2480,72 @@ impl HubApp {
             colors::BORDER,
         );
         let px = 1.0_f32 / self.ppp.max(1.0_f32);
+        if self.multiview {
+            let inner = host_rect.shrink(4.0);
+            self.stage_rect = inner;
+            if self.multi_mgr.is_none() && self.hub_xid != 0 && !self.cards.is_empty() {
+                let mut mgr = crate::multi::MultiSessionManager::from_cards(&self.cards);
+                mgr.launch_all(self.hub_xid, inner, self.ppp, &self.settings);
+                self.multi_mgr = Some(mgr);
+            }
+            let mut expand_idx: Option<usize> = None;
+            let mut focus_idx: Option<usize> = None;
+            if let Some(mgr) = &mut self.multi_mgr {
+                let rects = crate::multi::tile_grid_layout(mgr.sessions.len(), inner, 8.0);
+                for (i, (sess, r)) in mgr.sessions.iter_mut().zip(rects.iter()).enumerate() {
+                    let video_r = Rect::from_min_max(
+                        egui::pos2(r.min.x + 2.0, r.min.y + 24.0),
+                        egui::pos2(r.max.x - 2.0, r.max.y - 2.0),
+                    );
+                    sess.sync_rect(video_r, self.ppp);
+                    let focused = i == mgr.focused_idx;
+                    let border = if focused {
+                        colors::MINT
+                    } else {
+                        colors::BORDER
+                    };
+                    ui.painter()
+                        .rect_stroke(*r, 6.0, Stroke::new(1.5_f32, border));
+                    let st = sess
+                        .telemetry
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .clone();
+                    let badge = if st.ok && st.signal_locked {
+                        format!("{} · {:.0} fps", sess.card.display_name, st.fps)
+                    } else {
+                        sess.card.display_name.clone()
+                    };
+                    let header_r = Rect::from_min_size(r.min, Vec2::new(r.width(), 22.0));
+                    let resp = ui.interact(header_r, egui::Id::new(("mv_tile", i)), Sense::click());
+                    ui.painter().text(
+                        egui::pos2(r.min.x + 8.0, r.min.y + 11.0),
+                        egui::Align2::LEFT_CENTER,
+                        badge,
+                        egui::FontId::new(11.5, egui::FontFamily::Proportional),
+                        colors::TEXT,
+                    );
+                    if resp.clicked() {
+                        focus_idx = Some(i);
+                    }
+                    if resp.double_clicked() {
+                        expand_idx = Some(i);
+                    }
+                }
+                if let Some(fi) = focus_idx {
+                    mgr.focus_card(fi);
+                }
+            }
+            if let Some(ei) = expand_idx {
+                if let Some(mut mgr) = self.multi_mgr.take() {
+                    mgr.stop_all();
+                }
+                self.multiview = false;
+                self.selected = ei.min(self.cards.len().saturating_sub(1));
+                self.launch_selected(false);
+            }
+            return;
+        }
         let inner_rect = host_rect.shrink(px);
         let painter = ui.painter_at(inner_rect);
         self.stage_rect = inner_rect;
@@ -3554,6 +3775,135 @@ impl HubApp {
                 }
             },
         );
+
+        // GC553G2 USB / HDMI 2.1 CONTROL (only when a GC553G2 is selected).
+        let is_gc553g2 = self
+            .selected_card()
+            .is_some_and(|c| c.model_slug == crate::theme::MODEL_GC553G2);
+        if is_gc553g2 {
+            if let Some(rx) = &self.gc553g2_rx {
+                if let Ok(res) = rx.try_recv() {
+                    self.gc553g2_rx = None;
+                    match res {
+                        Ok(msg) => self.status_message = msg,
+                        Err(st) => self.gc553g2_status = Some(st),
+                    }
+                }
+            }
+            let mut query_clicked = false;
+            widgets::section_card(
+                ui,
+                "GC553G2 USB / HDMI 2.1",
+                colors::DOT_SKY,
+                |ui| {
+                    if widgets::styled_button(ui, "Query USB", ButtonRole::Ghost, 24.0).clicked() {
+                        query_clicked = true;
+                    }
+                },
+                |ui| {
+                    ui.spacing_mut().item_spacing.y = crate::theme::CARD_GAP;
+                    if let Some(st) = &self.gc553g2_status {
+                        if let Some(fw) = &st.firmware {
+                            ui.label(crate::theme::kv_key(&format!("Firmware: {fw}")));
+                        }
+                        if let Some(tm) = &st.timing {
+                            ui.label(crate::theme::kv_key(&format!(
+                                "HDMI: {}x{} @ {:.2} Hz",
+                                tm.width, tm.height, tm.refresh_hz
+                            )));
+                        }
+                        if let Some(err) = &st.at_error {
+                            ui.label(RichText::new(err).size(11.0).color(colors::WARN));
+                        }
+                    } else {
+                        ui.label(crate::theme::hint_text(
+                            "Click Query USB to inspect GC553G2 HDMI timing & firmware.",
+                        ));
+                    }
+                    ui.horizontal(|ui| {
+                        for mode in ["merge", "copy", "internal"] {
+                            if widgets::styled_button(
+                                ui,
+                                &format!("EDID: {mode}"),
+                                ButtonRole::Ghost,
+                                26.0,
+                            )
+                            .clicked()
+                            {
+                                let m = mode.to_string();
+                                let (tx, rx) = std::sync::mpsc::channel();
+                                self.gc553g2_rx = Some(rx);
+                                std::thread::spawn(move || {
+                                    let msg = match everlive_uvc::gc553g2::set_edid_mode(&m) {
+                                        Ok(()) => format!("GC553G2 EDID mode set to {m}"),
+                                        Err(e) => format!("GC553G2 EDID error: {e}"),
+                                    };
+                                    let _ = tx.send(Ok(msg));
+                                });
+                            }
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        for preset in ["2.1-144", "2.1-120", "2.0"] {
+                            if widgets::styled_button(ui, preset, ButtonRole::Ghost, 26.0).clicked()
+                            {
+                                let p = preset.to_string();
+                                let (tx, rx) = std::sync::mpsc::channel();
+                                self.gc553g2_rx = Some(rx);
+                                std::thread::spawn(move || {
+                                    let msg = match everlive_uvc::gc553g2::set_hdmi_preset(&p) {
+                                        Ok(()) => format!("GC553G2 HDMI preset: {p}"),
+                                        Err(e) => format!("GC553G2 preset error: {e}"),
+                                    };
+                                    let _ = tx.send(Ok(msg));
+                                });
+                            }
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        if widgets::styled_button(
+                            ui,
+                            "144 Hz Descriptor",
+                            ButtonRole::Primary,
+                            26.0,
+                        )
+                        .clicked()
+                        {
+                            let (tx, rx) = std::sync::mpsc::channel();
+                            self.gc553g2_rx = Some(rx);
+                            std::thread::spawn(move || {
+                                let msg = match everlive_uvc::gc553g2::set_descriptor_index(1) {
+                                    Ok(()) => "GC553G2 switched to 120/144Hz USB descriptor".into(),
+                                    Err(e) => format!("GC553G2 descriptor error: {e}"),
+                                };
+                                let _ = tx.send(Ok(msg));
+                            });
+                        }
+                        if widgets::styled_button(ui, "60 Hz Descriptor", ButtonRole::Ghost, 26.0)
+                            .clicked()
+                        {
+                            let (tx, rx) = std::sync::mpsc::channel();
+                            self.gc553g2_rx = Some(rx);
+                            std::thread::spawn(move || {
+                                let msg = match everlive_uvc::gc553g2::set_descriptor_index(0) {
+                                    Ok(()) => "GC553G2 restored to 60Hz USB descriptor".into(),
+                                    Err(e) => format!("GC553G2 descriptor error: {e}"),
+                                };
+                                let _ = tx.send(Ok(msg));
+                            });
+                        }
+                    });
+                },
+            );
+            if query_clicked {
+                let (tx, rx) = std::sync::mpsc::channel();
+                self.gc553g2_rx = Some(rx);
+                std::thread::spawn(move || {
+                    let st = everlive_uvc::gc553g2::query_device_status(true);
+                    let _ = tx.send(Err(st));
+                });
+            }
+        }
     }
 
     fn draw_tab_capture(&mut self, ui: &mut egui::Ui, t: &Telemetry) {
@@ -3876,24 +4226,159 @@ impl HubApp {
             },
         );
 
-        // PICTURE-IN-PICTURE (PiP) — disabled until the cam bridge is built.
+        // PICTURE-IN-PICTURE (PiP) — webcam overlay via everlive_camd.
+        let mut refresh_pip = false;
         widgets::section_card(
             ui,
             "PICTURE-IN-PICTURE (PiP)",
             colors::DOT_BLUE,
-            |_| {},
+            |ui| {
+                if widgets::styled_button(ui, "Refresh", ButtonRole::Ghost, 24.0).clicked() {
+                    refresh_pip = true;
+                }
+            },
             |ui| {
                 ui.spacing_mut().item_spacing.y = crate::theme::CARD_GAP;
-                let mut pip = false;
-                widgets::toggle_row(ui, "Enable Overlay (PiP)", "", &mut pip, false);
-                ui.add(
-                    egui::Label::new(crate::theme::hint_text(
-                        "PiP overlay bridge not built: run 'make cam'.",
-                    ))
-                    .wrap(),
-                );
+                let has_camd = crate::cam::resolve_camd_bin().is_some();
+                let mut pip = self.pip_enabled;
+                if widgets::toggle_row(ui, "Enable Overlay (PiP)", "", &mut pip, has_camd) {
+                    if pip {
+                        let dev = self
+                            .pip_devices
+                            .get(self.pip_device_idx)
+                            .map(|d| d.path.as_str())
+                            .unwrap_or("");
+                        match crate::cam::CamBridge::start(dev, "/everlive_cam_v4l2_shm") {
+                            Ok(bridge) => {
+                                self.cam_bridge = Some(bridge);
+                                self.pip_enabled = true;
+                                self.status_message = "Webcam PiP bridge started".to_string();
+                            }
+                            Err(e) => {
+                                self.pip_enabled = false;
+                                self.status_message = format!("PiP start failed: {e}");
+                            }
+                        }
+                    } else {
+                        if let Some(mut mgr) = self.multi_mgr.take() {
+                            mgr.stop_all();
+                        }
+                        if let Some(mut b) = self.cam_bridge.take() {
+                            b.stop();
+                        }
+                        self.pip_enabled = false;
+                        self.status_message = "Webcam PiP bridge stopped".to_string();
+                    }
+                }
+                if !has_camd {
+                    ui.add(
+                        egui::Label::new(crate::theme::hint_text(
+                            "everlive_camd not found: run `make rust` or `make cam`.",
+                        ))
+                        .wrap(),
+                    );
+                } else if self.pip_devices.is_empty() {
+                    ui.add(
+                        egui::Label::new(crate::theme::hint_text(
+                            "No V4L2 webcam detected (click Refresh after plugging one in).",
+                        ))
+                        .wrap(),
+                    );
+                } else {
+                    let labels: Vec<String> = self
+                        .pip_devices
+                        .iter()
+                        .map(|d| format!("{} ({})", d.name, d.path))
+                        .collect();
+                    let label_refs: Vec<&str> = labels.iter().map(|s| s.as_str()).collect();
+                    let mut idx = self.pip_device_idx.min(label_refs.len().saturating_sub(1));
+                    let before = idx;
+                    widgets::stacked_field(ui, "Webcam Device", |ui| {
+                        widgets::combo(
+                            ui,
+                            "pip_cam_dev",
+                            label_refs[idx],
+                            ui.available_width(),
+                            &label_refs,
+                            &mut idx,
+                        );
+                    });
+                    if idx != before {
+                        self.pip_device_idx = idx;
+                        if let Some(d) = self.pip_devices.get(idx) {
+                            self.pip_controls = crate::cam::query_controls(&d.path);
+                        }
+                    }
+
+                    let corners = ["tl", "tr", "bl", "br"];
+                    let corner_labels = ["Top-Left", "Top-Right", "Bottom-Left", "Bottom-Right"];
+                    let mut cidx = corners
+                        .iter()
+                        .position(|c| *c == self.pip_corner)
+                        .unwrap_or(3);
+                    let cbefore = cidx;
+                    widgets::stacked_field(ui, "Corner", |ui| {
+                        widgets::combo(
+                            ui,
+                            "pip_corner",
+                            corner_labels[cidx],
+                            ui.available_width(),
+                            &corner_labels,
+                            &mut cidx,
+                        );
+                    });
+                    if cidx != cbefore {
+                        self.pip_corner = corners[cidx].to_string();
+                    }
+
+                    let mut pct = self.pip_size_pct as i32;
+                    widgets::stacked_field(ui, &format!("Size ({}%)", pct), |ui| {
+                        if ui
+                            .add(egui::Slider::new(&mut pct, 10..=45).show_value(false))
+                            .changed()
+                        {
+                            self.pip_size_pct = pct as i64;
+                        }
+                    });
+
+                    if !self.pip_controls.is_empty() {
+                        egui::CollapsingHeader::new("Camera Controls")
+                            .id_salt("pip_cam_controls")
+                            .show(ui, |ui| {
+                                let dev_path = self
+                                    .pip_devices
+                                    .get(self.pip_device_idx)
+                                    .map(|d| d.path.clone())
+                                    .unwrap_or_default();
+                                for ctrl in &mut self.pip_controls {
+                                    let mut val = ctrl.value;
+                                    ui.horizontal(|ui| {
+                                        ui.label(crate::theme::field_label(&ctrl.name));
+                                        let resp = ui.add(
+                                            egui::Slider::new(&mut val, ctrl.min..=ctrl.max)
+                                                .step_by(ctrl.step as f64),
+                                        );
+                                        if resp.changed() {
+                                            ctrl.value = val;
+                                            let _ =
+                                                crate::cam::set_control(&dev_path, ctrl.id, val);
+                                        }
+                                    });
+                                }
+                            });
+                    }
+                }
             },
         );
+        if refresh_pip {
+            self.pip_devices = crate::cam::enumerate_webcams();
+            self.pip_device_idx = 0;
+            self.pip_controls = self
+                .pip_devices
+                .first()
+                .map(|d| crate::cam::query_controls(&d.path))
+                .unwrap_or_default();
+        }
     }
 
     fn draw_tab_integrations(&mut self, ui: &mut egui::Ui) {
@@ -4080,6 +4565,42 @@ impl HubApp {
                     crate::settings::save(&self.settings);
                     self.refresh_integrations();
                 }
+                if self.settings.audio_tap {
+                    ui.horizontal(|ui| {
+                        if widgets::styled_button(
+                            ui,
+                            "Link PipeWire Audio (pw-link)",
+                            ButtonRole::Ghost,
+                            crate::theme::CONTROL_H,
+                        )
+                        .clicked()
+                        {
+                            let out = std::process::Command::new("pw-link")
+                                .arg("-o")
+                                .stdin(std::process::Stdio::null())
+                                .stderr(std::process::Stdio::null())
+                                .output();
+                            match out {
+                                Ok(o) if o.status.success() => {
+                                    let txt = String::from_utf8_lossy(&o.stdout);
+                                    let count = txt
+                                        .lines()
+                                        .filter(|l| l.contains("everlive"))
+                                        .count();
+                                    self.status_message = if count > 0 {
+                                        format!("PipeWire: {} EverLive port(s) active", count)
+                                    } else {
+                                        "PipeWire: start capture with Virtual Audio Track to expose ports".to_string()
+                                    };
+                                }
+                                _ => {
+                                    self.status_message =
+                                        "pw-link not found (install pipewire-utils)".to_string();
+                                }
+                            }
+                        }
+                    });
+                }
                 ui.scope(|ui| {
                     ui.spacing_mut().interact_size.y = crate::theme::TOGGLE_ROW_H;
                     ui.horizontal(|ui| {
@@ -4139,8 +4660,12 @@ impl HubApp {
                 )
                 .clicked()
                 {
-                    self.status_message =
-                        "App shortcut manager is not yet ported to the Rust Hub".to_string();
+                    self.show_shortcuts_mgr = true;
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    self.shortcut_apps_rx = Some(rx);
+                    std::thread::spawn(move || {
+                        let _ = tx.send(crate::integrations::find_camera_apps());
+                    });
                 }
             },
         );
@@ -4347,22 +4872,21 @@ impl HubApp {
                             }
                         }
                     } else {
-                        let (toggle_text, toggle_role) = if self.service_busy
-                            && !self.service_action_label.is_empty()
-                        {
-                            (
-                                self.service_action_label.as_str(),
-                                if st.active {
-                                    ButtonRole::LaunchStop
-                                } else {
-                                    ButtonRole::Primary
-                                },
-                            )
-                        } else if st.active {
-                            ("Stop Service", ButtonRole::LaunchStop)
-                        } else {
-                            ("Start Service", ButtonRole::Primary)
-                        };
+                        let (toggle_text, toggle_role) =
+                            if self.service_busy && !self.service_action_label.is_empty() {
+                                (
+                                    self.service_action_label.as_str(),
+                                    if st.active {
+                                        ButtonRole::LaunchStop
+                                    } else {
+                                        ButtonRole::Primary
+                                    },
+                                )
+                            } else if st.active {
+                                ("Stop Service", ButtonRole::LaunchStop)
+                            } else {
+                                ("Start Service", ButtonRole::Primary)
+                            };
                         let toggle_resp = ui
                             .add_enabled_ui(!self.service_busy, |ui| {
                                 widgets::styled_button_full_width(
@@ -4703,6 +5227,7 @@ impl HubApp {
             });
 
         self.draw_shortcuts_window(ctx);
+        self.draw_shortcuts_mgr_window(ctx);
         self.draw_checklist_window(ctx);
         self.draw_doctor_window(ctx);
         self.draw_service_logs_window(ctx);
@@ -4799,6 +5324,187 @@ impl HubApp {
     }
 
     /// First-run checklist dialog (viewer_dialogs.py onboarding wizard).
+    fn draw_shortcuts_mgr_window(&mut self, ctx: &egui::Context) {
+        if let Some(rx) = &self.shortcut_apps_rx {
+            if let Ok(apps) = rx.try_recv() {
+                self.shortcut_apps = apps;
+                self.shortcut_apps_rx = None;
+            }
+        }
+        if !self.show_shortcuts_mgr {
+            return;
+        }
+        let (preload_lib, shm_name) = self
+            .selected_card()
+            .and_then(|c| crate::cardmedia::card_media(&c.model_slug))
+            .map(|m| (m.preload_library.clone(), m.shm_name.clone()))
+            .unwrap_or_else(|| {
+                (
+                    "libgc573-v4l2.so".to_string(),
+                    "/gc573_v4l2_shm".to_string(),
+                )
+            });
+        let resolved_lib = crate::engine::resolve_sibling_lib(&preload_lib)
+            .map(|p| p.to_string_lossy().into_owned())
+            .unwrap_or_else(|| preload_lib.clone());
+
+        let mut close = false;
+        let resp = egui::Window::new("Manage App Shortcuts")
+            .id(egui::Id::new("everlive_shortcuts_mgr_modal"))
+            .order(egui::Order::Foreground)
+            .collapsible(false)
+            .resizable(false)
+            .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+            .default_width(600.0)
+            .show(ctx, |ui| {
+                ui.spacing_mut().item_spacing.y = 10.0;
+                ui.horizontal(|ui| {
+                    ui.label(crate::theme::hint_text(
+                        "Create per-app LD_PRELOAD launchers in ~/.local/share/applications.",
+                    ));
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if widgets::styled_button(ui, "Refresh", ButtonRole::Ghost, 28.0).clicked()
+                        {
+                            let (tx, rx) = std::sync::mpsc::channel();
+                            self.shortcut_apps_rx = Some(rx);
+                            std::thread::spawn(move || {
+                                let _ = tx.send(crate::integrations::find_camera_apps());
+                            });
+                        }
+                        if widgets::styled_button(ui, "Test Camera", ButtonRole::Ghost, 28.0)
+                            .clicked()
+                        {
+                            match crate::integrations::test_camera(&resolved_lib, &shm_name) {
+                                Ok(msg) | Err(msg) => self.status_message = msg,
+                            }
+                        }
+                    });
+                });
+
+                egui::ScrollArea::vertical()
+                    .max_height(320.0)
+                    .show(ui, |ui| {
+                        if self.shortcut_apps_rx.is_some() && self.shortcut_apps.is_empty() {
+                            ui.label(crate::theme::hint_text("Scanning installed applications…"));
+                        } else if self.shortcut_apps.is_empty() {
+                            ui.label(crate::theme::hint_text(
+                                "No known camera/streaming apps found.",
+                            ));
+                        } else {
+                            let mut changed_idx: Option<(usize, bool)> = None;
+                            for (i, app) in self.shortcut_apps.iter().enumerate() {
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "{} ({})",
+                                            app.name, app.source_kind
+                                        ))
+                                        .size(13.0)
+                                        .color(colors::TEXT),
+                                    );
+                                    let badge = if app.shortcut_installed {
+                                        "Installed"
+                                    } else {
+                                        "Not installed"
+                                    };
+                                    let tone_col = if app.shortcut_installed {
+                                        colors::MINT
+                                    } else {
+                                        colors::TEXT_MUTED
+                                    };
+                                    ui.label(RichText::new(badge).size(11.0).color(tone_col));
+                                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                        if app.shortcut_installed {
+                                            if widgets::styled_button(
+                                                ui,
+                                                "Remove",
+                                                ButtonRole::LaunchStop,
+                                                26.0,
+                                            )
+                                            .clicked()
+                                            {
+                                                changed_idx = Some((i, false));
+                                            }
+                                        } else if widgets::styled_button(
+                                            ui,
+                                            "Create",
+                                            ButtonRole::Primary,
+                                            26.0,
+                                        )
+                                        .clicked()
+                                        {
+                                            changed_idx = Some((i, true));
+                                        }
+                                        if widgets::styled_button(
+                                            ui,
+                                            "Copy",
+                                            ButtonRole::Ghost,
+                                            26.0,
+                                        )
+                                        .clicked()
+                                        {
+                                            let cmd = crate::integrations::launch_command_for(
+                                                app,
+                                                &resolved_lib,
+                                                &shm_name,
+                                            );
+                                            ui.ctx().copy_text(cmd);
+                                            self.status_message =
+                                                format!("Copied launch command for {}", app.name);
+                                        }
+                                    });
+                                });
+                                ui.separator();
+                            }
+                            if let Some((i, create)) = changed_idx {
+                                if let Some(user_dir) = crate::integrations::user_applications_dir()
+                                {
+                                    let app = &mut self.shortcut_apps[i];
+                                    if create {
+                                        match crate::integrations::create_launcher(
+                                            app,
+                                            &resolved_lib,
+                                            &shm_name,
+                                            &user_dir,
+                                        ) {
+                                            Ok(p) => {
+                                                app.shortcut_installed = true;
+                                                self.status_message =
+                                                    format!("Created {}", p.display());
+                                            }
+                                            Err(e) => self.status_message = e,
+                                        }
+                                    } else {
+                                        match crate::integrations::remove_launcher(app, &user_dir) {
+                                            Ok(()) => {
+                                                app.shortcut_installed = false;
+                                                self.status_message =
+                                                    format!("Removed shortcut for {}", app.name);
+                                            }
+                                            Err(e) => self.status_message = e,
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    });
+
+                ui.horizontal(|ui| {
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        if widgets::styled_button(ui, "Close", ButtonRole::Ghost, 32.0).clicked() {
+                            close = true;
+                        }
+                    });
+                });
+            });
+        if let Some(inner) = resp {
+            widgets::push_stage_occluder(ctx, inner.response.rect, crate::theme::RADIUS);
+        }
+        if close {
+            self.show_shortcuts_mgr = false;
+        }
+    }
+
     fn draw_checklist_window(&mut self, ctx: &egui::Context) {
         if !self.show_diagnostics {
             return;
@@ -6051,6 +6757,49 @@ impl eframe::App for HubApp {
         widgets::clear_stage_occluders(ctx);
         let was_modal_open = self.any_modal_open();
 
+        // System tray command handling + close-to-tray interception.
+        while let Ok(cmd) = self.tray_rx.try_recv() {
+            match cmd {
+                crate::tray::TrayCommand::ToggleVisible => {
+                    self.window_visible = !self.window_visible;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Visible(self.window_visible));
+                    if self.window_visible {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                    }
+                }
+                crate::tray::TrayCommand::ToggleCapture => {
+                    if self.engine.is_some() {
+                        self.stop_engine();
+                    } else {
+                        self.launch_selected(self.launch_headless);
+                    }
+                }
+                crate::tray::TrayCommand::ToggleRecord => {
+                    self.toggle_recording();
+                }
+                crate::tray::TrayCommand::Quit => {
+                    self.quitting = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            }
+        }
+        if ctx.input(|i| i.viewport().close_requested())
+            && self.settings.minimize_to_tray
+            && self.tray.is_some()
+            && !self.quitting
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.window_visible = false;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        }
+        if let Some(tray) = &mut self.tray {
+            tray.update_state(crate::tray::TrayState {
+                visible: self.window_visible,
+                capturing: self.engine.is_some(),
+                recording: self.recorder.is_some(),
+            });
+        }
+
         // Capture the Hub's own X11 XID once (needed for the embed stage).
         if self.hub_xid == 0 {
             use raw_window_handle::HasWindowHandle;
@@ -6090,6 +6839,7 @@ impl eframe::App for HubApp {
             }
         }
         if mods.ctrl && key(egui::Key::Q) {
+            self.quitting = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
         if mods.ctrl && key(egui::Key::R) {
@@ -6235,71 +6985,6 @@ impl eframe::App for HubApp {
                 }
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => {
                     self.browse_dir_rx = None;
-                }
-                Err(std::sync::mpsc::TryRecvError::Empty) => {}
-            }
-        }
-
-        if self.service_busy || self.service_rx.is_some() || self.service_logs_loading {
-            ctx.request_repaint_after(Duration::from_millis(100));
-        }
-        let service_event = self.service_rx.as_ref().map(|rx| rx.try_recv());
-        if let Some(ev) = service_event {
-            match ev {
-                Ok(ServiceResult::Status(st, cfg)) => {
-                    self.service_rx = None;
-                    self.service_status = st;
-                    self.service_cfg = cfg;
-                }
-                Ok(ServiceResult::Action {
-                    ok,
-                    message,
-                    status,
-                }) => {
-                    self.service_rx = None;
-                    self.service_busy = false;
-                    self.service_action_label.clear();
-                    self.service_status = status;
-                    if !message.is_empty() {
-                        self.status_message = if ok {
-                            message
-                        } else {
-                            format!("Service error: {}", message)
-                        };
-                    }
-                }
-                Ok(ServiceResult::Logs(res)) => {
-                    self.service_rx = None;
-                    self.service_logs_loading = false;
-                    self.service_logs_text = match res {
-                        Ok(t) => t,
-                        Err(e) => format!("Failed to read service logs: {}", e),
-                    };
-                }
-                Ok(ServiceResult::TakeoverStopped {
-                    ok,
-                    message,
-                    status,
-                    headless,
-                }) => {
-                    self.service_rx = None;
-                    self.service_busy = false;
-                    self.service_action_label.clear();
-                    self.service_status = status;
-                    if ok || !self.service_status.active {
-                        self.launch_selected_now(headless);
-                    } else {
-                        self.engine_error = Some(format!(
-                            "Failed to stop everlive.service before takeover: {}",
-                            message
-                        ));
-                    }
-                }
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    self.service_rx = None;
-                    self.service_busy = false;
-                    self.service_action_label.clear();
-                    self.service_logs_loading = false;
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
             }
@@ -6659,6 +7344,12 @@ impl eframe::App for HubApp {
         self.stop_poller();
         if let Some(mut p) = self.engine.take() {
             p.stop();
+        }
+        if let Some(mut mgr) = self.multi_mgr.take() {
+            mgr.stop_all();
+        }
+        if let Some(mut b) = self.cam_bridge.take() {
+            b.stop();
         }
         if let Some(mut r) = self.recorder.take() {
             r.stop();

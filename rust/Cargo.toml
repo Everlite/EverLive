@@ -7,6 +7,7 @@ members = [
     "crates/everlive-gc573",
     "crates/everlive-gc570d",
     "crates/everlive-hws",
+    "crates/everlive-uvc",
     "crates/everlive-osd",
     "crates/everlive-v4l2-preload",
     "crates/everlive-v4l2-gc573",
@@ -21,7 +22,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.4.0"
+version = "2.2.1"
 edition = "2021"
 license = "GPL-2.0-only"
 rust-version = "1.75"
