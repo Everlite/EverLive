@@ -261,7 +261,6 @@ parse_args() {
 
     APP_LIBDIR="${PREFIX}/lib/everlive"
     APP_BINDIR="${PREFIX}/bin"
-    APP_VIEWER_DIR="${APP_LIBDIR}/tools/everlive"
     LIBEXECDIR="${PREFIX}/libexec"
 }
 

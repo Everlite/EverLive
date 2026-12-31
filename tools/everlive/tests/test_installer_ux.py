@@ -137,20 +137,8 @@ class TestInstallerUX(unittest.TestCase):
             text=True,
             check=True,
         ).stdout.splitlines()
-        expected_hws = subprocess.run(
-            [
-                "make",
-                "--no-print-directory",
-                "-s",
-                "-C",
-                str(REPO_ROOT),
-                "print-install-hws-files",
-                "PREFIX=/usr",
-            ],
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout.splitlines()
+        self.assertIn("/usr/bin/hws_user_streamer", expected)
+        self.assertIn("/usr/lib/udev/rules.d/99-hwsuhd-vfio.rules", expected)
 
         with tempfile.TemporaryDirectory() as td:
             td_path = Path(td)
@@ -181,7 +169,7 @@ class TestInstallerUX(unittest.TestCase):
             )
             self.assertEqual(proc.returncode, 0, proc.stderr)
             self.assertEqual(list(stage.iterdir()), [])
-            for path in set(expected) | set(expected_hws):
+            for path in set(expected):
                 self.assertIn(f"[everlive] DRY-RUN: [install] {stage}{path}", proc.stdout)
 
             # Live dry-run (empty DESTDIR) also reports stale shadow removal and preload paths.
