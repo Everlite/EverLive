@@ -2,12 +2,18 @@ name: Release Packaging
 
 on:
   push:
+    branches:
+      - 'exp/rust'
     tags:
       - 'v*'
   workflow_dispatch:
 
 permissions:
   contents: write
+
+concurrency:
+  group: release-packaging-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/v') }}
 
 jobs:
   release-linux-x86_64:
