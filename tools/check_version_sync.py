@@ -47,7 +47,9 @@ def check_repo_versions(root: Path) -> list[str]:
     if not cargo_toml.is_file():
         errors.append(f"missing {cargo_toml}")
     else:
-        m = re.search(r'^version\s*=\s*"([^"]+)"', cargo_toml.read_text(encoding="utf-8"), re.MULTILINE)
+        m = re.search(
+            r'^version\s*=\s*"([^"]+)"', cargo_toml.read_text(encoding="utf-8"), re.MULTILINE
+        )
         if not m or m.group(1) != version:
             found = m.group(1) if m else "<missing>"
             errors.append(f"rust/Cargo.toml version='{found}' != VERSION '{version}'")

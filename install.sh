@@ -1106,7 +1106,7 @@ else
 fi
 
 log_step "[2/5] Building and installing EverLive userspace VFIO engines..."
-BUILD_TARGETS=(all)
+BUILD_TARGETS=(legacy)
 if [ "${WANT_HWS}" -eq 1 ]; then
     BUILD_TARGETS+=(hwsuhd)
 fi
