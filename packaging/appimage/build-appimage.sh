@@ -39,15 +39,16 @@ cp -a "${STAGE_DIR}/usr/share/icons/hicolor/256x256/apps/everlive.png" "${APPDIR
 cp -a "${STAGE_DIR}/usr/share/icons/hicolor/256x256/apps/everlive.png" "${APPDIR}/usr/share/icons/hicolor/256x256/apps/everlive.png"
 ln -sf "everlive.png" "${APPDIR}/.DirIcon"
 
-# Bundle portable multimedia libraries while excluding core host-provided libs
-# (libc, libm, libdl, libpthread, librt, libgcc_s, libstdc++, libGL*, libEGL*,
-# libvulkan*, libX11*, libXext*, libxcb*, libwayland-*, libasound*, libpulse*,
-# libpipewire*, libdrm*, libgbm*).
+# Bundle portable multimedia libraries while excluding core host-provided and
+# display/system libraries so the AppImage never shadows host xkbcommon, GL,
+# Vulkan, X11, Wayland, PipeWire, or DBus/GLib stacks.
 is_excluded_lib() {
     case "$1" in
         libc.so*|libm.so*|libdl.so*|libpthread.so*|librt.so*|ld-linux*|libgcc_s.so*|libstdc++.so*|\
-        libGL*|libEGL*|libvulkan*|libX11*|libXext*|libxcb*|libwayland-*|libasound*|libpulse*|\
-        libpipewire*|libdrm*|libgbm*)
+        libresolv.so*|libnss_*|libnsl.so*|libutil.so*|libanl.so*|libcrypt.so*|libcap.so*|libz.so*|\
+        libGL*|libEGL*|libOpenGL*|libvulkan*|libdrm*|libgbm*|libX*|libxcb*|libxkbcommon*|libwayland-*|libdecor*|\
+        libdbus*|libsystemd*|libudev*|libglib-*|libgobject-*|libgio-*|libgmodule-*|libfontconfig*|libexpat*|\
+        libasound*|libpulse*|libpipewire*|libjack*|libsndio*)
             return 0
             ;;
         *)
