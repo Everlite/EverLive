@@ -77,7 +77,10 @@ jobs:
           cargo test --manifest-path rust/Cargo.toml --workspace
           make -j"$(nproc)"
           strings native/framegen/libeverlive-fg-native.so | grep -Fq 'rife-v4.25-lite'
-          ! nm -D -u native/framegen/libeverlive-fg-native.so | grep -Eq 'ncnn|glslang'
+          if nm -D -u native/framegen/libeverlive-fg-native.so | grep -Eq 'ncnn|glslang'; then
+            echo "ERROR: unresolved ncnn/glslang symbols in libeverlive-fg-native.so" >&2
+            exit 1
+          fi
           python3 -c 'import ctypes, os; ctypes.CDLL("native/framegen/libeverlive-fg-native.so", mode=os.RTLD_NOW | ctypes.RTLD_GLOBAL)'
           python3 tools/check_abi.py
 
