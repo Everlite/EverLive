@@ -10,7 +10,12 @@ REQUIRE_FRAMEGEN="${REQUIRE_FRAMEGEN:-0}"
 
 APPDIR="${OUT_DIR}/AppDir"
 rm -rf "${APPDIR}"
-mkdir -p "${APPDIR}/usr/bin" "${APPDIR}/usr/lib" "${APPDIR}/usr/share/applications" "${APPDIR}/usr/share/icons/hicolor/256x256/apps"
+mkdir -p \
+    "${APPDIR}/usr/bin" \
+    "${APPDIR}/usr/lib" \
+    "${APPDIR}/usr/lib-sdl2-fallback" \
+    "${APPDIR}/usr/share/applications" \
+    "${APPDIR}/usr/share/icons/hicolor/256x256/apps"
 
 # Copy staged binaries, V4L2 shims, and FrameGen layers.
 cp -a "${STAGE_DIR}/usr/bin/." "${APPDIR}/usr/bin/"
@@ -64,7 +69,15 @@ bundle_direct_libs() {
             continue
         fi
         case "${libname}" in
-            libSDL2-2.0.so*|libSDL2_ttf-2.0.so*|libusb-1.0.so*|\
+            libSDL2-2.0.so*)
+                # Stage SDL2 in a fallback directory so AppRun only appends it
+                # when the host has no libSDL2-2.0.so.0 (preserving sdl2-compat
+                # for Vulkan FrameGen on Arch/CachyOS/Fedora).
+                if [ ! -e "${APPDIR}/usr/lib-sdl2-fallback/${libname}" ]; then
+                    cp -L "${libpath}" "${APPDIR}/usr/lib-sdl2-fallback/${libname}"
+                fi
+                ;;
+            libSDL2_ttf-2.0.so*|libusb-1.0.so*|\
             libavcodec.so*|libavutil.so*|libswresample.so*)
                 if [ ! -e "${APPDIR}/usr/lib/${libname}" ]; then
                     cp -L "${libpath}" "${APPDIR}/usr/lib/${libname}"
@@ -79,7 +92,7 @@ bundle_transitive_libs() {
     local lib line libname libpath
     while [ "${changed}" -eq 1 ]; do
         changed=0
-        for lib in "${APPDIR}/usr/lib/"*.so*; do
+        for lib in "${APPDIR}/usr/lib/"*.so* "${APPDIR}/usr/lib-sdl2-fallback/"*.so*; do
             [ -f "${lib}" ] || continue
             while IFS= read -r line; do
                 libname="${line%% => *}"
@@ -90,6 +103,11 @@ bundle_transitive_libs() {
                 if is_excluded_lib "${libname}"; then
                     continue
                 fi
+                case "${libname}" in
+                    libSDL2-2.0.so*)
+                        continue
+                        ;;
+                esac
                 if [ ! -e "${APPDIR}/usr/lib/${libname}" ]; then
                     cp -L "${libpath}" "${APPDIR}/usr/lib/${libname}"
                     changed=1
@@ -119,6 +137,24 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 export PATH="${HERE}/usr/bin:${PATH}"
 export LD_LIBRARY_PATH="${HERE}/usr/lib:${LD_LIBRARY_PATH:-}"
+
+has_host_sdl2() {
+    if command -v ldconfig >/dev/null 2>&1 && ldconfig -p 2>/dev/null | grep -Fq 'libSDL2-2.0.so.0'; then
+        return 0
+    fi
+    local dir
+    for dir in /usr/lib /usr/lib64 /usr/lib/x86_64-linux-gnu /lib/x86_64-linux-gnu; do
+        if [ -e "${dir}/libSDL2-2.0.so.0" ]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
+if [ "${EVERLIVE_FORCE_BUNDLED_SDL2:-0}" = "1" ] || ! has_host_sdl2; then
+    export LD_LIBRARY_PATH="${LD_LIBRARY_PATH}:${HERE}/usr/lib-sdl2-fallback"
+fi
+
 export EVERLIVE_HUB_ENGINE_DIR="${HERE}/usr/bin"
 exec "${HERE}/usr/bin/everlive-hub" "$@"
 EOF

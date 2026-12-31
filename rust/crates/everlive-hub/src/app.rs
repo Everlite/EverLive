@@ -1600,8 +1600,13 @@ impl HubApp {
             "native" => {
                 let exe_dir_lib = std::env::current_exe()
                     .ok()
-                    .and_then(|p| p.parent().map(|d| d.join("libeverlive-fg-native.so")))
-                    .is_some_and(|p| p.is_file());
+                    .and_then(|p| {
+                        p.parent().map(|d| {
+                            d.join("libeverlive-fg-native.so").is_file()
+                                || d.join("../lib/libeverlive-fg-native.so").is_file()
+                        })
+                    })
+                    .unwrap_or(false);
                 let found = exe_dir_lib
                     || std::path::Path::new("/usr/local/lib/libeverlive-fg-native.so").is_file()
                     || std::path::Path::new("/usr/lib/libeverlive-fg-native.so").is_file()

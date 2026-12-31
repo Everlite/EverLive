@@ -45,6 +45,7 @@ jobs:
           cmake -S "$tmp_dir/ncnn-${NCNN_VER}-full-source" -B "$tmp_dir/build" -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_INSTALL_PREFIX=/usr \
+            -DCMAKE_INSTALL_LIBDIR=lib \
             -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
             -DNCNN_VULKAN=ON \
             -DNCNN_SIMPLEVK=ON \
@@ -57,6 +58,7 @@ jobs:
           cmake --build "$tmp_dir/build" --parallel "$(nproc)"
           sudo cmake --install "$tmp_dir/build"
           test -f /usr/include/ncnn/net.h
+          test -f /usr/lib/libncnn.a
 
       - name: Install nfpm & appimagetool
         run: |
@@ -74,6 +76,9 @@ jobs:
           cargo fmt --manifest-path rust/Cargo.toml --all -- --check
           cargo test --manifest-path rust/Cargo.toml --workspace
           make -j"$(nproc)"
+          strings native/framegen/libeverlive-fg-native.so | grep -Fq 'rife-v4.25-lite'
+          ! nm -D -u native/framegen/libeverlive-fg-native.so | grep -Eq 'ncnn|glslang'
+          python3 -c 'import ctypes, os; ctypes.CDLL("native/framegen/libeverlive-fg-native.so", mode=os.RTLD_NOW | ctypes.RTLD_GLOBAL)'
           python3 tools/check_abi.py
 
       - name: Stage release tree & build packages

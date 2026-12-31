@@ -17,7 +17,23 @@ override LDFLAGS += -pthread -Wl,-z,relro,-z,now
 HAS_NCNN := $(shell test -f /usr/include/ncnn/net.h && echo 1 || echo 0)
 ifeq ($(HAS_NCNN),1)
 NCNN_CXXFLAGS := -DHAVE_NCNN=1 -I/usr/include/ncnn
-NCNN_PKG_LIBS := $(shell if [ -f /usr/lib/libncnn.a ] && [ ! -f /usr/lib/libncnn.so ]; then pkg-config --libs --static ncnn 2>/dev/null || echo "-lncnn -lvulkan"; else pkg-config --libs ncnn 2>/dev/null || echo "-lncnn"; fi)
+NCNN_PKG_LIBS := $(shell \
+	if [ ! -f /usr/lib/libncnn.so ] && [ ! -f /usr/lib/x86_64-linux-gnu/libncnn.so ] && \
+	   { [ -f /usr/lib/libncnn.a ] || [ -f /usr/lib/x86_64-linux-gnu/libncnn.a ]; }; then \
+		if pkg-config --exists ncnn 2>/dev/null; then \
+			pkg-config --libs --static ncnn 2>/dev/null; \
+		else \
+			libs=""; \
+			for d in /usr/lib /usr/lib/x86_64-linux-gnu; do \
+				for a in libncnn.a libglslang.a libSPIRV.a libMachineIndependent.a libOSDependent.a libGenericCodeGen.a libOGLCompiler.a libSPIRV-Tools.a libSPIRV-Tools-opt.a; do \
+					[ -f "$$d/$$a" ] && libs="$$libs $$d/$$a"; \
+				done; \
+			done; \
+			echo "-Wl,--start-group $$libs -Wl,--end-group -lvulkan"; \
+		fi; \
+	else \
+		pkg-config --libs ncnn 2>/dev/null || echo "-lncnn"; \
+	fi)
 NCNN_LIBS := $(NCNN_PKG_LIBS) -lstdc++
 RIFE_OBJS := everlive_fg_rife.o rife/warp.o
 else

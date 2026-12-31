@@ -59,8 +59,13 @@ static bool file_exists(const std::string& p)
 static std::string find_model_dir(const char* override_dir)
 {
 	std::vector<std::string> candidates;
+	const char* appdir = std::getenv("APPDIR");
+	std::string appdir_str = (appdir && *appdir) ? std::string(appdir) : std::string();
+
 	if (override_dir && *override_dir) {
 		if (std::strcmp(override_dir, "rife-lite") == 0) {
+			if (!appdir_str.empty())
+				candidates.emplace_back(appdir_str + "/usr/share/everlive/models/rife-lite");
 			candidates.emplace_back("/usr/local/share/everlive/models/rife-lite");
 			candidates.emplace_back("/usr/share/everlive/models/rife-lite");
 			candidates.emplace_back("tools/opengc573-userd/models/rife-lite");
@@ -72,12 +77,18 @@ static std::string find_model_dir(const char* override_dir)
 		if (*env)
 			candidates.emplace_back(env);
 	}
+	if (!appdir_str.empty()) {
+		candidates.emplace_back(appdir_str + "/usr/share/everlive/models/rife-v4.25-lite");
+		candidates.emplace_back(appdir_str + "/usr/share/everlive/models/rife-v4.6");
+	}
 	candidates.emplace_back("/usr/local/share/everlive/models/rife-v4.25-lite");
 	candidates.emplace_back("/usr/share/everlive/models/rife-v4.25-lite");
+	candidates.emplace_back("native/framegen/models/rife-v4.25-lite");
 	candidates.emplace_back("tools/opengc573-userd/models/rife-v4.25-lite");
 	candidates.emplace_back("models/rife-v4.25-lite");
 	candidates.emplace_back("/usr/local/share/everlive/models/rife-v4.6");
 	candidates.emplace_back("/usr/share/everlive/models/rife-v4.6");
+	candidates.emplace_back("native/framegen/models/rife-v4.6");
 	candidates.emplace_back("tools/opengc573-userd/models/rife-v4.6");
 	candidates.emplace_back("models/rife-v4.6");
 
