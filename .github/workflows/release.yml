@@ -116,8 +116,15 @@ jobs:
           tar --zstd -cf "${DIST_DIR}/everlive-${VERSION}-linux-x86_64.tar.zst" -C "$STAGE_DIR" .
 
           # 2. .deb and .rpm via nfpm
-          nfpm package -f packaging/nfpm.yaml -p deb -t "${DIST_DIR}/everlive_${VERSION}_amd64.deb"
-          nfpm package -f packaging/nfpm.yaml -p rpm -t "${DIST_DIR}/everlive-${VERSION}-1.x86_64.rpm"
+          NFPM_CONFIG="$RUNNER_TEMP/nfpm.yaml"
+          if command -v envsubst >/dev/null 2>&1; then
+            envsubst '${VERSION} ${STAGE_DIR}' < packaging/nfpm.yaml > "$NFPM_CONFIG"
+          else
+            sed -e "s|\${VERSION}|${VERSION}|g" -e "s|\${STAGE_DIR}|${STAGE_DIR}|g" \
+              packaging/nfpm.yaml > "$NFPM_CONFIG"
+          fi
+          nfpm package -f "$NFPM_CONFIG" -p deb -t "${DIST_DIR}/everlive_${VERSION}_amd64.deb"
+          nfpm package -f "$NFPM_CONFIG" -p rpm -t "${DIST_DIR}/everlive-${VERSION}-1.x86_64.rpm"
 
           # 3. AppImage
           REQUIRE_FRAMEGEN=1 APPIMAGE_EXTRACT_AND_RUN=1 bash packaging/appimage/build-appimage.sh "$STAGE_DIR" "$DIST_DIR" "$VERSION"

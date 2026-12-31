@@ -43,40 +43,53 @@ overrides:
       - polkit
 
 contents:
-  - src: "${STAGE_DIR}/usr/bin/"
-    dst: "/usr/bin/"
-  - src: "${STAGE_DIR}/usr/lib/everlive/"
-    dst: "/usr/lib/everlive/"
+  - src: "${STAGE_DIR}/usr/bin"
+    dst: "/usr/bin"
+    type: tree
+  - src: "${STAGE_DIR}/usr/lib/everlive"
+    dst: "/usr/lib/everlive"
+    type: tree
   - src: "${STAGE_DIR}/usr/lib/libeverlive-fg-native.so"
     dst: "/usr/lib/libeverlive-fg-native.so"
   - src: "${STAGE_DIR}/usr/lib/libeverlive-vk-pacer.so"
     dst: "/usr/lib/libeverlive-vk-pacer.so"
-  - src: "${STAGE_DIR}/usr/libexec/"
-    dst: "/usr/libexec/"
-  - src: "${STAGE_DIR}/usr/lib/udev/rules.d/"
-    dst: "/usr/lib/udev/rules.d/"
-  - src: "${STAGE_DIR}/usr/lib/modprobe.d/"
-    dst: "/usr/lib/modprobe.d/"
-  - src: "${STAGE_DIR}/usr/lib/modules-load.d/"
-    dst: "/usr/lib/modules-load.d/"
-  - src: "${STAGE_DIR}/usr/lib/systemd/"
-    dst: "/usr/lib/systemd/"
+  - src: "${STAGE_DIR}/usr/libexec"
+    dst: "/usr/libexec"
+    type: tree
+  - src: "${STAGE_DIR}/usr/lib/udev/rules.d"
+    dst: "/usr/lib/udev/rules.d"
+    type: tree
+  - src: "${STAGE_DIR}/usr/lib/modprobe.d"
+    dst: "/usr/lib/modprobe.d"
+    type: tree
+  - src: "${STAGE_DIR}/usr/lib/modules-load.d"
+    dst: "/usr/lib/modules-load.d"
+    type: tree
+  - src: "${STAGE_DIR}/usr/lib/systemd"
+    dst: "/usr/lib/systemd"
+    type: tree
   - src: "${STAGE_DIR}/usr/share/applications/everlive.desktop"
     dst: "/usr/share/applications/everlive.desktop"
-  - src: "${STAGE_DIR}/usr/share/icons/"
-    dst: "/usr/share/icons/"
+  - src: "${STAGE_DIR}/usr/share/icons"
+    dst: "/usr/share/icons"
+    type: tree
   - src: "${STAGE_DIR}/usr/share/pixmaps/everlive.bmp"
     dst: "/usr/share/pixmaps/everlive.bmp"
-  - src: "${STAGE_DIR}/usr/share/everlive/"
-    dst: "/usr/share/everlive/"
-  - src: "${STAGE_DIR}/usr/share/pipewire/"
-    dst: "/usr/share/pipewire/"
-  - src: "${STAGE_DIR}/usr/share/vulkan/"
-    dst: "/usr/share/vulkan/"
-  - src: "${STAGE_DIR}/usr/share/licenses/everlive/"
-    dst: "/usr/share/licenses/everlive/"
-  - src: "${STAGE_DIR}/usr/share/doc/everlive/"
-    dst: "/usr/share/doc/everlive/"
+  - src: "${STAGE_DIR}/usr/share/everlive"
+    dst: "/usr/share/everlive"
+    type: tree
+  - src: "${STAGE_DIR}/usr/share/pipewire"
+    dst: "/usr/share/pipewire"
+    type: tree
+  - src: "${STAGE_DIR}/usr/share/vulkan"
+    dst: "/usr/share/vulkan"
+    type: tree
+  - src: "${STAGE_DIR}/usr/share/licenses/everlive"
+    dst: "/usr/share/licenses/everlive"
+    type: tree
+  - src: "${STAGE_DIR}/usr/share/doc/everlive"
+    dst: "/usr/share/doc/everlive"
+    type: tree
 
 scripts:
   postinstall: "packaging/nfpm-postinstall.sh"
