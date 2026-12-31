@@ -16,6 +16,8 @@ use everlive_core::ctl_proto::*;
 use everlive_core::doctor::*;
 use everlive_core::ipc;
 
+mod setup;
+
 fn print_json_str(s: &str) {
     print!("\"");
     for c in s.chars() {
@@ -841,6 +843,7 @@ fn print_usage(prog: &str) {
          \x20 service stop            Stop the background capture service\n\
          \x20 service enable          Enable background capture service at user login\n\
          \x20 service disable         Disable background capture autostart\n\
+         \x20 setup-system            Install card-specific udev/VFIO rules & setcap (via pkexec)\n\
          \x20 help                    Show this help message\n",
         prog
     );
@@ -886,6 +889,7 @@ fn main() {
         "status" | "-s" => cmd_status(),
         "init" | "-i" => cmd_init(),
         "service" => cmd_service(&args),
+        "setup-system" => setup::cmd_setup_system(&args[2..]),
         "list-models" => cmd_list_models(),
         "runtime" | "ctl" => cmd_runtime(&args),
         "help" | "-h" | "--help" => {

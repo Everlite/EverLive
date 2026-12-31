@@ -1,0 +1,17 @@
+{
+  "file_format_version": "1.1.0",
+  "layer": {
+    "name": "VK_LAYER_EVERLIVE_fg_native",
+    "description": "EverLive Native Vulkan Compute Frame Generation",
+    "implementation_version": "1",
+    "library_path": "/usr/local/lib/libeverlive-fg-native.so",
+    "type": "GLOBAL",
+    "api_version": "1.4.0",
+    "enable_environment": {
+      "EVERLIVE_FG_NATIVE": "1"
+    },
+    "disable_environment": {
+      "DISABLE_EVERLIVE_FG_NATIVE": "1"
+    }
+  }
+}

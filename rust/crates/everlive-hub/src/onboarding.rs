@@ -12,6 +12,8 @@
 //! None today and shows raw statuses instead — documented deviation from
 //! the Python wizard, which shells out to `everlive-ctl doctor`.
 
+use std::path::{Path, PathBuf};
+
 /// `OnboardingStep` (status: "done" | "action" | "pending").
 #[derive(Clone, Debug, PartialEq)]
 pub struct OnboardingStep {
@@ -50,8 +52,7 @@ impl CardInfo {
     }
 }
 
-/// Permission failure classification result (input to the checklist; the
-/// doctor-output classifier itself is not yet ported — see module docs).
+/// Permission failure classification result (input to the checklist).
 #[derive(Clone, Debug)]
 pub struct PermissionFailure {
     pub title: String,
@@ -791,6 +792,131 @@ pub fn run_doctor_classifier() -> Option<PermissionFailure> {
     classify_doctor_json(&text)
 }
 
+/// Card-aware system driver setup requirement for one-click `everlive-ctl setup-system`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DriverSetupKind {
+    None,
+    UsbPermissions,
+    PcieDriver { iommu_missing: bool },
+}
+
+fn udev_rule_exists(rule: &str, etc_udev_dir: Option<&Path>, usr_udev_dir: Option<&Path>) -> bool {
+    let etc = etc_udev_dir.unwrap_or_else(|| Path::new("/etc/udev/rules.d"));
+    let usr = usr_udev_dir.unwrap_or_else(|| Path::new("/usr/lib/udev/rules.d"));
+    etc.join(rule).is_file() || usr.join(rule).is_file()
+}
+
+/// Detect whether the selected card needs one-click privileged system setup.
+pub fn detect_driver_setup_need(
+    card: &CardInfo,
+    iommu_groups_dir: Option<&Path>,
+    etc_udev_dir: Option<&Path>,
+    usr_udev_dir: Option<&Path>,
+) -> DriverSetupKind {
+    if !card.is_pci() {
+        if card.model == "gc553g2"
+            && !udev_rule_exists("70-everlive-gc553.rules", etc_udev_dir, usr_udev_dir)
+        {
+            return DriverSetupKind::UsbPermissions;
+        }
+        return DriverSetupKind::None;
+    }
+
+    let iommu_dir = iommu_groups_dir.unwrap_or_else(|| Path::new("/sys/kernel/iommu_groups"));
+    let iommu_missing = std::fs::read_dir(iommu_dir)
+        .map(|mut d| d.next().is_none())
+        .unwrap_or(true);
+
+    let rules_ok = udev_rule_exists("70-everlive-vfio.rules", etc_udev_dir, usr_udev_dir);
+    let bound = card.driver == "vfio-pci";
+    if !rules_ok || !bound {
+        DriverSetupKind::PcieDriver { iommu_missing }
+    } else {
+        DriverSetupKind::None
+    }
+}
+
+/// True when `everlive-hub` is running from inside an AppImage FUSE mount.
+pub fn is_running_in_appimage(
+    exe_path: &Path,
+    appimage_env: Option<&str>,
+    appdir_env: Option<&str>,
+) -> bool {
+    appimage_env.is_some_and(|s| !s.is_empty())
+        || appdir_env.is_some_and(|s| !s.is_empty())
+        || exe_path.to_string_lossy().contains("/.mount_")
+}
+
+/// Build the `everlive-ctl setup-system` argument list for `pkexec`.
+pub fn build_setup_system_args(
+    ctl_path: &Path,
+    card_slug: &str,
+    pci_bdf: Option<&str>,
+    source_dir: &Path,
+) -> Vec<String> {
+    let mut args = vec![
+        ctl_path.to_string_lossy().into_owned(),
+        "setup-system".to_string(),
+        "--card".to_string(),
+        card_slug.to_string(),
+        "--source-dir".to_string(),
+        source_dir.to_string_lossy().into_owned(),
+    ];
+    if let Some(bdf) = pci_bdf.filter(|s| !s.is_empty()) {
+        args.push("--pci".to_string());
+        args.push(bdf.to_string());
+    }
+    args
+}
+
+/// Copy `everlive-ctl`, `everlive-service`, the card's engine, and its V4L2 shim
+/// into a root-readable `0755` directory outside the AppImage FUSE mount.
+pub fn stage_appimage_setup_dir(
+    src_dir: &Path,
+    card_slug: &str,
+    temp_root: &Path,
+) -> Result<PathBuf, String> {
+    use std::os::unix::fs::PermissionsExt;
+
+    let stage_dir = temp_root.join(format!("everlive-setup-{}", std::process::id()));
+    std::fs::create_dir_all(&stage_dir)
+        .map_err(|e| format!("create {}: {}", stage_dir.display(), e))?;
+    std::fs::set_permissions(&stage_dir, std::fs::Permissions::from_mode(0o755))
+        .map_err(|e| format!("chmod {}: {}", stage_dir.display(), e))?;
+
+    let (engine_bin, shim_so) = match card_slug {
+        "gc573" => (Some("gc573_user_streamer"), Some("libgc573_v4l2.so")),
+        "gc570d" => (Some("opengc570d-userd"), Some("libgc570d_v4l2.so")),
+        "hwsuhd" => (Some("hws_user_streamer"), Some("libhwsuhd_v4l2.so")),
+        _ => (None, None),
+    };
+
+    let mut files = vec!["everlive-ctl", "everlive-service"];
+    if let Some(e) = engine_bin {
+        files.push(e);
+    }
+    if let Some(s) = shim_so {
+        files.push(s);
+    }
+
+    let ctl_src = src_dir.join("everlive-ctl");
+    if !ctl_src.is_file() {
+        return Err(format!("missing {}", ctl_src.display()));
+    }
+
+    for name in files {
+        let src = src_dir.join(name);
+        if src.is_file() {
+            let dst = stage_dir.join(name);
+            std::fs::copy(&src, &dst)
+                .map_err(|e| format!("copy {} -> {}: {}", src.display(), dst.display(), e))?;
+            std::fs::set_permissions(&dst, std::fs::Permissions::from_mode(0o755))
+                .map_err(|e| format!("chmod {}: {}", dst.display(), e))?;
+        }
+    }
+    Ok(stage_dir)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1075,5 +1201,126 @@ mod tests {
         assert!(f.title.contains("VFIO"));
         assert_eq!(f.summary, "/dev/vfio/25 denied");
         assert_eq!(f.fix_command, "sudo usermod -aG video everlite");
+    }
+
+    #[test]
+    fn detects_card_driver_setup_needs() {
+        let tmp = std::env::temp_dir().join(format!("everlive-setup-need-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let etc_udev = tmp.join("etc_udev");
+        let usr_udev = tmp.join("usr_udev");
+        let iommu = tmp.join("iommu");
+        std::fs::create_dir_all(&etc_udev).unwrap();
+        std::fs::create_dir_all(&usr_udev).unwrap();
+        std::fs::create_dir_all(&iommu).unwrap();
+
+        let uvc = CardInfo {
+            model: "uvc".into(),
+            name: "Cam Link 4K".into(),
+            pci: String::new(),
+            driver: String::new(),
+        };
+        assert_eq!(
+            detect_driver_setup_need(&uvc, Some(&iommu), Some(&etc_udev), Some(&usr_udev)),
+            DriverSetupKind::None
+        );
+
+        let gc553 = CardInfo {
+            model: "gc553g2".into(),
+            name: "GC553G2".into(),
+            pci: String::new(),
+            driver: String::new(),
+        };
+        assert_eq!(
+            detect_driver_setup_need(&gc553, Some(&iommu), Some(&etc_udev), Some(&usr_udev)),
+            DriverSetupKind::UsbPermissions
+        );
+        std::fs::write(etc_udev.join("70-everlive-gc553.rules"), b"").unwrap();
+        assert_eq!(
+            detect_driver_setup_need(&gc553, Some(&iommu), Some(&etc_udev), Some(&usr_udev)),
+            DriverSetupKind::None
+        );
+
+        let gc573 = CardInfo {
+            model: "gc573".into(),
+            name: "GC573".into(),
+            pci: "0000:01:00.0".into(),
+            driver: String::new(),
+        };
+        assert_eq!(
+            detect_driver_setup_need(&gc573, Some(&iommu), Some(&etc_udev), Some(&usr_udev)),
+            DriverSetupKind::PcieDriver {
+                iommu_missing: true
+            }
+        );
+
+        std::fs::create_dir_all(iommu.join("0")).unwrap();
+        std::fs::write(etc_udev.join("70-everlive-vfio.rules"), b"").unwrap();
+        let gc573_bound = CardInfo {
+            driver: "vfio-pci".into(),
+            ..gc573
+        };
+        assert_eq!(
+            detect_driver_setup_need(&gc573_bound, Some(&iommu), Some(&etc_udev), Some(&usr_udev)),
+            DriverSetupKind::None
+        );
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn appimage_staging_and_setup_system_command() {
+        assert!(is_running_in_appimage(
+            Path::new("/tmp/.mount_EverLi123/usr/bin/everlive-hub"),
+            None,
+            None
+        ));
+        assert!(is_running_in_appimage(
+            Path::new("/usr/bin/everlive-hub"),
+            Some("/home/user/EverLive.AppImage"),
+            None
+        ));
+        assert!(!is_running_in_appimage(
+            Path::new("/usr/bin/everlive-hub"),
+            None,
+            None
+        ));
+
+        let cmd = build_setup_system_args(
+            Path::new("/tmp/everlive-setup-1/everlive-ctl"),
+            "gc573",
+            Some("0000:01:00.0"),
+            Path::new("/tmp/everlive-setup-1"),
+        );
+        assert_eq!(
+            cmd,
+            vec![
+                "/tmp/everlive-setup-1/everlive-ctl",
+                "setup-system",
+                "--card",
+                "gc573",
+                "--source-dir",
+                "/tmp/everlive-setup-1",
+                "--pci",
+                "0000:01:00.0",
+            ]
+        );
+
+        let root = std::env::temp_dir().join(format!("everlive-stage-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let src = root.join("src");
+        let tmp = root.join("tmp");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&tmp).unwrap();
+        std::fs::write(src.join("everlive-ctl"), b"ctl").unwrap();
+        std::fs::write(src.join("gc573_user_streamer"), b"eng").unwrap();
+        std::fs::write(src.join("libgc573_v4l2.so"), b"so").unwrap();
+
+        let staged = stage_appimage_setup_dir(&src, "gc573", &tmp).unwrap();
+        assert!(staged.join("everlive-ctl").is_file());
+        assert!(staged.join("gc573_user_streamer").is_file());
+        assert!(staged.join("libgc573_v4l2.so").is_file());
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

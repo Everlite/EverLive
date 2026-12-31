@@ -14,7 +14,7 @@
 
 use libc::{c_char, c_int};
 
-use crate::sdl_ffi::{SDL_Color, SDL_Surface};
+use crate::sdl_ffi::{SDL_Color, SDL_RWops, SDL_Surface};
 
 #[repr(C)]
 pub struct TTF_Font {
@@ -32,6 +32,7 @@ extern "C" {
     pub fn TTF_Quit();
     pub fn TTF_WasInit() -> c_int;
     pub fn TTF_OpenFont(file: *const c_char, ptsize: c_int) -> *mut TTF_Font;
+    pub fn TTF_OpenFontRW(src: *mut SDL_RWops, freesrc: c_int, ptsize: c_int) -> *mut TTF_Font;
     pub fn TTF_CloseFont(font: *mut TTF_Font);
     pub fn TTF_SetFontSize(font: *mut TTF_Font, ptsize: c_int) -> c_int;
     pub fn TTF_SetFontHinting(font: *mut TTF_Font, hinting: c_int);

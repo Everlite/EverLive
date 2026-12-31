@@ -912,31 +912,31 @@ collect_missing_pkgs() {
         ! pkg-config --exists SDL2_ttf >/dev/null 2>&1 && MISSING_PKGS+=(sdl2_ttf)
         ! pkg-config --exists libavcodec libswresample libswscale >/dev/null 2>&1 && MISSING_PKGS+=(ffmpeg)
         ! pkg-config --exists libpipewire-0.3 >/dev/null 2>&1 && MISSING_PKGS+=(pipewire)
-        ! command -v setcap >/dev/null 2>&1 && MISSING_PKGS+=(libcap)
-        ! command -v wpctl >/dev/null 2>&1 && MISSING_PKGS+=(wireplumber)
-        ! pacman -Q xcb-util-cursor >/dev/null 2>&1 && MISSING_PKGS+=(xcb-util-cursor)
-        ! run_as_target python3 -c 'import PySide6' >/dev/null 2>&1 && MISSING_PKGS+=(pyside6)
+        ! command -v cargo >/dev/null 2>&1 && MISSING_PKGS+=(rust)
+        ! pkg-config --exists xext >/dev/null 2>&1 && MISSING_PKGS+=(libxext)
+        ! pkg-config --exists libusb-1.0 >/dev/null 2>&1 && MISSING_PKGS+=(libusb)
     elif command -v apt-get >/dev/null 2>&1; then
         ! command -v gcc >/dev/null 2>&1 && MISSING_PKGS+=(build-essential pkg-config)
+        ! command -v cargo >/dev/null 2>&1 && MISSING_PKGS+=(cargo rustc)
         ! command -v sdl2-config >/dev/null 2>&1 && MISSING_PKGS+=(libsdl2-dev)
         ! pkg-config --exists SDL2_ttf >/dev/null 2>&1 && MISSING_PKGS+=(libsdl2-ttf-dev)
         ! pkg-config --exists libavcodec libswresample libswscale >/dev/null 2>&1 && MISSING_PKGS+=(libavcodec-dev libswresample-dev libswscale-dev libavutil-dev)
         ! pkg-config --exists libpipewire-0.3 >/dev/null 2>&1 && MISSING_PKGS+=(libpipewire-0.3-dev)
+        ! pkg-config --exists xext >/dev/null 2>&1 && MISSING_PKGS+=(libxext-dev)
+        ! pkg-config --exists libusb-1.0 >/dev/null 2>&1 && MISSING_PKGS+=(libusb-1.0-0-dev)
         ! command -v setcap >/dev/null 2>&1 && MISSING_PKGS+=(libcap2-bin)
         ! command -v wpctl >/dev/null 2>&1 && MISSING_PKGS+=(wireplumber)
-        ! dpkg -s libxcb-cursor0 >/dev/null 2>&1 && MISSING_PKGS+=(libxcb-cursor0)
-        ! dpkg -s python3-pip >/dev/null 2>&1 && MISSING_PKGS+=(python3-pip)
-        ! dpkg -s python3-venv >/dev/null 2>&1 && MISSING_PKGS+=(python3-venv)
     elif command -v dnf >/dev/null 2>&1; then
         ! command -v gcc >/dev/null 2>&1 && MISSING_PKGS+=(gcc make pkgconf-pkg-config)
+        ! command -v cargo >/dev/null 2>&1 && MISSING_PKGS+=(rust cargo)
         ! command -v sdl2-config >/dev/null 2>&1 && MISSING_PKGS+=(SDL2-devel)
         ! pkg-config --exists SDL2_ttf >/dev/null 2>&1 && MISSING_PKGS+=(SDL2_ttf-devel)
         ! pkg-config --exists libavcodec libswresample libswscale >/dev/null 2>&1 && MISSING_PKGS+=(ffmpeg-devel)
         ! pkg-config --exists libpipewire-0.3 >/dev/null 2>&1 && MISSING_PKGS+=(pipewire-devel)
+        ! pkg-config --exists xext >/dev/null 2>&1 && MISSING_PKGS+=(libXext-devel)
+        ! pkg-config --exists libusb-1.0 >/dev/null 2>&1 && MISSING_PKGS+=(libusb1-devel)
         ! command -v setcap >/dev/null 2>&1 && MISSING_PKGS+=(libcap)
         ! command -v wpctl >/dev/null 2>&1 && MISSING_PKGS+=(wireplumber)
-        ! rpm -q xcb-util-cursor >/dev/null 2>&1 && MISSING_PKGS+=(xcb-util-cursor)
-        ! run_as_target python3 -c 'import PySide6' >/dev/null 2>&1 && MISSING_PKGS+=(python3-pyside6)
     fi
     return 0
 }
@@ -1022,12 +1022,6 @@ run_dry_run() {
             done
         fi
 
-        if [ "${NO_DEPS}" -eq 0 ] && [ "${TARGET_USER}" != "root" ] &&
-           ! run_as_target python3 -c 'import PySide6' >/dev/null 2>&1; then
-            log_dry "[create] ${APP_VIEWER_DIR}/.venv"
-            log_dry "[symlink] ${VIEWER_DIR}/.venv"
-        fi
-
         if [ "${WANT_LSFG}" -eq 1 ] && ! has_lsfg_vk_layer; then
             log_dry "[install] ${TARGET_HOME}/.local (pinned ${LSFG_VK_ARCHIVE}, sha256=${LSFG_VK_SHA256})"
         fi
@@ -1105,11 +1099,8 @@ else
     fi
 fi
 
-log_step "[2/5] Building and installing EverLive userspace VFIO engines..."
-BUILD_TARGETS=(legacy)
-if [ "${WANT_HWS}" -eq 1 ]; then
-    BUILD_TARGETS+=(hwsuhd)
-fi
+log_step "[2/5] Building and installing EverLive Rust-native suite..."
+BUILD_TARGETS=(rust)
 
 UDEV_BEFORE=""
 if [ -z "${DESTDIR}" ]; then
@@ -1133,9 +1124,6 @@ fi
 
 # Single source of truth: all file installation goes through packaging/install.mk.
 make -C "${SCRIPT_DIR}" install PREFIX="${PREFIX}" DESTDIR="${DESTDIR}"
-if [ "${WANT_HWS}" -eq 1 ]; then
-    make -C "${SCRIPT_DIR}" install-hws PREFIX="${PREFIX}" DESTDIR="${DESTDIR}"
-fi
 
 if [ "${TARGET_USER}" != "root" ]; then
     find "${SCRIPT_DIR}" -xdev -user root \
@@ -1159,45 +1147,7 @@ if [ -z "${DESTDIR}" ]; then
         "${SCRIPT_DIR}/packaging/libexec/everlive-setcap" "${CHECKOUT_SETCAP_BINS[@]}" 2>/dev/null || true
     fi
 fi
-log_ok "Userspace VFIO engines built and installed."
-
-# Python GUI environment (PySide6) — never run pip as root.
-log_step "Checking Python GUI environment (PySide6)..."
-if [ -n "${DESTDIR}" ]; then
-    log_ok "Staged DESTDIR install: skipping PySide6 venv setup."
-elif [ "${NO_DEPS}" -eq 1 ]; then
-    log_ok "--no-deps: skipping PySide6 venv setup."
-elif ! run_as_target python3 -c 'import PySide6' >/dev/null 2>&1; then
-    if [ "${TARGET_USER}" = "root" ]; then
-        log_warn "PySide6 is not installed and target user is root; refusing to run pip as root."
-        log_warn "Install python3-pyside6 / pyside6 from your distribution repository."
-    else
-        log_warn "PySide6 not found system-wide. Creating venv for ${TARGET_USER}..."
-        if [ -L "${APP_VIEWER_DIR}/.venv" ] && [ ! -e "${APP_VIEWER_DIR}/.venv" ]; then
-            rm -f -- "${APP_VIEWER_DIR}/.venv"
-        fi
-        if [ ! -d "${APP_VIEWER_DIR}/.venv" ]; then
-            if run_as_target python3 -m venv "${APP_VIEWER_DIR}/.venv" 2>/dev/null; then
-                chown -R "${TARGET_USER}:${TARGET_USER}" "${APP_VIEWER_DIR}/.venv" 2>/dev/null || true
-            else
-                mkdir -p "${APP_VIEWER_DIR}/.venv"
-                chown -R "${TARGET_USER}:${TARGET_USER}" "${APP_VIEWER_DIR}/.venv" 2>/dev/null || true
-                run_as_target python3 -m venv "${APP_VIEWER_DIR}/.venv" || true
-            fi
-        fi
-        if [ -x "${APP_VIEWER_DIR}/.venv/bin/pip" ]; then
-            run_as_target "${APP_VIEWER_DIR}/.venv/bin/pip" install --upgrade pip PySide6 || \
-                log_warn "PySide6 venv installation failed; install python3-pyside6 manually."
-        fi
-        if [ -L "${VIEWER_DIR}/.venv" ] && [ ! -e "${VIEWER_DIR}/.venv" ]; then
-            rm -f -- "${VIEWER_DIR}/.venv"
-        fi
-        if [ ! -e "${VIEWER_DIR}/.venv" ] && [ -d "${APP_VIEWER_DIR}/.venv" ]; then
-            ln -sfn "${APP_VIEWER_DIR}/.venv" "${VIEWER_DIR}/.venv" 2>/dev/null || true
-        fi
-    fi
-fi
-log_ok "Python GUI check complete."
+log_ok "Rust-native suite built and installed."
 
 # ------------------------------------------------------------------------------
 # 7. Legacy cleanup, virtual camera, udev, groups & reboot/logout tracking
@@ -1495,7 +1445,7 @@ log_info "Config   : ~/.config/everlive/"
 log_info "Socket   : \$XDG_RUNTIME_DIR/everlive.sock"
 
 if [ -z "${DESTDIR}" ] && command -v pgrep >/dev/null 2>&1 &&
-   pgrep -f "tools/everlive/everlive_viewer.py" >/dev/null 2>&1; then
+   pgrep -x "everlive-hub" >/dev/null 2>&1; then
     log_warn "An EverLive instance is still running. Restart it to load the updated UI."
 fi
 

@@ -128,6 +128,9 @@ pub struct HubApp {
     ctrl_led_mode: i64,
     bind_rx: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
     bind_running: bool,
+    setup_system_rx: Option<std::sync::mpsc::Receiver<Result<String, String>>>,
+    setup_system_running: bool,
+    setup_system_error: Option<String>,
     browse_dir_rx: Option<std::sync::mpsc::Receiver<Result<Option<String>, String>>>,
     last_telem_input: Option<i64>,
     last_status_message: String,
@@ -291,6 +294,9 @@ impl HubApp {
             logo,
             bind_rx: None,
             bind_running: false,
+            setup_system_rx: None,
+            setup_system_running: false,
+            setup_system_error: None,
             browse_dir_rx: None,
             last_telem_input: None,
             last_status_message: String::new(),
@@ -1028,30 +1034,139 @@ impl HubApp {
             let result = match out {
                 Ok(o) if o.status.success() => Ok(card_name),
                 Ok(o) => {
-                    let code = o.status.code().unwrap_or(-1);
-                    let stderr = String::from_utf8_lossy(&o.stderr);
-                    let stdout = String::from_utf8_lossy(&o.stdout);
-                    let detail = stderr
-                        .lines()
-                        .chain(stdout.lines())
-                        .map(|l| l.trim())
-                        .rfind(|l| !l.is_empty())
-                        .unwrap_or("");
-                    if (code == 126 || code == 127)
-                        && (detail.is_empty()
-                            || detail.to_ascii_lowercase().contains("dismiss")
-                            || detail.to_ascii_lowercase().contains("cancel"))
-                    {
-                        Err("VFIO bind cancelled".to_string())
-                    } else if detail.is_empty() {
-                        Err(format!("VFIO bind failed (exit {})", code))
+                    let msg = String::from_utf8_lossy(&o.stderr).trim().to_string();
+                    Err(if msg.is_empty() {
+                        format!("pkexec failed (exit {:?})", o.status.code())
                     } else {
-                        Err(format!("VFIO bind failed (exit {}): {}", code, detail))
-                    }
+                        msg
+                    })
                 }
-                Err(e) => Err(format!("Failed to run pkexec: {}", e)),
+                Err(e) => Err(format!("failed to invoke pkexec: {e}")),
             };
             let _ = tx.send(result);
+        });
+    }
+
+    fn selected_driver_setup_need(&self) -> crate::onboarding::DriverSetupKind {
+        let Some(card) = self.selected_card() else {
+            return crate::onboarding::DriverSetupKind::None;
+        };
+        let info = crate::onboarding::CardInfo {
+            model: card.model_slug.clone(),
+            name: card.display_name.clone(),
+            pci: card.pci_bdf.clone(),
+            driver: if card.is_vfio_bound {
+                "vfio-pci".to_string()
+            } else {
+                String::new()
+            },
+        };
+        crate::onboarding::detect_driver_setup_need(&info, None, None, None)
+    }
+
+    /// Run `pkexec everlive-ctl setup-system` for the selected card off-thread.
+    /// When running from an AppImage FUSE mount, stages the needed binaries to
+    /// `/tmp/everlive-setup-<pid>` first so root can read them.
+    fn run_driver_setup(&mut self) {
+        if self.setup_system_running {
+            return;
+        }
+        let Some(card) = self.selected_card().cloned() else {
+            self.setup_system_error = Some("No capture card selected".to_string());
+            return;
+        };
+        let Some(ctl_str) = find_ctl_bin() else {
+            self.setup_system_error =
+                Some("everlive-ctl not found next to the Hub binary or in PATH".to_string());
+            return;
+        };
+        if crate::recorder::which("pkexec").is_none() {
+            self.setup_system_error = Some(
+                "pkexec not found — install polkit or run everlive-ctl setup-system as root"
+                    .to_string(),
+            );
+            return;
+        }
+
+        let ctl_path = std::path::PathBuf::from(&ctl_str);
+        let exe_path = std::env::current_exe().unwrap_or_else(|_| ctl_path.clone());
+        let in_appimage = crate::onboarding::is_running_in_appimage(
+            &exe_path,
+            std::env::var("APPIMAGE").ok().as_deref(),
+            std::env::var("APPDIR").ok().as_deref(),
+        );
+        let src_dir = ctl_path
+            .parent()
+            .map(|p| p.to_path_buf())
+            .unwrap_or_else(|| std::path::PathBuf::from("/usr/local/bin"));
+        let pci_bdf = if card.is_usb || card.pci_bdf.is_empty() {
+            None
+        } else {
+            Some(card.pci_bdf.clone())
+        };
+
+        self.setup_system_running = true;
+        self.setup_system_error = None;
+        self.status_message = format!("Installing driver support for {}…", card.display_name);
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.setup_system_rx = Some(rx);
+        let card_slug = card.model_slug.clone();
+        let card_name = card.display_name.clone();
+
+        std::thread::spawn(move || {
+            let mut staged_temp: Option<std::path::PathBuf> = None;
+            let (run_ctl, run_src) = if in_appimage {
+                match crate::onboarding::stage_appimage_setup_dir(
+                    &src_dir,
+                    &card_slug,
+                    &std::env::temp_dir(),
+                ) {
+                    Ok(dir) => {
+                        let c = dir.join("everlive-ctl");
+                        staged_temp = Some(dir.clone());
+                        (c, dir)
+                    }
+                    Err(e) => {
+                        let _ = tx.send(Err(format!("Failed to stage setup binaries: {e}")));
+                        return;
+                    }
+                }
+            } else {
+                (ctl_path, src_dir)
+            };
+
+            let cmd_args = crate::onboarding::build_setup_system_args(
+                &run_ctl,
+                &card_slug,
+                pci_bdf.as_deref(),
+                &run_src,
+            );
+            let out = std::process::Command::new("pkexec")
+                .args(&cmd_args)
+                .stdin(std::process::Stdio::null())
+                .output();
+
+            if let Some(ref dir) = staged_temp {
+                let _ = std::fs::remove_dir_all(dir);
+            }
+
+            let res = match out {
+                Ok(o) if o.status.success() => Ok(card_name),
+                Ok(o) => {
+                    let err = String::from_utf8_lossy(&o.stderr).trim().to_string();
+                    let out_s = String::from_utf8_lossy(&o.stdout).trim().to_string();
+                    let detail = if !err.is_empty() {
+                        err
+                    } else if !out_s.is_empty() {
+                        out_s
+                    } else {
+                        format!("pkexec exited with {:?}", o.status.code())
+                    };
+                    Err(detail)
+                }
+                Err(e) => Err(format!("Failed to invoke pkexec: {e}")),
+            };
+            let _ = tx.send(res);
         });
     }
 
@@ -2654,6 +2769,30 @@ impl HubApp {
                             .wrap(),
                         );
                     }
+                    let setup_need = self.selected_driver_setup_need();
+                    if let crate::onboarding::DriverSetupKind::PcieDriver {
+                        iommu_missing: true,
+                    } = setup_need
+                    {
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new("Warning: IOMMU appears disabled in BIOS/UEFI (VT-d / AMD-Vi required for VFIO).")
+                                    .size(12.0)
+                                    .color(colors::WARN),
+                            )
+                            .wrap(),
+                        );
+                    }
+                    if let Some(ref err) = self.setup_system_error {
+                        ui.add(
+                            egui::Label::new(
+                                RichText::new(format!("Setup error: {err}"))
+                                    .size(12.0)
+                                    .color(colors::DANGER),
+                            )
+                            .wrap(),
+                        );
+                    }
                     ui.add(
                         egui::Label::new(
                             RichText::new(steps_line)
@@ -2666,6 +2805,7 @@ impl HubApp {
                         .wrap(),
                     );
                 });
+                let setup_need = self.selected_driver_setup_need();
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
                     if widgets::styled_button(ui, "Dismiss", ButtonRole::Ghost, 36.0).clicked() {
@@ -2677,10 +2817,46 @@ impl HubApp {
                     {
                         self.show_diagnostics = true;
                     }
-                    if widgets::styled_button(ui, "Setup Wizard", ButtonRole::Primary, 36.0)
-                        .clicked()
-                    {
-                        self.show_diagnostics = true;
+                    match setup_need {
+                        crate::onboarding::DriverSetupKind::UsbPermissions => {
+                            let lbl = if self.setup_system_running {
+                                "Installing…"
+                            } else {
+                                "Install USB Permissions"
+                            };
+                            if ui
+                                .add_enabled_ui(!self.setup_system_running, |ui| {
+                                    widgets::styled_button(ui, lbl, ButtonRole::Primary, 36.0)
+                                })
+                                .inner
+                                .clicked()
+                            {
+                                self.run_driver_setup();
+                            }
+                        }
+                        crate::onboarding::DriverSetupKind::PcieDriver { .. } => {
+                            let lbl = if self.setup_system_running {
+                                "Installing…"
+                            } else {
+                                "Install PCIe Driver Support"
+                            };
+                            if ui
+                                .add_enabled_ui(!self.setup_system_running, |ui| {
+                                    widgets::styled_button(ui, lbl, ButtonRole::Primary, 36.0)
+                                })
+                                .inner
+                                .clicked()
+                            {
+                                self.run_driver_setup();
+                            }
+                        }
+                        crate::onboarding::DriverSetupKind::None => {
+                            if widgets::styled_button(ui, "Setup Wizard", ButtonRole::Primary, 36.0)
+                                .clicked()
+                            {
+                                self.show_diagnostics = true;
+                            }
+                        }
                     }
                 });
             });
@@ -5621,6 +5797,41 @@ impl HubApp {
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 8.0;
+                    match self.selected_driver_setup_need() {
+                        crate::onboarding::DriverSetupKind::UsbPermissions => {
+                            let lbl = if self.setup_system_running {
+                                "Installing…"
+                            } else {
+                                "Install USB Permissions"
+                            };
+                            if ui
+                                .add_enabled_ui(!self.setup_system_running, |ui| {
+                                    widgets::styled_button(ui, lbl, ButtonRole::Primary, 36.0)
+                                })
+                                .inner
+                                .clicked()
+                            {
+                                self.run_driver_setup();
+                            }
+                        }
+                        crate::onboarding::DriverSetupKind::PcieDriver { .. } => {
+                            let lbl = if self.setup_system_running {
+                                "Installing…"
+                            } else {
+                                "Install PCIe Driver Support"
+                            };
+                            if ui
+                                .add_enabled_ui(!self.setup_system_running, |ui| {
+                                    widgets::styled_button(ui, lbl, ButtonRole::Primary, 36.0)
+                                })
+                                .inner
+                                .clicked()
+                            {
+                                self.run_driver_setup();
+                            }
+                        }
+                        crate::onboarding::DriverSetupKind::None => {}
+                    }
                     if widgets::styled_button(ui, "Run Diagnostics", ButtonRole::Ghost, 36.0).clicked() {
                         self.start_doctor();
                     }
@@ -6894,6 +7105,35 @@ impl eframe::App for HubApp {
                     self.bind_rx = None;
                     self.bind_running = false;
                     self.refresh_vfio_binding();
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+            }
+        }
+
+        if self.setup_system_running {
+            ctx.request_repaint_after(Duration::from_millis(100));
+        }
+        let setup_event = self.setup_system_rx.as_ref().map(|rx| rx.try_recv());
+        if let Some(ev) = setup_event {
+            match ev {
+                Ok(Ok(card_name)) => {
+                    self.setup_system_rx = None;
+                    self.setup_system_running = false;
+                    self.setup_system_error = None;
+                    crate::engine::invalidate_engine_bin_cache();
+                    self.rescan();
+                    self.refresh_vfio_binding();
+                    self.status_message = format!("Driver support installed for {}", card_name);
+                }
+                Ok(Err(err_msg)) => {
+                    self.setup_system_rx = None;
+                    self.setup_system_running = false;
+                    self.setup_system_error = Some(err_msg.clone());
+                    self.status_message = format!("Driver setup failed: {}", err_msg);
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.setup_system_rx = None;
+                    self.setup_system_running = false;
                 }
                 Err(std::sync::mpsc::TryRecvError::Empty) => {}
             }

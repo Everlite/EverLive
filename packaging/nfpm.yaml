@@ -1,0 +1,79 @@
+# nfpm configuration for EverLive (.deb and .rpm)
+# Expects STAGE_DIR (e.g. from `DESTDIR=$STAGE_DIR PREFIX=/usr make install`)
+# and VERSION to be set in the environment.
+name: "everlive"
+arch: "amd64"
+platform: "linux"
+version: "${VERSION}"
+section: "video"
+priority: "optional"
+maintainer: "EverLive Contributors <https://github.com/Everlite/EverLive>"
+description: |
+  EverLive — Userspace VFIO & USB capture suite for AVerMedia GC573,
+  GC570D, GC553G2, HWS UHD, and generic UVC capture cards.
+homepage: "https://github.com/Everlite/EverLive"
+license: "GPL-2.0-only"
+
+overrides:
+  deb:
+    depends:
+      - libsdl2-2.0-0
+      - libsdl2-ttf-2.0-0
+      - libx11-6
+      - libxext6
+      - libusb-1.0-0
+      - libpipewire-0.3-0
+      - libavcodec60 | libavcodec58 | libavcodec59
+      - libavutil58 | libavutil56 | libavutil57
+      - libswresample4 | libswresample3
+      - libcap2-bin
+      - policykit-1 | pkexec
+  rpm:
+    depends:
+      - SDL2
+      - SDL2_ttf
+      - libX11
+      - libXext
+      - libusb1
+      - pipewire-libs
+      - libcap
+      - polkit
+
+contents:
+  - src: "${STAGE_DIR}/usr/bin/"
+    dst: "/usr/bin/"
+  - src: "${STAGE_DIR}/usr/lib/everlive/"
+    dst: "/usr/lib/everlive/"
+  - src: "${STAGE_DIR}/usr/lib/libeverlive-fg-native.so"
+    dst: "/usr/lib/libeverlive-fg-native.so"
+  - src: "${STAGE_DIR}/usr/lib/libeverlive-vk-pacer.so"
+    dst: "/usr/lib/libeverlive-vk-pacer.so"
+  - src: "${STAGE_DIR}/usr/libexec/"
+    dst: "/usr/libexec/"
+  - src: "${STAGE_DIR}/usr/lib/udev/rules.d/"
+    dst: "/usr/lib/udev/rules.d/"
+  - src: "${STAGE_DIR}/usr/lib/modprobe.d/"
+    dst: "/usr/lib/modprobe.d/"
+  - src: "${STAGE_DIR}/usr/lib/modules-load.d/"
+    dst: "/usr/lib/modules-load.d/"
+  - src: "${STAGE_DIR}/usr/lib/systemd/"
+    dst: "/usr/lib/systemd/"
+  - src: "${STAGE_DIR}/usr/share/applications/everlive.desktop"
+    dst: "/usr/share/applications/everlive.desktop"
+  - src: "${STAGE_DIR}/usr/share/icons/"
+    dst: "/usr/share/icons/"
+  - src: "${STAGE_DIR}/usr/share/pixmaps/everlive.bmp"
+    dst: "/usr/share/pixmaps/everlive.bmp"
+  - src: "${STAGE_DIR}/usr/share/everlive/"
+    dst: "/usr/share/everlive/"
+  - src: "${STAGE_DIR}/usr/share/pipewire/"
+    dst: "/usr/share/pipewire/"
+  - src: "${STAGE_DIR}/usr/share/vulkan/"
+    dst: "/usr/share/vulkan/"
+  - src: "${STAGE_DIR}/usr/share/licenses/everlive/"
+    dst: "/usr/share/licenses/everlive/"
+  - src: "${STAGE_DIR}/usr/share/doc/everlive/"
+    dst: "/usr/share/doc/everlive/"
+
+scripts:
+  postinstall: "packaging/nfpm-postinstall.sh"

@@ -77,8 +77,9 @@ HWSUHD_DIR := tools/openhws-userd
 CAM_DIR    := tools/everlive-cam
 VIEWER_DIR := tools/everlive
 TESTS_DIR  := tests
-PKG_DIR    := packaging
-RUST_DIR   := rust
+PKG_DIR       := packaging
+NATIVE_FG_DIR := native/framegen
+RUST_DIR      := rust
 
 GC573_BINS  := gc573_user_streamer everlive_userd gc573_user_probe gc573_user_diag
 GC570D_BINS := opengc570d-userd gc570d-ctl
@@ -104,7 +105,7 @@ GC570D_RUNDIR := $(EVERLIVE_LIBDIR)/$(GC570D_DIR)
 
 L := $(DESTDIR)$(EVERLIVE_LIBDIR)
 
-.PHONY: all legacy core gc573 gc570d fg-native hwsuhd cam test check asan tsan coverage fuzz \
+.PHONY: all legacy core gc573 gc570d fg-native hwsuhd cam test test-legacy check asan tsan coverage fuzz \
 	fuzz-build clean osd-theme lint lint-c lint-analyzer lint-tidy lint-shell \
 	lint-python release-check abi-check bench docs-check docs-check-external \
 	rust rust-test rust-fmt rust-clippy rust-check
@@ -116,8 +117,8 @@ legacy: core gc573 gc570d cam
 core:
 	+$(MAKE) -C $(CORE_DIR)
 
-fg-native: core
-	+$(MAKE) -C $(GC573_DIR) libeverlive-fg-native.so
+fg-native:
+	+$(MAKE) -C $(NATIVE_FG_DIR)
 
 gc573: core
 	+$(MAKE) -C $(GC573_DIR)
@@ -134,7 +135,9 @@ cam: core
 hwsuhd: core
 	+$(MAKE) -C $(HWSUHD_DIR)
 
-test: all
+test: rust-test
+
+test-legacy: legacy
 	+$(MAKE) -C $(TESTS_DIR) test
 	$(PYTHON) -m unittest discover -s tools/everlive/tests
 
@@ -222,7 +225,7 @@ docs-check:
 docs-check-external:
 	$(PYTHON) tools/check_docs.py --check-external --external-timeout $(DOCS_CHECK_TIMEOUT)
 
-abi-check: legacy hwsuhd
+abi-check: rust
 	$(PYTHON) tools/check_abi.py
 
 bench:
@@ -267,6 +270,7 @@ fuzz-build:
 	+$(MAKE) -C $(TESTS_DIR) fuzz-build
 
 clean:
+	+$(MAKE) -C $(NATIVE_FG_DIR) clean
 	+$(MAKE) -C $(CORE_DIR) clean
 	+$(MAKE) -C $(GC573_DIR) clean
 	+$(MAKE) -C $(GC570D_DIR) clean

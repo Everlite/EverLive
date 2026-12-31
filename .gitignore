@@ -41,6 +41,11 @@ tools/everlive/everlive_display
 tools/everlive/gc573_display
 tools/everlive/everlive-audio
 
+# Native Vulkan framegen build outputs
+native/framegen/*.so
+native/framegen/rife/*.comp.hex.h
+native/framegen/shaders/*.spv
+
 # GC570D userspace engine binaries
 tools/opengc570d-userd/opengc570d-userd
 tools/opengc570d-userd/gc570d-ctl

@@ -53,6 +53,30 @@ const OSD_FONT_EXTRABOLD: &str = "NotoSans-ExtraBold.ttf";
 const OSD_FONT_MONO: &str = "NotoSansMono-SemiBold.ttf";
 const OSD_FONT_ICONS: &str = "fa-solid-900.ttf";
 
+const EMBEDDED_FONT_REGULAR: &[u8] =
+    include_bytes!("../../everlive-hub/assets/fonts/NotoSans-Regular.ttf");
+const EMBEDDED_FONT_SEMIBOLD: &[u8] =
+    include_bytes!("../../everlive-hub/assets/fonts/NotoSans-SemiBold.ttf");
+const EMBEDDED_FONT_EXTRABOLD: &[u8] =
+    include_bytes!("../../everlive-hub/assets/fonts/NotoSans-ExtraBold.ttf");
+const EMBEDDED_FONT_MONO: &[u8] =
+    include_bytes!("../../everlive-hub/assets/fonts/NotoSansMono-SemiBold.ttf");
+const EMBEDDED_FONT_ICONS: &[u8] =
+    include_bytes!("../../everlive-hub/assets/fonts/fa-solid-900.ttf");
+
+/// Open a TTF font from a static embedded byte slice via SDL_RWFromConstMem.
+///
+/// # Safety
+/// `bytes` is `'static`, so the backing memory remains valid for the entire
+/// lifetime of the returned `TTF_Font*` (`freesrc = 1` frees only `SDL_RWops`).
+unsafe fn open_embedded_font(bytes: &'static [u8], ptsize: c_int) -> *mut TTF_Font {
+    let rw = unsafe { SDL_RWFromConstMem(bytes.as_ptr().cast(), bytes.len() as c_int) };
+    if rw.is_null() {
+        return null_mut();
+    }
+    unsafe { TTF_OpenFontRW(rw, 1, ptsize) }
+}
+
 /// Empty C string ("" in C).
 static EMPTY_CSTR: &[u8] = b"\0";
 
@@ -1028,12 +1052,9 @@ unsafe fn font_path(out: &mut [u8], dir: *const c_char, name: &str) -> bool {
 /// C: `font_directory` — returns a pointer into the static `g_font_dir`
 /// buffer, or null when no candidate directory exists.
 fn font_directory() -> *const c_char {
-    const CANDIDATES: [&str; 5] = [
-        "tools/everlive/fonts",
-        "../everlive/fonts",
-        "/usr/local/lib/everlive/tools/everlive/fonts",
-        "/usr/lib/everlive/tools/everlive/fonts",
+    const CANDIDATES: [&str; 2] = [
         "/usr/share/everlive/fonts",
+        "/usr/local/share/everlive/fonts",
     ];
 
     if let Some(env) = std::env::var_os("EVERLIVE_FONT_DIR") {
@@ -1116,58 +1137,34 @@ pub unsafe fn everlive_osd_init() -> c_int {
     } else {
         font_directory()
     };
-    if dir.is_null() {
-        eprintln!("[OSD] Font directory not found; using bitmap OSD");
-        return -1;
-    }
     let mut path = [0u8; 768];
-    // C: if (!font_path(...) || !(g_font_regular = TTF_OpenFont(path, 32)))
-    // — short-circuit: TTF_OpenFont is skipped when font_path fails.
-    if !unsafe { font_path(&mut path, dir, OSD_FONT_REGULAR) } || {
-        // SAFETY: path is NUL-terminated; dir string valid.
-        let f = unsafe { TTF_OpenFont(path.as_ptr() as *const c_char, 32) };
-        fonts_mut().regular = f;
-        f.is_null()
-    } {
-        eprintln!(
-            "[OSD] Cannot open {}/{}",
-            unsafe { CStr::from_ptr(dir) }.to_string_lossy(),
-            OSD_FONT_REGULAR
-        );
+    let mut open_font = |name: &str, embedded: &'static [u8]| -> *mut TTF_Font {
+        if !dir.is_null() && unsafe { font_path(&mut path, dir, name) } {
+            let f = unsafe { TTF_OpenFont(path.as_ptr() as *const c_char, 32) };
+            if !f.is_null() {
+                return f;
+            }
+        }
+        unsafe { open_embedded_font(embedded, 32) }
+    };
+
+    fonts_mut().regular = open_font(OSD_FONT_REGULAR, EMBEDDED_FONT_REGULAR);
+    if fonts().regular.is_null() {
+        eprintln!("[OSD] Cannot open {}", OSD_FONT_REGULAR);
         return -1;
     }
-    if !unsafe { font_path(&mut path, dir, OSD_FONT_SEMIBOLD) } || {
-        let f = unsafe { TTF_OpenFont(path.as_ptr() as *const c_char, 32) };
-        fonts_mut().semibold = f;
-        f.is_null()
-    } {
-        eprintln!(
-            "[OSD] Cannot open {}/{}",
-            unsafe { CStr::from_ptr(dir) }.to_string_lossy(),
-            OSD_FONT_SEMIBOLD
-        );
+    fonts_mut().semibold = open_font(OSD_FONT_SEMIBOLD, EMBEDDED_FONT_SEMIBOLD);
+    if fonts().semibold.is_null() {
+        eprintln!("[OSD] Cannot open {}", OSD_FONT_SEMIBOLD);
         return -1;
     }
-    if !unsafe { font_path(&mut path, dir, OSD_FONT_ICONS) } || {
-        let f = unsafe { TTF_OpenFont(path.as_ptr() as *const c_char, 32) };
-        fonts_mut().icons = f;
-        f.is_null()
-    } {
-        eprintln!(
-            "[OSD] Cannot open {}/{}",
-            unsafe { CStr::from_ptr(dir) }.to_string_lossy(),
-            OSD_FONT_ICONS
-        );
+    fonts_mut().icons = open_font(OSD_FONT_ICONS, EMBEDDED_FONT_ICONS);
+    if fonts().icons.is_null() {
+        eprintln!("[OSD] Cannot open {}", OSD_FONT_ICONS);
         return -1;
     }
-    // ExtraBold and Mono were added with the Hub-parity refresh. Keep old
-    // installs working by falling back to the two original faces.
-    if unsafe { font_path(&mut path, dir, OSD_FONT_EXTRABOLD) } {
-        fonts_mut().extrabold = unsafe { TTF_OpenFont(path.as_ptr() as *const c_char, 32) };
-    }
-    if unsafe { font_path(&mut path, dir, OSD_FONT_MONO) } {
-        fonts_mut().mono = unsafe { TTF_OpenFont(path.as_ptr() as *const c_char, 32) };
-    }
+    fonts_mut().extrabold = open_font(OSD_FONT_EXTRABOLD, EMBEDDED_FONT_EXTRABOLD);
+    fonts_mut().mono = open_font(OSD_FONT_MONO, EMBEDDED_FONT_MONO);
     if fonts().extrabold.is_null() {
         fonts_mut().extrabold = fonts().semibold;
     }

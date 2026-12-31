@@ -1,0 +1,100 @@
+name: Release Packaging
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release-linux-x86_64:
+    name: Build Linux x86_64 Release Artifacts
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Install native build dependencies
+        run: |
+          sudo apt-get update -o Acquire::Retries=5
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config libcap2-bin zstd fuse libfuse2 \
+            libsdl2-dev libsdl2-ttf-dev libx11-dev libxext-dev \
+            libpipewire-0.3-dev libavcodec-dev libavutil-dev libswresample-dev \
+            libusb-1.0-0-dev libgl-dev
+
+      - name: Install nfpm & appimagetool
+        run: |
+          set -euo pipefail
+          NFPM_VER="2.41.1"
+          curl -fsSL "https://github.com/goreleaser/nfpm/releases/download/v${NFPM_VER}/nfpm_${NFPM_VER}_Linux_x86_64.tar.gz" \
+            | sudo tar -xz -C /usr/local/bin nfpm
+          curl -fsSL "https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage" \
+            -o /tmp/appimagetool
+          chmod +x /tmp/appimagetool
+          sudo mv /tmp/appimagetool /usr/local/bin/appimagetool
+
+      - name: Run workspace tests & ABI check
+        run: |
+          cargo fmt --manifest-path rust/Cargo.toml --all -- --check
+          cargo test --manifest-path rust/Cargo.toml --workspace
+          make -j"$(nproc)"
+          python3 tools/check_abi.py
+
+      - name: Stage release tree & build packages
+        run: |
+          set -euo pipefail
+          VERSION="$(tr -d '[:space:]' < VERSION)"
+          STAGE_DIR="$RUNNER_TEMP/stage"
+          DIST_DIR="$RUNNER_TEMP/dist"
+          rm -rf "$STAGE_DIR" "$DIST_DIR"
+          mkdir -p "$DIST_DIR"
+
+          DESTDIR="$STAGE_DIR" PREFIX=/usr make install
+
+          # 1. Portable tar.zst (binaries + shims + desktop/icons/licenses)
+          tar --zstd -cf "${DIST_DIR}/everlive-${VERSION}-linux-x86_64.tar.zst" -C "$STAGE_DIR" .
+
+          # 2. .deb and .rpm via nfpm
+          STAGE_DIR="$STAGE_DIR" VERSION="$VERSION" nfpm package -f packaging/nfpm.yaml -p deb -t "${DIST_DIR}/everlive_${VERSION}_amd64.deb"
+          STAGE_DIR="$STAGE_DIR" VERSION="$VERSION" nfpm package -f packaging/nfpm.yaml -p rpm -t "${DIST_DIR}/everlive-${VERSION}-1.x86_64.rpm"
+
+          # 3. AppImage
+          APPIMAGE_EXTRACT_AND_RUN=1 bash packaging/appimage/build-appimage.sh "$STAGE_DIR" "$DIST_DIR" "$VERSION"
+
+          # 4. SHA256SUMS
+          (cd "$DIST_DIR" && sha256sum \
+            "everlive-${VERSION}-linux-x86_64.tar.zst" \
+            "everlive_${VERSION}_amd64.deb" \
+            "everlive-${VERSION}-1.x86_64.rpm" \
+            "EverLive-${VERSION}-x86_64.AppImage" > SHA256SUMS)
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: everlive-linux-x86_64
+          path: |
+            ${{ runner.temp }}/dist/everlive-*-linux-x86_64.tar.zst
+            ${{ runner.temp }}/dist/everlive_*_amd64.deb
+            ${{ runner.temp }}/dist/everlive-*-1.x86_64.rpm
+            ${{ runner.temp }}/dist/EverLive-*-x86_64.AppImage
+            ${{ runner.temp }}/dist/SHA256SUMS
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            ${{ runner.temp }}/dist/everlive-*-linux-x86_64.tar.zst
+            ${{ runner.temp }}/dist/everlive_*_amd64.deb
+            ${{ runner.temp }}/dist/everlive-*-1.x86_64.rpm
+            ${{ runner.temp }}/dist/EverLive-*-x86_64.AppImage
+            ${{ runner.temp }}/dist/SHA256SUMS

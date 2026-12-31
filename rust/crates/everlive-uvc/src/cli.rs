@@ -32,6 +32,11 @@ pub struct DisplayConfig {
     pub shm_name: String,
     pub aspect: String,
     pub scale: String,
+    pub audio_tap: Option<String>,
+    pub fg_mode: String,
+    pub fg_multiplier: i32,
+    pub fg_dedup: bool,
+    pub fg_hud_protect: i32,
 }
 
 impl Default for DisplayConfig {
@@ -48,7 +53,7 @@ impl Default for DisplayConfig {
             osd_enabled: true,
             osd_pos: "top".into(),
             hdr_mode: 0,
-            hdr_exposure: 50.0,
+            hdr_exposure: 0.0,
             pixel_pref: PixelPref::Auto,
             parent_winid: 0,
             volume: 1.0,
@@ -56,6 +61,11 @@ impl Default for DisplayConfig {
             shm_name: "/uvc_v4l2_shm".into(),
             aspect: "auto".into(),
             scale: "fit".into(),
+            audio_tap: None,
+            fg_mode: "off".into(),
+            fg_multiplier: 2,
+            fg_dedup: false,
+            fg_hud_protect: 0,
         }
     }
 }
@@ -87,7 +97,7 @@ where
     S: AsRef<str>,
 {
     let mut cfg = DisplayConfig::default();
-    let mut it = args.into_iter();
+    let mut it = args.into_iter().peekable();
     let _prog = it.next();
     while let Some(raw) = it.next() {
         let a = raw.as_ref();
@@ -144,7 +154,7 @@ where
             "--exposure" => {
                 let v = it.next().ok_or("missing value for --exposure")?;
                 if let Ok(x) = v.as_ref().parse::<f32>() {
-                    if (1.0..=40.0).contains(&x) {
+                    if (-2.0..=40.0).contains(&x) {
                         cfg.hdr_exposure = x;
                     }
                 }
@@ -180,6 +190,50 @@ where
             "--osd-pos" => {
                 let v = it.next().ok_or("missing value for --osd-pos")?;
                 cfg.osd_pos = v.as_ref().to_string();
+            }
+            "--audio-tap" => {
+                if let Some(next) = it.peek().map(|s| s.as_ref().to_string()) {
+                    if !next.starts_with('-') && valid_pw_node(&next) {
+                        it.next();
+                        cfg.audio_tap = Some(next);
+                    } else {
+                        cfg.audio_tap =
+                            Some(everlive_core::audio_tap::AUDIO_TAP_DEFAULT.to_string());
+                    }
+                } else {
+                    cfg.audio_tap = Some(everlive_core::audio_tap::AUDIO_TAP_DEFAULT.to_string());
+                }
+            }
+            s if s.starts_with("--audio-tap=") => {
+                let node = &s["--audio-tap=".len()..];
+                if valid_pw_node(node) {
+                    cfg.audio_tap = Some(node.to_string());
+                } else {
+                    cfg.audio_tap = Some(everlive_core::audio_tap::AUDIO_TAP_DEFAULT.to_string());
+                }
+            }
+            "--framegen" => {
+                let v = it.next().ok_or("missing value for --framegen")?;
+                cfg.fg_mode = v.as_ref().to_string();
+            }
+            "--fg-mult" => {
+                let v = it.next().ok_or("missing value for --fg-mult")?;
+                if let Ok(m) = v.as_ref().parse::<i32>() {
+                    cfg.fg_multiplier = m.clamp(1, 4);
+                }
+            }
+            "--fg-dedup" => {
+                cfg.fg_dedup = true;
+            }
+            "--fg-hud" => {
+                let v = it.next().ok_or("missing value for --fg-hud")?;
+                cfg.fg_hud_protect = match v.as_ref().to_ascii_lowercase().as_str() {
+                    "crosshair" | "1" => 1,
+                    "subtitles" | "2" => 2,
+                    "corners" | "3" => 3,
+                    "all" | "4" => 4,
+                    _ => 0,
+                };
             }
             _ => {}
         }
@@ -233,5 +287,35 @@ mod tests {
     fn rejects_invalid_pw_node() {
         assert!(valid_pw_node("alsa_input.usb-00:1+2"));
         assert!(!valid_pw_node("bad node;rm"));
+    }
+
+    #[test]
+    fn parses_audio_tap_and_framegen_flags() {
+        let act = parse_args([
+            "everlive-display",
+            "--audio-tap",
+            "--framegen",
+            "2x",
+            "--fg-mult",
+            "3",
+            "--fg-dedup",
+            "--fg-hud",
+            "crosshair",
+            "--exposure",
+            "-0.5",
+        ])
+        .unwrap();
+        let CliAction::Run(cfg) = act else {
+            panic!("expected Run");
+        };
+        assert_eq!(
+            cfg.audio_tap.as_deref(),
+            Some(everlive_core::audio_tap::AUDIO_TAP_DEFAULT)
+        );
+        assert_eq!(cfg.fg_mode, "2x");
+        assert_eq!(cfg.fg_multiplier, 3);
+        assert!(cfg.fg_dedup);
+        assert_eq!(cfg.fg_hud_protect, 1);
+        assert!((cfg.hdr_exposure + 0.5).abs() < 1e-4);
     }
 }

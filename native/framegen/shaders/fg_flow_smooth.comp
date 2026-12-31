@@ -1,0 +1,65 @@
+#version 450
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uRawFlow;
+layout(set = 0, binding = 1) uniform sampler2D uCurrLuma;
+layout(set = 0, binding = 2, rgba16f) writeonly uniform image2D uSmoothFlow;
+
+layout(push_constant) uniform Push {
+    uint flowW;
+    uint flowH;
+} pc;
+
+void main() {
+    uint x = gl_GlobalInvocationID.x;
+    uint y = gl_GlobalInvocationID.y;
+    if (x >= pc.flowW || y >= pc.flowH) {
+        return;
+    }
+
+    vec2 res = vec2(float(pc.flowW), float(pc.flowH));
+    vec2 texel = 1.0 / res;
+    vec2 uv = (vec2(x, y) + 0.5) * texel;
+
+    vec4 centerFlow = texture(uRawFlow, uv);
+    float centerLuma = texture(uCurrLuma, uv).r;
+
+    // Preserve static HUD/UI pixels without bleeding motion from adjacent objects.
+    if (centerFlow.w > 0.5) {
+        imageStore(uSmoothFlow, ivec2(x, y), centerFlow);
+        return;
+    }
+
+    vec2 sumMv = vec2(0.0);
+    float sumSad = 0.0;
+    float sumStatic = 0.0;
+    float wSum = 0.0;
+
+    for (int dy = -1; dy <= 1; dy++) {
+        for (int dx = -1; dx <= 1; dx++) {
+            vec2 nuv = clamp(uv + vec2(float(dx), float(dy)) * texel, vec2(0.0), vec2(1.0));
+            vec4 nf = texture(uRawFlow, nuv);
+            float nl = texture(uCurrLuma, nuv).r;
+
+            // Edge-aware luma weight + flow coherence weight + SAD confidence weight
+            float wLuma = exp(-abs(nl - centerLuma) * 28.0);
+            vec2 dPix = (nf.xy - centerFlow.xy) * res;
+            float wFlow = exp(-dot(dPix, dPix) * 0.12);
+            float wConf = 1.0 / (0.015 + nf.z);
+            float wStatic = (nf.w > 0.5) ? 0.15 : 1.0;
+
+            float w = wLuma * wFlow * wConf * wStatic;
+            sumMv += nf.xy * w;
+            sumSad += nf.z * w;
+            sumStatic += nf.w * w;
+            wSum += w;
+        }
+    }
+
+    if (wSum > 1e-6) {
+        vec4 outFlow = vec4(sumMv / wSum, sumSad / wSum, sumStatic / wSum);
+        imageStore(uSmoothFlow, ivec2(x, y), outFlow);
+    } else {
+        imageStore(uSmoothFlow, ivec2(x, y), centerFlow);
+    }
+}

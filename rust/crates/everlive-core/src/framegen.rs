@@ -570,10 +570,11 @@ fn resolve_layer_lib(soname: &str) -> Option<String> {
     let mut candidates: Vec<String> = Vec::new();
     if !exe_dir.is_empty() {
         candidates.push(format!("{}/{}", exe_dir, soname));
-        candidates.push(format!("{}/../opengc573-userd/{}", exe_dir, soname));
-        candidates.push(format!("{}/../libeverlive-core/{}", exe_dir, soname));
+        candidates.push(format!("{}/../../../native/framegen/{}", exe_dir, soname));
+        candidates.push(format!("{}/../../native/framegen/{}", exe_dir, soname));
         candidates.push(format!("{}/../lib/{}", exe_dir, soname));
     }
+    candidates.push(format!("native/framegen/{}", soname));
     candidates.push(format!("/usr/local/lib/{}", soname));
     candidates.push(format!("/usr/lib/{}", soname));
 
@@ -616,11 +617,12 @@ mod dl {
                             if let Some(slash) = s.rfind('/') {
                                 let exe_dir = &s[..slash];
                                 bases.push(exe_dir.to_string());
-                                bases.push(format!("{}/../opengc573-userd", exe_dir));
-                                bases.push(format!("{}/../libeverlive-core", exe_dir));
+                                bases.push(format!("{}/../../../native/framegen", exe_dir));
+                                bases.push(format!("{}/../../native/framegen", exe_dir));
                             }
                         }
                     }
+                    bases.push("native/framegen".to_string());
                     bases.push("/usr/local/lib".to_string());
                     bases.push("/usr/lib".to_string());
                     for base in bases {

@@ -89,58 +89,116 @@ def main() -> int:
         action="store_true",
         help="Regenerate abi/*.syms from the current build",
     )
+    parser.add_argument(
+        "--legacy",
+        action="store_true",
+        help="Validate legacy C build artifacts in tools/ instead of Rust release artifacts",
+    )
     args = parser.parse_args()
 
-    core_so = REPO_ROOT / "tools" / "libeverlive-core" / "libeverlive_core.so"
+    if args.legacy:
+        core_so = REPO_ROOT / "tools" / "libeverlive-core" / "libeverlive_core.so"
+        shims = [
+            REPO_ROOT / "tools" / "opengc573-userd" / "libgc573-v4l2.so",
+            REPO_ROOT / "tools" / "opengc570d-userd" / "libgc570d-v4l2.so",
+            REPO_ROOT / "tools" / "openhws-userd" / "libhwsuhd-v4l2.so",
+            REPO_ROOT / "tools" / "everlive-cam" / "libeverlive-cam-v4l2.so",
+        ]
+        vk_pacer = REPO_ROOT / "tools" / "opengc573-userd" / "libeverlive-vk-pacer.so"
+        bins = [
+            REPO_ROOT / "tools" / "libeverlive-core" / "everlive-ctl",
+            REPO_ROOT / "tools" / "opengc573-userd" / "gc573_user_streamer",
+            REPO_ROOT / "tools" / "opengc570d-userd" / "opengc570d-userd",
+            REPO_ROOT / "tools" / "openhws-userd" / "hws_user_streamer",
+            REPO_ROOT / "tools" / "everlive-cam" / "everlive_camd",
+        ]
+        if args.update:
+            ABI_DIR.mkdir(parents=True, exist_ok=True)
+            (ABI_DIR / "libeverlive_core.syms").write_text(
+                "\n".join(_exported_symbols(core_so)) + "\n", encoding="utf-8"
+            )
+            (ABI_DIR / "v4l2_shim.syms").write_text(
+                "\n".join(_exported_symbols(shims[0])) + "\n", encoding="utf-8"
+            )
+            print("Updated ABI symbol lists.")
+            return 0
+
+        errors: list[str] = []
+        for p in [core_so, *shims, vk_pacer, *bins]:
+            if not p.exists():
+                errors.append(f"Missing build artifact: {p}")
+
+        if not errors:
+            core_expected = _load_syms(ABI_DIR / "libeverlive_core.syms")
+            shim_expected = _load_syms(ABI_DIR / "v4l2_shim.syms")
+            errors.extend(_diff_syms("libeverlive_core", core_so, core_expected))
+            for shim in shims:
+                errors.extend(_diff_syms(shim.name, shim, shim_expected))
+            errors.extend(_diff_syms("libeverlive-vk-pacer", vk_pacer, VK_PACER_SYMS))
+            for elf in [core_so, *shims, vk_pacer, *bins]:
+                errors.extend(_check_elf_hardening(elf))
+
+        if errors:
+            for err in errors:
+                print(f"ABI/Hardening FAIL: {err}", file=sys.stderr)
+            return 1
+
+        print(
+            f"ABI & hardening OK (legacy): {len(_load_syms(ABI_DIR / 'libeverlive_core.syms'))} core symbols, "
+            f"{len(_load_syms(ABI_DIR / 'v4l2_shim.syms'))} shim symbols, RELRO+BIND_NOW verified."
+        )
+        return 0
+
+    release_dir = REPO_ROOT / "rust" / "target" / "release"
     shims = [
-        REPO_ROOT / "tools" / "opengc573-userd" / "libgc573-v4l2.so",
-        REPO_ROOT / "tools" / "opengc570d-userd" / "libgc570d-v4l2.so",
-        REPO_ROOT / "tools" / "openhws-userd" / "libhwsuhd-v4l2.so",
-        REPO_ROOT / "tools" / "everlive-cam" / "libeverlive-cam-v4l2.so",
+        release_dir / "libgc573_v4l2.so",
+        release_dir / "libgc570d_v4l2.so",
+        release_dir / "libhwsuhd_v4l2.so",
+        release_dir / "libeverlive_cam_v4l2.so",
     ]
-    rust_shims = [
-        REPO_ROOT / "rust" / "target" / "release" / "libgc573_v4l2.so",
-        REPO_ROOT / "rust" / "target" / "release" / "libgc570d_v4l2.so",
-        REPO_ROOT / "rust" / "target" / "release" / "libhwsuhd_v4l2.so",
-        REPO_ROOT / "rust" / "target" / "release" / "libeverlive_cam_v4l2.so",
-    ]
-    for rs in rust_shims:
-        if rs.is_file():
-            shims.append(rs)
-    vk_pacer = REPO_ROOT / "tools" / "opengc573-userd" / "libeverlive-vk-pacer.so"
+    vk_pacer = REPO_ROOT / "native" / "framegen" / "libeverlive-vk-pacer.so"
+    fg_native = REPO_ROOT / "native" / "framegen" / "libeverlive-fg-native.so"
     bins = [
-        REPO_ROOT / "tools" / "libeverlive-core" / "everlive-ctl",
-        REPO_ROOT / "tools" / "opengc573-userd" / "gc573_user_streamer",
-        REPO_ROOT / "tools" / "opengc570d-userd" / "opengc570d-userd",
-        REPO_ROOT / "tools" / "openhws-userd" / "hws_user_streamer",
-        REPO_ROOT / "tools" / "everlive-cam" / "everlive_camd",
+        release_dir / "everlive-hub",
+        release_dir / "everlive-ctl",
+        release_dir / "everlive-service",
+        release_dir / "gc573_user_streamer",
+        release_dir / "opengc570d-userd",
+        release_dir / "hws_user_streamer",
+        release_dir / "everlive-display",
+        release_dir / "everlive_camd",
     ]
 
     if args.update:
         ABI_DIR.mkdir(parents=True, exist_ok=True)
-        (ABI_DIR / "libeverlive_core.syms").write_text(
-            "\n".join(_exported_symbols(core_so)) + "\n", encoding="utf-8"
-        )
         (ABI_DIR / "v4l2_shim.syms").write_text(
             "\n".join(_exported_symbols(shims[0])) + "\n", encoding="utf-8"
         )
-        print("Updated ABI symbol lists.")
+        print("Updated Rust V4L2 shim ABI symbol list.")
         return 0
 
-    errors: list[str] = []
-    for p in [core_so, *shims, vk_pacer, *bins]:
+    errors = []
+    for p in [*shims, vk_pacer, fg_native, *bins]:
         if not p.exists():
             errors.append(f"Missing build artifact: {p}")
 
     if not errors:
-        core_expected = _load_syms(ABI_DIR / "libeverlive_core.syms")
         shim_expected = _load_syms(ABI_DIR / "v4l2_shim.syms")
-        errors.extend(_diff_syms("libeverlive_core", core_so, core_expected))
         for shim in shims:
-            errors.extend(_diff_syms(shim.name, shim, shim_expected))
+            # Rust V4L2 shims wrap libc with dlsym and don't export glibc *_chk/__xstat aliases;
+            # verify every required V4L2/POSIX hook is present and no unexpected symbols leak.
+            actual = set(_exported_symbols(shim))
+            required = {
+                s for s in shim_expected if not s.startswith("__")
+            }
+            missing = sorted(required - actual)
+            extra = sorted(actual - shim_expected)
+            if missing:
+                errors.append(f"{shim.name} ({shim}): missing ABI symbols: {', '.join(missing)}")
+            if extra:
+                errors.append(f"{shim.name} ({shim}): unexpected exported symbols: {', '.join(extra)}")
         errors.extend(_diff_syms("libeverlive-vk-pacer", vk_pacer, VK_PACER_SYMS))
-
-        for elf in [core_so, *shims, vk_pacer, *bins]:
+        for elf in [*shims, vk_pacer, fg_native, *bins]:
             errors.extend(_check_elf_hardening(elf))
 
     if errors:
@@ -149,8 +207,8 @@ def main() -> int:
         return 1
 
     print(
-        f"ABI & hardening OK: {len(_load_syms(ABI_DIR / 'libeverlive_core.syms'))} core symbols, "
-        f"{len(_load_syms(ABI_DIR / 'v4l2_shim.syms'))} shim symbols, RELRO+BIND_NOW verified."
+        f"ABI & hardening OK: {len(shims)} Rust V4L2 shims, "
+        f"{len(bins)} Rust binaries, RELRO+BIND_NOW verified."
     )
     return 0
 

@@ -783,7 +783,7 @@ pub fn user_streamer_main(argv: &Argv) -> i32 {
     if ret < 0 {
         eprintln!("[ERROR] Failed to initialize VFIO: {}", ret);
         eprintln!("Ensure device is bound to vfio-pci:");
-        eprintln!("  sudo ./tools/opengc573-userd/vfio_pci_bind.sh --bind");
+        eprintln!("  sudo everlive-vfio-bind --bind");
         return 1;
     }
 

@@ -488,15 +488,12 @@ fn find_window_icon() -> Option<CString> {
     };
 
     let dir = String::from_utf8_lossy(&exe_dir).into_owned();
-    // Candidate order mirrors C exactly: exe-dir-relative source-tree
-    // path, exe-dir-relative installed path, then the local and system
-    // fallback lists.
     let candidates = [
-        format!("{dir}/../everlive/everlive.bmp"),
-        format!("{dir}/everlive.bmp"),
-        "tools/everlive/everlive.bmp".to_string(),
-        "everlive.bmp".to_string(),
+        "/usr/share/everlive/icons/everlive.bmp".to_string(),
+        "/usr/local/share/everlive/icons/everlive.bmp".to_string(),
         "/usr/share/pixmaps/everlive.bmp".to_string(),
+        format!("{dir}/everlive.bmp"),
+        "everlive.bmp".to_string(),
     ];
     for candidate in &candidates {
         let path = CString::new(candidate.as_str()).expect("path has no interior NUL");
@@ -507,6 +504,8 @@ fn find_window_icon() -> Option<CString> {
     None
 }
 
+const EMBEDDED_ICON_BMP: &[u8] = include_bytes!("../../assets/everlive.bmp");
+
 /// C: `set_window_icon`.
 ///
 /// # Safety
@@ -515,20 +514,32 @@ pub unsafe fn set_window_icon(window: *mut SDL_Window) {
     if window.is_null() {
         return;
     }
-    let Some(icon_path) = find_window_icon() else {
-        pr_warn!("Window icon everlive.bmp not found; keeping the default");
-        return;
-    };
-    // SAFETY: `icon_path` is a live CString.
-    let icon = unsafe { sdl_load_bmp(icon_path.as_ptr()) };
+    let mut icon: *mut SDL_Surface = null_mut();
+    let mut loaded_from: Option<String> = None;
+    if let Some(icon_path) = find_window_icon() {
+        let loaded = unsafe { sdl_load_bmp(icon_path.as_ptr()) };
+        if !loaded.is_null() {
+            icon = loaded;
+            loaded_from = Some(icon_path.to_string_lossy().into_owned());
+        }
+    }
     if icon.is_null() {
-        // SAFETY: SDL_GetError returns a valid static string.
+        let rw = unsafe {
+            everlive_osd::sdl_ffi::SDL_RWFromConstMem(
+                EMBEDDED_ICON_BMP.as_ptr().cast(),
+                EMBEDDED_ICON_BMP.len() as c_int,
+            )
+        };
+        if !rw.is_null() {
+            icon = unsafe { everlive_osd::sdl_ffi::SDL_LoadBMP_RW(rw, 1) };
+            if !icon.is_null() {
+                loaded_from = Some("embedded".to_string());
+            }
+        }
+    }
+    if icon.is_null() {
         let err = unsafe { sdl_error_string() };
-        pr_warn!(
-            "Cannot load window icon {}: {}",
-            icon_path.to_string_lossy(),
-            err
-        );
+        pr_warn!("Cannot load window icon everlive.bmp: {}", err);
         return;
     }
     // SDL_SetWindowIcon copies the surface, so it can be freed right away.
@@ -538,7 +549,9 @@ pub unsafe fn set_window_icon(window: *mut SDL_Window) {
         SDL_SetWindowIcon(window, icon);
         SDL_FreeSurface(icon);
     }
-    pr_info!("Window icon: {}", icon_path.to_string_lossy());
+    if let Some(src) = loaded_from {
+        pr_info!("Window icon: {}", src);
+    }
 }
 
 // ---------------------------------------------------------------------------

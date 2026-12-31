@@ -577,6 +577,22 @@ pub fn engine_search_dirs(model_slug: &str) -> Vec<PathBuf> {
             dirs.push(PathBuf::from(dir));
         }
     }
+    let in_appimage = std::env::current_exe()
+        .ok()
+        .map(|exe| {
+            crate::onboarding::is_running_in_appimage(
+                &exe,
+                std::env::var("APPIMAGE").ok().as_deref(),
+                std::env::var("APPDIR").ok().as_deref(),
+            )
+        })
+        .unwrap_or(false);
+    if in_appimage {
+        // Prefer persistent setcap-enabled binaries installed by `everlive-ctl setup-system`
+        // over ephemeral `/tmp/.mount_*` AppImage FUSE paths.
+        dirs.push(PathBuf::from("/usr/local/lib/everlive"));
+        dirs.push(PathBuf::from("/usr/lib/everlive"));
+    }
     if let Ok(exe) = std::env::current_exe() {
         // rust/target/release/everlive-hub -> rust/target/release,
         // rust/target/debug; also walk up to the repo root for the C
@@ -615,9 +631,22 @@ pub fn engine_search_dirs(model_slug: &str) -> Vec<PathBuf> {
             }
         }
     }
+    if !in_appimage {
+        dirs.push(PathBuf::from("/usr/local/lib/everlive"));
+        dirs.push(PathBuf::from("/usr/lib/everlive"));
+    }
     dirs.push(PathBuf::from("/usr/local/bin"));
     dirs.push(PathBuf::from("/usr/bin"));
     dirs
+}
+
+static ENGINE_BIN_CACHE: std::sync::Mutex<Option<std::collections::HashMap<String, PathBuf>>> =
+    std::sync::Mutex::new(None);
+
+/// Clear the cached engine binary map (called after `everlive-ctl setup-system`).
+pub fn invalidate_engine_bin_cache() {
+    let mut guard = ENGINE_BIN_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    *guard = None;
 }
 
 /// Resolve the engine binary for a model, mirroring `userd_bin()`.
@@ -625,17 +654,15 @@ pub fn engine_search_dirs(model_slug: &str) -> Vec<PathBuf> {
 /// Results are cached per model: the header draws call this every frame,
 /// and logging/statting on every call flooded hub.log at 60 fps.
 pub fn resolve_engine_bin(model_slug: &str) -> PathBuf {
-    static CACHE: std::sync::Mutex<Option<std::collections::HashMap<String, PathBuf>>> =
-        std::sync::Mutex::new(None);
     {
-        let mut guard = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        let mut guard = ENGINE_BIN_CACHE.lock().unwrap_or_else(|e| e.into_inner());
         let map = guard.get_or_insert_with(std::collections::HashMap::new);
         if let Some(p) = map.get(model_slug) {
             return p.clone();
         }
     }
     let resolved = resolve_engine_bin_uncached(model_slug);
-    let mut guard = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    let mut guard = ENGINE_BIN_CACHE.lock().unwrap_or_else(|e| e.into_inner());
     guard
         .get_or_insert_with(std::collections::HashMap::new)
         .insert(model_slug.to_string(), resolved.clone());
@@ -653,6 +680,20 @@ pub fn resolve_sibling_lib(name: &str) -> Option<PathBuf> {
             dirs.push(parent.join("lib"));
         }
     }
+    let in_appimage = std::env::current_exe()
+        .ok()
+        .map(|exe| {
+            crate::onboarding::is_running_in_appimage(
+                &exe,
+                std::env::var("APPIMAGE").ok().as_deref(),
+                std::env::var("APPDIR").ok().as_deref(),
+            )
+        })
+        .unwrap_or(false);
+    if in_appimage {
+        dirs.push(PathBuf::from("/usr/local/lib/everlive"));
+        dirs.push(PathBuf::from("/usr/lib/everlive"));
+    }
     if let Ok(exe) = std::env::current_exe() {
         if let Some(d) = exe.parent() {
             dirs.push(d.to_path_buf());
@@ -661,9 +702,11 @@ pub fn resolve_sibling_lib(name: &str) -> Option<PathBuf> {
             }
         }
     }
-    dirs.push(PathBuf::from("/usr/local/lib/everlive"));
+    if !in_appimage {
+        dirs.push(PathBuf::from("/usr/local/lib/everlive"));
+        dirs.push(PathBuf::from("/usr/lib/everlive"));
+    }
     dirs.push(PathBuf::from("/usr/local/lib"));
-    dirs.push(PathBuf::from("/usr/lib/everlive"));
     for d in dirs {
         let cand = d.join(name);
         if cand.is_file() {

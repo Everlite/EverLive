@@ -120,11 +120,11 @@ jobs:
         run: make release-check
 
       - name: ABI & ELF hardening check
-        run: make abi-check
+        run: python3 tools/check_abi.py --legacy
 
       - name: Staged system-wide install and uninstall
         run: |
-          make install DESTDIR="$RUNNER_TEMP/stage" PREFIX=/usr
+          make install-legacy DESTDIR="$RUNNER_TEMP/stage" PREFIX=/usr
           test -x "$RUNNER_TEMP/stage/usr/bin/everlive"
           test -x "$RUNNER_TEMP/stage/usr/bin/everlive-ctl"
           test -x "$RUNNER_TEMP/stage/usr/lib/everlive/tools/opengc573-userd/gc573_user_streamer"
@@ -170,7 +170,7 @@ jobs:
           test ! -e "$RUNNER_TEMP/appstage/usr/share/applications/everlive.desktop"
 
       - name: Tarball out-of-tree build & clean uninstall (distcheck)
-        run: make distcheck
+        run: make distcheck-legacy
 
       - name: Frame generation cadence self-test
         run: make -C tools/opengc573-userd framegen-selftest
@@ -340,7 +340,7 @@ jobs:
           case "${{ matrix.distro }}" in
             arch)
               pacman -Syu --noconfirm --needed \
-                sdl2 sdl2_ttf ffmpeg pipewire libpipewire libx11 libglvnd libcap python
+                sdl2 sdl2_ttf ffmpeg pipewire libpipewire libx11 libxext libusb libglvnd libcap python rust
               ;;
             ubuntu)
               export DEBIAN_FRONTEND=noninteractive
@@ -348,14 +348,17 @@ jobs:
               apt-get install -y -o Acquire::Retries=5 --no-install-recommends \
                 build-essential pkg-config libsdl2-dev libsdl2-ttf-dev \
                 libavcodec-dev libswresample-dev libswscale-dev libavutil-dev \
-                libpipewire-0.3-dev libx11-dev libgl-dev libcap2-bin python3
+                libpipewire-0.3-dev libx11-dev libxext-dev libusb-1.0-0-dev \
+                libgl-dev libcap2-bin python3 curl ca-certificates
+              curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+              echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
               ;;
             fedora)
               dnf install -y \
                 gcc gcc-c++ make pkgconf-pkg-config SDL2-devel SDL2_ttf-devel \
                 libavcodec-free-devel libswresample-free-devel libswscale-free-devel \
-                libavutil-free-devel pipewire-devel libX11-devel mesa-libGL-devel \
-                libcap python3 diffutils
+                libavutil-free-devel pipewire-devel libX11-devel libXext-devel \
+                libusb1-devel mesa-libGL-devel libcap python3 diffutils rust cargo
               ;;
           esac
 
@@ -363,7 +366,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          make -j"$(nproc)" legacy
+          make -j"$(nproc)"
           stage="/tmp/everlive-stage"
           rm -rf "$stage"
           DESTDIR="$stage" ./install.sh --non-interactive --no-deps --no-loopback --prefix=/usr
@@ -439,14 +442,35 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
+            build-essential libcap2-bin \
             libsdl2-dev libsdl2-ttf-dev libx11-dev libxext-dev \
             libpipewire-0.3-dev libavcodec-dev libavutil-dev libswresample-dev \
             libusb-1.0-0-dev libgl-dev pkg-config
       - name: Cargo fmt check
-        run: cargo fmt --manifest-path rust/Cargo.toml --check
+        run: cargo fmt --manifest-path rust/Cargo.toml --all -- --check
       - name: Cargo clippy
         run: cargo clippy --manifest-path rust/Cargo.toml --workspace --all-targets -- -D warnings
       - name: Cargo test
         run: cargo test --manifest-path rust/Cargo.toml --workspace
-      - name: Cargo build release
-        run: cargo build --manifest-path rust/Cargo.toml --release --workspace
+      - name: Build Rust-native suite & ABI check
+        run: |
+          make
+          make abi-check
+      - name: Staged Rust install & uninstall check (no Python files)
+        run: |
+          make DESTDIR="$RUNNER_TEMP/rust-stage" PREFIX=/usr install
+          for bin in everlive everlive-hub everlive-ctl everlive-service gc573_user_streamer opengc570d-userd hws_user_streamer everlive-display everlive_camd; do
+            test -x "$RUNNER_TEMP/rust-stage/usr/bin/$bin"
+          done
+          for shim in libgc573_v4l2.so libgc570d_v4l2.so libhwsuhd_v4l2.so libeverlive_cam_v4l2.so libgc573-v4l2.so libgc570d-v4l2.so libhwsuhd-v4l2.so libeverlive-cam-v4l2.so; do
+            test -e "$RUNNER_TEMP/rust-stage/usr/lib/everlive/$shim"
+          done
+          test -f "$RUNNER_TEMP/rust-stage/usr/lib/libeverlive-fg-native.so"
+          test -f "$RUNNER_TEMP/rust-stage/usr/lib/libeverlive-vk-pacer.so"
+          test -f "$RUNNER_TEMP/rust-stage/usr/lib/systemd/user/everlive.service"
+          test -f "$RUNNER_TEMP/rust-stage/usr/share/applications/everlive.desktop"
+          test -f "$RUNNER_TEMP/rust-stage/usr/share/licenses/everlive/FontAwesome-LICENSE.txt"
+          test -f "$RUNNER_TEMP/rust-stage/usr/share/licenses/everlive/NotoSans-LICENSE.txt"
+          test -z "$(find "$RUNNER_TEMP/rust-stage" -name '*.py')"
+          make DESTDIR="$RUNNER_TEMP/rust-stage" PREFIX=/usr uninstall
+          test -z "$(find "$RUNNER_TEMP/rust-stage" -type f -o -type l)"

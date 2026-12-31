@@ -1,0 +1,104 @@
+#version 450
+layout(local_size_x = 16, local_size_y = 16, local_size_z = 1) in;
+
+layout(set = 0, binding = 0) uniform sampler2D uPrevFrame;
+layout(set = 0, binding = 1) uniform sampler2D uCurrFrame;
+layout(set = 0, binding = 2) uniform sampler2D uFlowTex;
+layout(set = 0, binding = 3, rgba8) writeonly uniform image2D uOutFrame;
+
+layout(push_constant) uniform Push {
+    uint outW;
+    uint outH;
+    float alpha;
+    uint isBgra;
+    uint flags;
+    uint pad0;
+    uint pad1;
+    uint pad2;
+    vec4 boxes[4];
+} pc;
+
+bool isProtected(vec2 uv, vec2 res, float diffStatic) {
+    if ((pc.flags & 1u) != 0u && length((uv - vec2(0.5)) * res) < 14.0 && diffStatic < 0.14) {
+        return true;
+    }
+    if ((pc.flags & 2u) != 0u) {
+        for (int i = 0; i < 4; i++) {
+            vec4 b = pc.boxes[i];
+            if (b.z > b.x && b.w > b.y && uv.x >= b.x && uv.x <= b.z && uv.y >= b.y && uv.y <= b.w) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+void main() {
+    uint x = gl_GlobalInvocationID.x;
+    uint y = gl_GlobalInvocationID.y;
+    if (x >= pc.outW || y >= pc.outH) {
+        return;
+    }
+
+    vec2 res = vec2(float(pc.outW), float(pc.outH));
+    vec2 uv = (vec2(x, y) + 0.5) / res;
+    vec4 flow = texture(uFlowTex, uv);
+    vec2 mv = flow.xy;
+    float sadErr = flow.z;
+    float staticMask = flow.w;
+
+    vec4 prevC = texture(uPrevFrame, uv);
+    vec4 currC = texture(uCurrFrame, uv);
+
+    if (isProtected(uv, res, length(prevC.rgb - currC.rgb))) {
+        vec4 c = mix(prevC, currC, pc.alpha);
+        c.a = 1.0;
+        if (pc.isBgra != 0u) c = c.bgra;
+        imageStore(uOutFrame, ivec2(x, y), c);
+        return;
+    }
+
+    // Scene cut or static HUD/background: clean temporal blend without warping
+    float staticWeight = clamp(staticMask, 0.0, 1.0);
+    float warpWeight = (1.0 - staticWeight) * (1.0 - smoothstep(0.05, 0.16, sadErr));
+
+    vec2 uvPrev = clamp(uv - mv * pc.alpha, vec2(0.0), vec2(1.0));
+    vec2 uvCurr = clamp(uv + mv * (1.0 - pc.alpha), vec2(0.0), vec2(1.0));
+
+    vec4 wPrev = texture(uPrevFrame, uvPrev);
+    vec4 wCurr = texture(uCurrFrame, uvCurr);
+
+    // Bidirectional flow consistency & disocclusion handling:
+    // If wPrev and wCurr disagree (one side occluded), pick the unoccluded side
+    // instead of double-image ghosting.
+    float diff = length(wPrev.rgb - wCurr.rgb);
+    float consistency = 1.0 - smoothstep(0.10, 0.35, diff);
+
+    vec4 flowPrev = texture(uFlowTex, uvPrev);
+    vec4 flowCurr = texture(uFlowTex, uvCurr);
+    float errPrev = flowPrev.z + length((flowPrev.xy - mv) * res) * 0.015;
+    float errCurr = flowCurr.z + length((flowCurr.xy - mv) * res) * 0.015;
+    float pickCurr = smoothstep(-0.08, 0.08, (errPrev - errCurr) + (pc.alpha - 0.5) * 0.04);
+
+    vec4 unoccluded = mix(wPrev, wCurr, pickCurr);
+    vec4 blendedWarp = mix(wPrev, wCurr, pc.alpha);
+    vec4 warped = mix(unoccluded, blendedWarp, consistency);
+
+    // Static HUD/text protection: preserve crisp UI when unwarped pixel is static.
+    float diffStatic = length(prevC.rgb - currC.rgb);
+    float flowMag = length(mv * res);
+    float warpDisplace = max(length(wPrev.rgb - currC.rgb), length(wCurr.rgb - prevC.rgb));
+    float hudWeight = (1.0 - smoothstep(0.018, 0.055, diffStatic))
+                    * smoothstep(0.025, 0.085, warpDisplace)
+                    * smoothstep(0.4, 1.4, flowMag);
+
+    // On scene cuts (high sadErr), snap to nearest real frame to prevent ghosting.
+    vec4 fallback = (sadErr > 0.18) ? ((pc.alpha < 0.5) ? prevC : currC) : mix(prevC, currC, pc.alpha);
+    vec4 finalC = mix(fallback, warped, warpWeight * (1.0 - hudWeight));
+    finalC.a = 1.0;
+
+    if (pc.isBgra != 0u) {
+        finalC = finalC.bgra;
+    }
+    imageStore(uOutFrame, ivec2(x, y), finalC);
+}

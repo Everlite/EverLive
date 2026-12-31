@@ -73,43 +73,154 @@ HWS_ONLY_PATHS := \
 	$(LIBEXECDIR)/hws-vfio-bind.sh \
 	$(SYSLIBDIR)/udev/rules.d/99-hwsuhd-vfio.rules
 
-.PHONY: install install-app install-system install-gc553 install-hws install-rust \
-	uninstall uninstall-app uninstall-system uninstall-gc553 uninstall-hws \
-	print-install-files print-install-hws-files test-install distcheck
+RUST_BINS := everlive-hub everlive-ctl everlive-service gc573_user_streamer \
+	everlive_userd gc573_user_probe gc573_user_diag opengc570d-userd \
+	hws_user_streamer hws_user_probe everlive-display everlive_camd
+RUST_SHIMS := libgc573_v4l2.so libgc570d_v4l2.so libhwsuhd_v4l2.so libeverlive_cam_v4l2.so
+RUST_SHIM_LINKS := libgc573-v4l2.so libgc570d-v4l2.so libhwsuhd-v4l2.so libeverlive-cam-v4l2.so
 
-install: legacy install-app install-system install-gc553
+RUST_INSTALL_PATHS := \
+	$(addprefix $(BINDIR)/,$(RUST_BINS)) \
+	$(BINDIR)/everlive \
+	$(addprefix $(EVERLIVE_LIBDIR)/,$(RUST_SHIMS) $(RUST_SHIM_LINKS)) \
+	$(LIBDIR)/libeverlive-fg-native.so \
+	$(LIBDIR)/libeverlive-vk-pacer.so \
+	$(DATADIR)/applications/everlive.desktop \
+	$(DATADIR)/licenses/everlive/FontAwesome-LICENSE.txt \
+	$(DATADIR)/licenses/everlive/NotoSans-LICENSE.txt
+
+SYSTEM_CONFIG_INSTALL_PATHS := \
+	$(EVERLIVE_LIBDIR)/VERSION \
+	$(LIBEXECDIR)/everlive-vfio-bind \
+	$(LIBEXECDIR)/everlive-setcap \
+	$(LIBEXECDIR)/everlive-card-env \
+	$(LIBEXECDIR)/everlive-sleep \
+	$(SYSLIBDIR)/udev/rules.d/70-everlive.rules \
+	$(SYSLIBDIR)/udev/rules.d/99-gc570d-vfio.rules \
+	$(SYSLIBDIR)/udev/rules.d/70-everlive-vfio.rules \
+	$(SYSLIBDIR)/udev/rules.d/70-everlive-gc553.rules \
+	$(SYSLIBDIR)/udev/rules.d/99-hwsuhd-vfio.rules \
+	$(SYSLIBDIR)/modprobe.d/everlive-v4l2loopback.conf \
+	$(SYSLIBDIR)/modprobe.d/blacklist-everlive-legacy.conf \
+	$(SYSLIBDIR)/modules-load.d/everlive-vfio.conf \
+	$(SYSLIBDIR)/systemd/system-sleep/everlive-sleep.sh \
+	$(SYSLIBDIR)/systemd/user/everlive.service \
+	$(SYSLIBDIR)/systemd/user/opengc570d-userd.service \
+	$(SYSDATADIR)/pipewire/pipewire.conf.d/50-everlive-capture.conf \
+	$(SYSDATADIR)/vulkan/implicit_layer.d/VkLayer_EVERLIVE_fg_native.json \
+	$(foreach sz,$(ICON_SIZES),$(DATADIR)/icons/hicolor/$(sz)x$(sz)/apps/everlive.png) \
+	$(DATADIR)/icons/hicolor/scalable/apps/everlive.png \
+	$(DATADIR)/pixmaps/everlive.bmp \
+	$(DATADIR)/everlive/icons/everlive.bmp \
+	$(DOCDIR)/README.md \
+	$(DOCDIR)/CHANGELOG.md \
+	$(DOCDIR)/gc570d.conf.example
+
+.PHONY: install install-legacy install-app install-system install-gc553 install-hws \
+	install-rust install-system-config \
+	uninstall uninstall-app uninstall-system uninstall-gc553 uninstall-hws \
+	print-install-files print-install-hws-files test-install distcheck distcheck-legacy
+
+install: install-rust install-system-config
+
+install-legacy: legacy install-app install-system install-gc553
 
 # Rust-native suite installation (everlive-hub, everlive-ctl, everlive-service,
 # engines, V4L2 preload shims, font licenses, and VFIO cap_ipc_lock).
 install-rust: rust
 	install -d $(DESTDIR)$(BINDIR) $(DESTDIR)$(EVERLIVE_LIBDIR) $(DESTDIR)$(LIBDIR) $(DESTDIR)$(DATADIR)/applications $(DESTDIR)$(DATADIR)/licenses/everlive
-	for b in everlive-hub everlive-ctl everlive-service gc573_user_streamer everlive_userd gc573_user_probe gc573_user_diag opengc570d-userd hws_user_streamer hws_user_probe everlive-display everlive_camd; do \
-		if [ -f rust/target/release/$$b ]; then \
-			install -Dm0755 rust/target/release/$$b $(DESTDIR)$(BINDIR)/$$b; \
-		fi; \
+	for b in $(RUST_BINS); do \
+		install -Dm0755 $(RUST_DIR)/target/release/$$b $(DESTDIR)$(BINDIR)/$$b; \
 	done
 	ln -sf everlive-hub $(DESTDIR)$(BINDIR)/everlive
-	for s in libgc573_v4l2.so libgc570d_v4l2.so libhwsuhd_v4l2.so libeverlive_cam_v4l2.so; do \
-		if [ -f rust/target/release/$$s ]; then \
-			install -Dm0755 rust/target/release/$$s $(DESTDIR)$(EVERLIVE_LIBDIR)/$$s; \
-		fi; \
+	for s in $(RUST_SHIMS); do \
+		install -Dm0755 $(RUST_DIR)/target/release/$$s $(DESTDIR)$(EVERLIVE_LIBDIR)/$$s; \
 	done
 	ln -sf libgc573_v4l2.so $(DESTDIR)$(EVERLIVE_LIBDIR)/libgc573-v4l2.so
 	ln -sf libgc570d_v4l2.so $(DESTDIR)$(EVERLIVE_LIBDIR)/libgc570d-v4l2.so
 	ln -sf libhwsuhd_v4l2.so $(DESTDIR)$(EVERLIVE_LIBDIR)/libhwsuhd-v4l2.so
 	ln -sf libeverlive_cam_v4l2.so $(DESTDIR)$(EVERLIVE_LIBDIR)/libeverlive-cam-v4l2.so
-	install -Dm0644 $(GC573_DIR)/libeverlive-fg-native.so $(DESTDIR)$(LIBDIR)/libeverlive-fg-native.so
-	if [ -f $(GC573_DIR)/libeverlive-vk-pacer.so ]; then \
-		install -Dm0644 $(GC573_DIR)/libeverlive-vk-pacer.so $(DESTDIR)$(LIBDIR)/libeverlive-vk-pacer.so; \
-	fi
+	install -Dm0644 $(NATIVE_FG_DIR)/libeverlive-fg-native.so $(DESTDIR)$(LIBDIR)/libeverlive-fg-native.so
+	install -Dm0644 $(NATIVE_FG_DIR)/libeverlive-vk-pacer.so $(DESTDIR)$(LIBDIR)/libeverlive-vk-pacer.so
 	install -Dm0644 $(PKG_DIR)/everlive.desktop $(DESTDIR)$(DATADIR)/applications/everlive.desktop
-	install -Dm0644 rust/crates/everlive-hub/assets/fonts/LICENSE.txt $(DESTDIR)$(DATADIR)/licenses/everlive/FontAwesome-LICENSE.txt
-	install -Dm0644 rust/crates/everlive-hub/assets/fonts/NotoSans-LICENSE.txt $(DESTDIR)$(DATADIR)/licenses/everlive/NotoSans-LICENSE.txt
-	if [ -z "$(DESTDIR)" ] && command -v setcap >/dev/null 2>&1; then \
+	install -Dm0644 $(RUST_DIR)/crates/everlive-hub/assets/fonts/LICENSE.txt $(DESTDIR)$(DATADIR)/licenses/everlive/FontAwesome-LICENSE.txt
+	install -Dm0644 $(RUST_DIR)/crates/everlive-hub/assets/fonts/NotoSans-LICENSE.txt $(DESTDIR)$(DATADIR)/licenses/everlive/NotoSans-LICENSE.txt
+	if [ -z "$(DESTDIR)" ] && [ "$$(id -u)" -eq 0 ] && command -v setcap >/dev/null 2>&1; then \
 		for b in gc573_user_streamer opengc570d-userd hws_user_streamer; do \
-			[ -x $(BINDIR)/$$b ] && setcap cap_ipc_lock=+ep $(BINDIR)/$$b || true; \
+			[ -x $(BINDIR)/$$b ] && $(PKG_DIR)/libexec/everlive-setcap $(BINDIR)/$$b || true; \
 		done; \
 	fi
+	@$(MANIFEST_TOOL) record \
+		--destdir "$(DESTDIR)" \
+		--manifest "$(MANIFEST_PATH)" \
+		--owner "$(MANIFEST_OWNER)" \
+		--package "$(PACKAGE_MARKER)" \
+		-- $(RUST_INSTALL_PATHS)
+
+# System configuration for the Rust-native suite (zero dependency on legacy/).
+install-system-config:
+	install -Dm0644 VERSION $(DESTDIR)$(EVERLIVE_LIBDIR)/VERSION
+	install -d $(DESTDIR)$(LIBEXECDIR) $(DESTDIR)$(SYSLIBDIR)/udev/rules.d
+	install -m0755 $(PKG_DIR)/libexec/everlive-vfio-bind $(PKG_DIR)/libexec/everlive-setcap $(PKG_DIR)/libexec/everlive-card-env $(DESTDIR)$(LIBEXECDIR)/
+	sed 's|/usr/local/libexec|$(LIBEXECDIR)|g' $(PKG_DIR)/libexec/everlive-sleep > $(DESTDIR)$(LIBEXECDIR)/everlive-sleep
+	chmod 0755 $(DESTDIR)$(LIBEXECDIR)/everlive-sleep
+	sed 's|/usr/local/libexec|$(LIBEXECDIR)|g' $(PKG_DIR)/70-everlive.rules > $(DESTDIR)$(SYSLIBDIR)/udev/rules.d/70-everlive.rules
+	chmod 0644 $(DESTDIR)$(SYSLIBDIR)/udev/rules.d/70-everlive.rules
+	sed 's|/usr/local/libexec|$(LIBEXECDIR)|g' $(GC570D_DIR)/99-gc570d-vfio.rules > $(DESTDIR)$(SYSLIBDIR)/udev/rules.d/99-gc570d-vfio.rules
+	chmod 0644 $(DESTDIR)$(SYSLIBDIR)/udev/rules.d/99-gc570d-vfio.rules
+	install -m0644 $(PKG_DIR)/70-everlive-vfio.rules $(DESTDIR)$(SYSLIBDIR)/udev/rules.d/70-everlive-vfio.rules
+	install -m0644 $(PKG_DIR)/70-everlive-gc553.rules $(DESTDIR)$(SYSLIBDIR)/udev/rules.d/70-everlive-gc553.rules
+	sed 's|/usr/local/libexec|$(LIBEXECDIR)|g' $(HWSUHD_DIR)/99-hwsuhd-vfio.rules > $(DESTDIR)$(SYSLIBDIR)/udev/rules.d/99-hwsuhd-vfio.rules
+	chmod 0644 $(DESTDIR)$(SYSLIBDIR)/udev/rules.d/99-hwsuhd-vfio.rules
+	install -Dm0644 $(PKG_DIR)/everlive-v4l2loopback.modprobe.conf $(DESTDIR)$(SYSLIBDIR)/modprobe.d/everlive-v4l2loopback.conf
+	install -Dm0644 $(PKG_DIR)/blacklist-everlive-legacy.conf $(DESTDIR)$(SYSLIBDIR)/modprobe.d/blacklist-everlive-legacy.conf
+	install -Dm0644 $(PKG_DIR)/everlive-vfio.modules-load.conf $(DESTDIR)$(SYSLIBDIR)/modules-load.d/everlive-vfio.conf
+	install -d $(DESTDIR)$(SYSLIBDIR)/systemd/system-sleep $(DESTDIR)$(SYSLIBDIR)/systemd/user
+	ln -sf $(LIBEXECDIR)/everlive-sleep $(DESTDIR)$(SYSLIBDIR)/systemd/system-sleep/everlive-sleep.sh
+	sed 's|/usr/local/bin|$(BINDIR)|g' $(CORE_DIR)/everlive.service > $(DESTDIR)$(SYSLIBDIR)/systemd/user/everlive.service
+	chmod 0644 $(DESTDIR)$(SYSLIBDIR)/systemd/user/everlive.service
+	sed 's|/usr/local/bin|$(BINDIR)|g' $(GC570D_DIR)/opengc570d-userd.service > $(DESTDIR)$(SYSLIBDIR)/systemd/user/opengc570d-userd.service
+	chmod 0644 $(DESTDIR)$(SYSLIBDIR)/systemd/user/opengc570d-userd.service
+	install -Dm0644 $(PKG_DIR)/50-everlive-capture.conf $(DESTDIR)$(SYSDATADIR)/pipewire/pipewire.conf.d/50-everlive-capture.conf
+	install -d $(DESTDIR)$(SYSDATADIR)/vulkan/implicit_layer.d
+	sed 's|/usr/local/lib/libeverlive-fg-native.so|$(LIBDIR)/libeverlive-fg-native.so|g' \
+		$(NATIVE_FG_DIR)/VkLayer_EVERLIVE_fg_native.json \
+		> $(DESTDIR)$(SYSDATADIR)/vulkan/implicit_layer.d/VkLayer_EVERLIVE_fg_native.json
+	chmod 0644 $(DESTDIR)$(SYSDATADIR)/vulkan/implicit_layer.d/VkLayer_EVERLIVE_fg_native.json
+	for sz in $(ICON_SIZES); do \
+		install -Dm0644 $(VIEWER_DIR)/icons/$${sz}x$${sz}/apps/everlive.png \
+			$(DESTDIR)$(DATADIR)/icons/hicolor/$${sz}x$${sz}/apps/everlive.png; \
+	done
+	install -Dm0644 $(VIEWER_DIR)/icons/scalable/apps/everlive.png \
+		$(DESTDIR)$(DATADIR)/icons/hicolor/scalable/apps/everlive.png
+	install -Dm0644 $(RUST_DIR)/crates/everlive-gc573/assets/everlive.bmp $(DESTDIR)$(DATADIR)/pixmaps/everlive.bmp
+	install -Dm0644 $(RUST_DIR)/crates/everlive-gc573/assets/everlive.bmp $(DESTDIR)$(DATADIR)/everlive/icons/everlive.bmp
+	install -Dm0644 README.md $(DESTDIR)$(DOCDIR)/README.md
+	install -Dm0644 CHANGELOG.md $(DESTDIR)$(DOCDIR)/CHANGELOG.md
+	install -Dm0644 $(GC570D_DIR)/gc570d.conf.example $(DESTDIR)$(DOCDIR)/gc570d.conf.example
+	@extra_files=""; \
+	if [ -f "$(GC573_DIR)/models/rife-v4.6/flownet.param" ] && [ -f "$(GC573_DIR)/models/rife-v4.6/flownet.bin" ]; then \
+		install -Dm0644 $(GC573_DIR)/models/rife-v4.6/flownet.param $(DESTDIR)$(PREFIX)/share/everlive/models/rife-v4.6/flownet.param; \
+		install -Dm0644 $(GC573_DIR)/models/rife-v4.6/flownet.bin $(DESTDIR)$(PREFIX)/share/everlive/models/rife-v4.6/flownet.bin; \
+		extra_files="$(PREFIX)/share/everlive/models/rife-v4.6/flownet.param $(PREFIX)/share/everlive/models/rife-v4.6/flownet.bin"; \
+	fi; \
+	if ! command -v setcap >/dev/null 2>&1; then \
+		install -Dm0644 $(PKG_DIR)/99-everlive-memlock-fallback.conf $(DESTDIR)$(SYSCONFDIR)/security/limits.d/99-everlive-memlock.conf; \
+		install -Dm0644 $(PKG_DIR)/10-memlock-fallback.conf $(DESTDIR)$(SYSLIBDIR)/systemd/user/everlive.service.d/10-memlock.conf; \
+		install -Dm0644 $(PKG_DIR)/10-memlock-fallback.conf $(DESTDIR)$(SYSLIBDIR)/systemd/user/opengc570d-userd.service.d/10-memlock.conf; \
+		extra_files="$$extra_files $(MEMLOCK_FALLBACK_PATHS)"; \
+	elif [ -z "$(DESTDIR)" ] && [ "$$(id -u)" -eq 0 ]; then \
+		rm -f $(SYSCONFDIR)/security/limits.d/99-everlive-memlock.conf \
+			$(SYSCONFDIR)/security/limits.d/99-gc570d-memlock.conf \
+			$(SYSLIBDIR)/systemd/user/everlive.service.d/10-memlock.conf \
+			$(SYSLIBDIR)/systemd/user/opengc570d-userd.service.d/10-memlock.conf; \
+	fi; \
+	$(MANIFEST_TOOL) record \
+		--destdir "$(DESTDIR)" \
+		--manifest "$(MANIFEST_PATH)" \
+		--owner "$(MANIFEST_OWNER)" \
+		--package "$(PACKAGE_MARKER)" \
+		-- $(SYSTEM_CONFIG_INSTALL_PATHS) $$extra_files
 
 # Application runtime: Console Hub, launcher, desktop entry, icons and the
 # webcam bridge.  Kept separate so callers can refresh the app without
@@ -368,24 +479,17 @@ uninstall-hws:
 	fi
 
 print-install-files:
-	@cam_files="$$($(MAKE) --no-print-directory -s -C $(CAM_DIR) print-install-files PREFIX=$(PREFIX) BINDIR=$(BINDIR) LIBDIR=$(LIBDIR) INCLUDEDIR=$(INCLUDEDIR))"; \
-	core_files="$$($(MAKE) --no-print-directory -s -C $(CORE_DIR) print-install-files PREFIX=$(PREFIX) BINDIR=$(BINDIR) LIBDIR=$(LIBDIR) INCLUDEDIR=$(INCLUDEDIR))"; \
-	gc573_files="$$($(MAKE) --no-print-directory -s -C $(GC573_DIR) print-install-files PREFIX=$(PREFIX) BINDIR=$(BINDIR) LIBDIR=$(LIBDIR) INCLUDEDIR=$(INCLUDEDIR))"; \
-	gc570d_files="$$($(MAKE) --no-print-directory -s -C $(GC570D_DIR) print-install-files PREFIX=$(PREFIX) BINDIR=$(BINDIR) LIBDIR=$(LIBDIR) INCLUDEDIR=$(INCLUDEDIR))"; \
-	extra_memlock=""; \
+	@extra_files=""; \
+	if [ -f "$(GC573_DIR)/models/rife-v4.6/flownet.param" ] && [ -f "$(GC573_DIR)/models/rife-v4.6/flownet.bin" ]; then \
+		extra_files="$(PREFIX)/share/everlive/models/rife-v4.6/flownet.param $(PREFIX)/share/everlive/models/rife-v4.6/flownet.bin"; \
+	fi; \
 	if ! command -v setcap >/dev/null 2>&1; then \
-		extra_memlock="$(MEMLOCK_FALLBACK_PATHS)"; \
+		extra_files="$$extra_files $(MEMLOCK_FALLBACK_PATHS)"; \
 	fi; \
 	printf '%s\n' \
-		$(APP_INSTALL_PATHS) \
-		$$cam_files \
-		$(GC553_RULE_PATH) \
-		$(GC553_SHARED_PY) \
-		$(SYSTEM_INSTALL_PATHS) \
-		$$extra_memlock \
-		$$core_files \
-		$$gc573_files \
-		$$gc570d_files \
+		$(RUST_INSTALL_PATHS) \
+		$(SYSTEM_CONFIG_INSTALL_PATHS) \
+		$$extra_files \
 		$(MANIFEST_PATH) | sed 's|//*|/|g' | LC_ALL=C sort -u
 
 print-install-hws-files:
@@ -405,7 +509,7 @@ distcheck:
 	tmp="$$(mktemp -d)"; \
 	trap 'rm -rf "$$tmp"' EXIT; \
 	git archive --format=tar --prefix="everlive-$$ver/" HEAD | tar -x -C "$$tmp"; \
-	$(MAKE) -C "$$tmp/everlive-$$ver" -j"$(JOBS)" legacy; \
+	$(MAKE) -C "$$tmp/everlive-$$ver" -j"$(JOBS)"; \
 	$(MAKE) -C "$$tmp/everlive-$$ver" install DESTDIR="$$tmp/stage" PREFIX=/usr; \
 	test -x "$$tmp/stage/usr/bin/everlive"; \
 	test -x "$$tmp/stage/usr/bin/everlive-ctl"; \
@@ -419,3 +523,23 @@ distcheck:
 		exit 1; \
 	fi; \
 	echo "distcheck OK (everlive-$$ver)"
+
+distcheck-legacy:
+	@ver="$$(tr -d '[:space:]' < VERSION)"; \
+	tmp="$$(mktemp -d)"; \
+	trap 'rm -rf "$$tmp"' EXIT; \
+	git archive --format=tar --prefix="everlive-$$ver/" HEAD | tar -x -C "$$tmp"; \
+	$(MAKE) -C "$$tmp/everlive-$$ver" -j"$(JOBS)" legacy; \
+	$(MAKE) -C "$$tmp/everlive-$$ver" install-legacy DESTDIR="$$tmp/stage" PREFIX=/usr; \
+	test -x "$$tmp/stage/usr/bin/everlive"; \
+	test -x "$$tmp/stage/usr/bin/everlive-ctl"; \
+	test -f "$$tmp/stage/usr/lib/everlive/install-manifest.txt"; \
+	test -f "$$tmp/stage/usr/lib/udev/rules.d/70-everlive-gc553.rules"; \
+	$(MAKE) -C "$$tmp/everlive-$$ver" uninstall DESTDIR="$$tmp/stage" PREFIX=/usr; \
+	left="$$(find "$$tmp/stage" -type f -o -type l)"; \
+	if [ -n "$$left" ]; then \
+		echo "distcheck-legacy left files behind:" >&2; \
+		echo "$$left" >&2; \
+		exit 1; \
+	fi; \
+	echo "distcheck-legacy OK (everlive-$$ver)"

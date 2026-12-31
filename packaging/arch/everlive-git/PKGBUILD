@@ -8,8 +8,8 @@ pkgdesc="Userspace VFIO capture and console gaming suite for AVerMedia Live Game
 arch=('x86_64')
 url="https://github.com/Everlite/EverLive"
 license=('GPL-2.0-only')
-depends=('sdl2' 'sdl2_ttf' 'ffmpeg' 'libpipewire' 'python' 'pyside6' 'xcb-util-cursor' 'libcap' 'sh')
-makedepends=('git' 'pkgconf')
+depends=('sdl2' 'sdl2_ttf' 'libx11' 'libxext' 'libusb' 'ffmpeg' 'libpipewire' 'vulkan-icd-loader' 'libcap' 'sh')
+makedepends=('git' 'pkgconf' 'cargo')
 optdepends=('v4l2loopback-dkms: Virtual Camera (/dev/video10) for OBS'
             'v4l-utils: v4l2-ctl for the virtual camera'
             'lsfg-vk: 2x console frame generation'

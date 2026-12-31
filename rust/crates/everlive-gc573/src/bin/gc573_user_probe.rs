@@ -34,7 +34,7 @@ fn main() -> ExitCode {
             ret
         );
         eprintln!("Make sure the card is bound to vfio-pci:");
-        eprintln!("  sudo ./tools/opengc573-userd/vfio_pci_bind.sh --bind\n");
+        eprintln!("  sudo everlive-vfio-bind --bind\n");
         return ExitCode::from(1);
     }
 
