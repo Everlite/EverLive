@@ -8,10 +8,9 @@
 //! /dev/video65).
 //!
 //! Parity notes / documented deviations from the C original:
-//! * **MJPEG is not supported.** The C daemon decodes MJPEG via libavcodec
-//!   when built with HAVE_LIBAV; this port keeps the libc-only dependency
-//!   constraint, so the negotiation order is YUYV -> NV12 only and the
-//!   "no usable format" message reads "(YUYV/NV12)".
+//! * MJPEG decoding uses `zune-jpeg` instead of libavcodec (negotiation order
+//!   is YUYV -> NV12 -> MJPEG), so `everlive_camd` needs no FFmpeg runtime
+//!   dependency.
 //! * Frame copies validate the mapped buffer length before reading (the C
 //!   code trusts the driver's bytesperline/height and can read past the
 //!   mapping); a frame that would read out of bounds is dropped instead.

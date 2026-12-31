@@ -515,6 +515,7 @@ pub const SDLK_B: c_int = 98;
 pub const SDLK_S: c_int = 115;
 pub const SDLK_V: c_int = 118;
 pub const SDLK_QUESTION: c_int = 63;
+pub const SDLK_F9: c_int = 0x4000_0042;
 pub const SDLK_F10: c_int = 0x4000_0043;
 pub const SDLK_SLASH: c_int = 47;
 pub const SDLK_O: c_int = 111;

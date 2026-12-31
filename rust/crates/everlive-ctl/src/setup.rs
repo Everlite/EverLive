@@ -24,6 +24,8 @@ const LIMITS_MEMLOCK: &str =
 const PIPEWIRE_CAPTURE: &str = include_str!("../../../../packaging/50-everlive-capture.conf");
 
 const PERSISTENT_LIB_DIR: &str = "/usr/local/lib/everlive";
+const SYSTEM_LIB_DIR: &str = "/usr/local/lib";
+const FRAMEGEN_LIBS: [&str; 2] = ["libeverlive-fg-native.so", "libeverlive-vk-pacer.so"];
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SetupOptions {
@@ -165,6 +167,18 @@ fn default_source_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("/usr/local/bin"))
 }
 
+fn find_shared_lib(src_dir: &Path, filename: &str) -> Option<PathBuf> {
+    let mut candidates = vec![
+        src_dir.join(filename),
+        src_dir.join("lib").join(filename),
+        src_dir.join("usr").join("lib").join(filename),
+    ];
+    if let Some(parent) = src_dir.parent() {
+        candidates.push(parent.join("lib").join(filename));
+    }
+    candidates.into_iter().find(|p| p.is_file())
+}
+
 pub fn build_plan(opts: &SetupOptions) -> Result<Vec<SetupAction>, String> {
     let mut actions = Vec::new();
 
@@ -177,12 +191,18 @@ pub fn build_plan(opts: &SetupOptions) -> Result<Vec<SetupAction>, String> {
             "/etc/modprobe.d/blacklist-everlive-legacy.conf",
             "/etc/security/limits.d/99-everlive-memlock-fallback.conf",
             "/etc/pipewire/pipewire.conf.d/50-everlive-capture.conf",
+            "/usr/local/lib/libeverlive-fg-native.so",
+            "/usr/local/lib/libeverlive-vk-pacer.so",
             PERSISTENT_LIB_DIR,
         ] {
             actions.push(SetupAction::RemovePath {
                 path: PathBuf::from(p),
             });
         }
+        actions.push(SetupAction::RunCmd {
+            program: "ldconfig".into(),
+            args: vec![],
+        });
         actions.push(SetupAction::RunCmd {
             program: "udevadm".into(),
             args: vec!["control".into(), "--reload-rules".into()],
@@ -217,6 +237,25 @@ pub fn build_plan(opts: &SetupOptions) -> Result<Vec<SetupAction>, String> {
             content: RULES_GC553,
             mode: 0o644,
         });
+        let src_dir = opts.source_dir.clone().unwrap_or_else(default_source_dir);
+        let sys_lib_dir = PathBuf::from(SYSTEM_LIB_DIR);
+        let mut installed_fg_lib = false;
+        for lib in FRAMEGEN_LIBS {
+            if let Some(src) = find_shared_lib(&src_dir, lib) {
+                actions.push(SetupAction::CopyBinary {
+                    src,
+                    dst: sys_lib_dir.join(lib),
+                    mode: 0o644,
+                });
+                installed_fg_lib = true;
+            }
+        }
+        if installed_fg_lib {
+            actions.push(SetupAction::RunCmd {
+                program: "ldconfig".into(),
+                args: vec![],
+            });
+        }
         actions.push(SetupAction::RunCmd {
             program: "udevadm".into(),
             args: vec!["control".into(), "--reload-rules".into()],
@@ -291,6 +330,32 @@ pub fn build_plan(opts: &SetupOptions) -> Result<Vec<SetupAction>, String> {
         actions.push(SetupAction::Symlink {
             target: shim_so.to_string(),
             link_path: dst_dir.join(shim_link),
+        });
+    }
+
+    let sys_lib_dir = PathBuf::from(SYSTEM_LIB_DIR);
+    let mut installed_fg_lib = false;
+    for lib in FRAMEGEN_LIBS {
+        if let Some(src) = find_shared_lib(&src_dir, lib) {
+            actions.push(SetupAction::CopyBinary {
+                src,
+                dst: sys_lib_dir.join(lib),
+                mode: 0o644,
+            });
+            installed_fg_lib = true;
+        } else if opts.dry_run {
+            actions.push(SetupAction::CopyBinary {
+                src: src_dir.join(lib),
+                dst: sys_lib_dir.join(lib),
+                mode: 0o644,
+            });
+            installed_fg_lib = true;
+        }
+    }
+    if installed_fg_lib {
+        actions.push(SetupAction::RunCmd {
+            program: "ldconfig".into(),
+            args: vec![],
         });
     }
 
@@ -577,5 +642,52 @@ mod tests {
             a,
             SetupAction::RemovePath { path } if path == Path::new(PERSISTENT_LIB_DIR)
         )));
+        assert!(uninst.iter().any(|a| matches!(
+            a,
+            SetupAction::RemovePath { path }
+                if path == Path::new("/usr/local/lib/libeverlive-fg-native.so")
+        )));
+        assert!(uninst.iter().any(|a| matches!(
+            a,
+            SetupAction::RemovePath { path }
+                if path == Path::new("/usr/local/lib/libeverlive-vk-pacer.so")
+        )));
+        assert!(uninst.iter().any(|a| matches!(
+            a,
+            SetupAction::RunCmd { program, .. } if program == "ldconfig"
+        )));
+    }
+
+    #[test]
+    fn framegen_and_pacer_libs_found_across_source_layouts() {
+        let base = std::env::temp_dir().join(format!("everlive-setup-fg-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let sub = base.join("usr").join("lib");
+        fs::create_dir_all(&sub).unwrap();
+        fs::write(sub.join("libeverlive-fg-native.so"), b"elf").unwrap();
+        fs::write(sub.join("libeverlive-vk-pacer.so"), b"elf").unwrap();
+
+        let plan = build_plan(&SetupOptions {
+            card: Some("gc570d".into()),
+            source_dir: Some(base.clone()),
+            dry_run: false,
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(plan.iter().any(|a| matches!(
+            a,
+            SetupAction::CopyBinary { dst, mode, .. }
+                if dst == Path::new("/usr/local/lib/libeverlive-fg-native.so") && *mode == 0o644
+        )));
+        assert!(plan.iter().any(|a| matches!(
+            a,
+            SetupAction::CopyBinary { dst, mode, .. }
+                if dst == Path::new("/usr/local/lib/libeverlive-vk-pacer.so") && *mode == 0o644
+        )));
+        assert!(plan.iter().any(|a| matches!(
+            a,
+            SetupAction::RunCmd { program, .. } if program == "ldconfig"
+        )));
+        let _ = fs::remove_dir_all(&base);
     }
 }

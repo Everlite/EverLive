@@ -10,3 +10,7 @@ rust-version.workspace = true
 everlive-core = { path = "../everlive-core" }
 everlive-osd = { path = "../everlive-osd" }
 libc = "0.2"
+
+[build-dependencies]
+cc = "1"
+pkg-config = "0.3"

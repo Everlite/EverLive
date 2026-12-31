@@ -27,9 +27,36 @@ jobs:
           sudo apt-get update -o Acquire::Retries=5
           sudo apt-get install -y --no-install-recommends \
             build-essential pkg-config libcap2-bin zstd fuse libfuse2 \
+            cmake ninja-build unzip ca-certificates \
+            libvulkan-dev glslang-tools \
             libsdl2-dev libsdl2-ttf-dev libx11-dev libxext-dev \
             libpipewire-0.3-dev libavcodec-dev libavutil-dev libswresample-dev \
             libusb-1.0-0-dev libgl-dev
+
+      - name: Build & install ncnn (Vulkan RIFE support)
+        run: |
+          set -euo pipefail
+          NCNN_VER="20240820"
+          tmp_dir="$(mktemp -d)"
+          trap 'rm -rf -- "$tmp_dir"' EXIT
+          curl -fsSL "https://github.com/Tencent/ncnn/releases/download/${NCNN_VER}/ncnn-${NCNN_VER}-full-source.zip" \
+            -o "$tmp_dir/ncnn.zip"
+          unzip -q "$tmp_dir/ncnn.zip" -d "$tmp_dir"
+          cmake -S "$tmp_dir/ncnn-${NCNN_VER}-full-source" -B "$tmp_dir/build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX=/usr \
+            -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
+            -DNCNN_VULKAN=ON \
+            -DNCNN_SIMPLEVK=ON \
+            -DNCNN_OPENMP=OFF \
+            -DNCNN_SHARED_LIB=OFF \
+            -DNCNN_BUILD_EXAMPLES=OFF \
+            -DNCNN_BUILD_TOOLS=OFF \
+            -DNCNN_BUILD_TESTS=OFF \
+            -DNCNN_BUILD_BENCHMARK=OFF
+          cmake --build "$tmp_dir/build" --parallel "$(nproc)"
+          sudo cmake --install "$tmp_dir/build"
+          test -f /usr/include/ncnn/net.h
 
       - name: Install nfpm & appimagetool
         run: |
@@ -69,7 +96,7 @@ jobs:
           nfpm package -f packaging/nfpm.yaml -p rpm -t "${DIST_DIR}/everlive-${VERSION}-1.x86_64.rpm"
 
           # 3. AppImage
-          APPIMAGE_EXTRACT_AND_RUN=1 bash packaging/appimage/build-appimage.sh "$STAGE_DIR" "$DIST_DIR" "$VERSION"
+          REQUIRE_FRAMEGEN=1 APPIMAGE_EXTRACT_AND_RUN=1 bash packaging/appimage/build-appimage.sh "$STAGE_DIR" "$DIST_DIR" "$VERSION"
 
           # 4. SHA256SUMS
           (cd "$DIST_DIR" && sha256sum \
@@ -93,6 +120,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
+          prerelease: ${{ contains(github.ref_name, '-') }}
           files: |
             ${{ runner.temp }}/dist/everlive-*-linux-x86_64.tar.zst
             ${{ runner.temp }}/dist/everlive_*_amd64.deb

@@ -11,9 +11,10 @@ use std::ptr;
 use everlive_core::v4l2::abi::{
     v4l2_buffer, v4l2_capability, v4l2_fmtdesc, v4l2_format, v4l2_format_union, v4l2_pix_format,
     v4l2_requestbuffers, xioctl, V4L2_BUF_FLAG_ERROR, V4L2_BUF_TYPE_VIDEO_CAPTURE,
-    V4L2_CAP_VIDEO_CAPTURE, V4L2_FIELD_NONE, V4L2_MEMORY_MMAP, V4L2_PIX_FMT_NV12,
-    V4L2_PIX_FMT_YUYV, VIDIOC_DQBUF, VIDIOC_ENUM_FMT, VIDIOC_QBUF, VIDIOC_QUERYBUF,
-    VIDIOC_QUERYCAP, VIDIOC_REQBUFS, VIDIOC_STREAMOFF, VIDIOC_STREAMON,
+    V4L2_CAP_VIDEO_CAPTURE, V4L2_COLORSPACE_BT2020, V4L2_FIELD_NONE, V4L2_MEMORY_MMAP,
+    V4L2_PIX_FMT_NV12, V4L2_PIX_FMT_YUYV, V4L2_XFER_FUNC_SMPTE2084, VIDIOC_DQBUF, VIDIOC_ENUM_FMT,
+    VIDIOC_G_FMT, VIDIOC_QBUF, VIDIOC_QUERYBUF, VIDIOC_QUERYCAP, VIDIOC_REQBUFS, VIDIOC_STREAMOFF,
+    VIDIOC_STREAMON,
 };
 
 use crate::cli::PixelPref;
@@ -107,12 +108,21 @@ pub fn detect_uvc_device() -> Option<String> {
     None
 }
 
+/// Return true when the negotiated V4L2 colorspace or transfer function
+/// indicates HDR (BT.2020 or SMPTE ST2084 PQ).
+pub fn is_v4l2_hdr(colorspace: u32, xfer_func: u32) -> bool {
+    colorspace == V4L2_COLORSPACE_BT2020 || xfer_func == V4L2_XFER_FUNC_SMPTE2084
+}
+
 pub struct UvcCapture {
     fd: i32,
     pub width: u32,
     pub height: u32,
     pub fourcc: u32,
     pub bytesperline: u32,
+    pub colorspace: u32,
+    pub xfer_func: u32,
+    pub hdr_detected: bool,
     bufs: [MmapBuf; UVC_BUFFERS],
     nbufs: usize,
     streaming: bool,
@@ -188,12 +198,16 @@ impl UvcCapture {
             return Err("VIDIOC_S_FMT failed".into());
         }
         let granted = unsafe { fmt.fmt.pix };
+        let hdr_detected = is_v4l2_hdr(granted.colorspace, granted.xfer_func);
         let mut cap = Self {
             fd,
             width: granted.width & !1,
             height: granted.height,
             fourcc: granted.pixelformat,
             bytesperline: granted.bytesperline,
+            colorspace: granted.colorspace,
+            xfer_func: granted.xfer_func,
+            hdr_detected,
             bufs: [MmapBuf {
                 start: ptr::null_mut(),
                 length: 0,
@@ -203,6 +217,30 @@ impl UvcCapture {
         };
         cap.start_mmap()?;
         Ok(cap)
+    }
+
+    /// Re-query `VIDIOC_G_FMT` to detect mid-session SDR <-> HDR transitions.
+    pub fn refresh_hdr_status(&mut self) -> bool {
+        let mut fmt = v4l2_format {
+            type_: V4L2_BUF_TYPE_VIDEO_CAPTURE,
+            fmt: v4l2_format_union {
+                pix: v4l2_pix_format::default(),
+            },
+        };
+        if unsafe {
+            xioctl(
+                self.fd,
+                VIDIOC_G_FMT,
+                &mut fmt as *mut _ as *mut libc::c_void,
+            )
+        } == 0
+        {
+            let pix = unsafe { fmt.fmt.pix };
+            self.colorspace = pix.colorspace;
+            self.xfer_func = pix.xfer_func;
+            self.hdr_detected = is_v4l2_hdr(pix.colorspace, pix.xfer_func);
+        }
+        self.hdr_detected
     }
 
     fn start_mmap(&mut self) -> Result<(), String> {
@@ -507,5 +545,15 @@ mod tests {
         let mut yuyv = [0u8; 4 * 2 * 2];
         assert!(bgr24_to_yuyv(&bgr, 4, 2, &mut yuyv));
         assert_eq!(&yuyv[0..4], &[16, 128, 16, 128]);
+    }
+
+    #[test]
+    fn detects_v4l2_hdr_colorspace_and_xfer() {
+        assert!(is_v4l2_hdr(V4L2_COLORSPACE_BT2020, 0));
+        assert!(is_v4l2_hdr(0, V4L2_XFER_FUNC_SMPTE2084));
+        assert!(!is_v4l2_hdr(
+            everlive_core::v4l2::abi::V4L2_COLORSPACE_REC709,
+            1
+        ));
     }
 }

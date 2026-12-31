@@ -13,9 +13,10 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use everlive_core::framegen::{
-    clamp_multiplier, mode_name, mode_parse, parse_spec, probe_system, update_native_config,
-    update_native_ext, FgCadence, FgConfig, FgProbe, FgStats, EVERLIVE_FG_30_TO_60,
-    EVERLIVE_FG_60_TO_120, EVERLIVE_FG_OFF,
+    apply_env, clamp_multiplier, mode_name, mode_parse, parse_spec, probe_system, target_output_hz,
+    update_native_config, update_native_ext, update_native_source_hz, update_pacer_hz, write_toml,
+    FgCadence, FgConfig, FgProbe, FgStats, EVERLIVE_FG_30_TO_60, EVERLIVE_FG_60_TO_120,
+    EVERLIVE_FG_DUPLICATE, EVERLIVE_FG_OFF,
 };
 use everlive_core::framestore::{FrameStore, FrameStoreConfig};
 use everlive_core::ipc_server::{send_error, send_result, DispatchCtx, IpcServer, IpcServerConfig};
@@ -40,10 +41,11 @@ use everlive_osd::sdl_ffi::{
     SDL_RenderClear, SDL_RenderCopy, SDL_RenderPresent, SDL_RenderSetVSync, SDL_SetHint,
     SDL_SetRenderDrawColor, SDL_SetWindowFullscreen, SDL_SetWindowSize, SDL_ShowWindow,
     SDL_SysWMinfo, SDL_Texture, SDL_UpdateTexture, SDL_Window, SDL_version, KMOD_ALT, KMOD_CTRL,
-    SDLK_A, SDLK_ESCAPE, SDLK_F, SDLK_F11, SDLK_G, SDLK_H, SDLK_M, SDLK_O, SDLK_P, SDLK_Q, SDLK_R,
-    SDLK_TAB, SDLK_Z, SDL_INIT_VIDEO, SDL_KEYDOWN, SDL_QUIT, SDL_RENDERER_ACCELERATED,
+    SDLK_A, SDLK_ESCAPE, SDLK_F, SDLK_F11, SDLK_F9, SDLK_G, SDLK_H, SDLK_M, SDLK_O, SDLK_P, SDLK_Q,
+    SDLK_R, SDLK_TAB, SDLK_Z, SDL_INIT_VIDEO, SDL_KEYDOWN, SDL_QUIT, SDL_RENDERER_ACCELERATED,
     SDL_RENDERER_PRESENTVSYNC, SDL_SYSWM_X11, SDL_TEXTUREACCESS_STREAMING, SDL_WINDOWPOS_CENTERED,
-    SDL_WINDOW_FULLSCREEN_DESKTOP, SDL_WINDOW_HIDDEN, SDL_WINDOW_RESIZABLE, SDL_WINDOW_SHOWN,
+    SDL_WINDOW_FULLSCREEN_DESKTOP, SDL_WINDOW_HIDDEN, SDL_WINDOW_OPENGL, SDL_WINDOW_RESIZABLE,
+    SDL_WINDOW_SHOWN, SDL_WINDOW_VULKAN,
 };
 use everlive_osd::x11_ffi::{
     default_root_window, Display, Window, XAddToSaveSet, XErrorEvent, XFlush, XFree,
@@ -317,11 +319,16 @@ struct UvcFgState {
     vulkan_active: bool,
     raw_win_start: Instant,
     raw_win_frames: u32,
+    present_win_start: Instant,
+    present_win_frames: u32,
 }
 
 impl UvcFgState {
     fn new(cfg: &DisplayConfig) -> Self {
-        let mut fg_cfg = FgConfig::default();
+        let mut fg_cfg = FgConfig {
+            native_backend: true,
+            ..FgConfig::default()
+        };
         let parsed_mode = mode_parse(&cfg.fg_mode);
         if let Some((m, mult)) = parse_spec(&cfg.fg_mode) {
             fg_cfg.mode = m;
@@ -344,6 +351,8 @@ impl UvcFgState {
             vulkan_active: false,
             raw_win_start: Instant::now(),
             raw_win_frames: 0,
+            present_win_start: Instant::now(),
+            present_win_frames: 0,
         }
     }
 
@@ -424,7 +433,11 @@ pub struct DisplayState {
     pub scale: AtomicI32,
 
     pub hdr_mode: AtomicI32, // 0=auto, 1=on, 2=off
+    pub hdr_detected: AtomicBool,
     pub hdr_exposure_bits: AtomicU32,
+
+    pub fg_rebuild_dirty: AtomicBool,
+    pub fg_fallback: AtomicBool,
 
     pub signal_locked: AtomicBool,
     pub width: AtomicU32,
@@ -465,7 +478,10 @@ impl DisplayState {
             aspect: AtomicI32::new(aspect),
             scale: AtomicI32::new(scale),
             hdr_mode: AtomicI32::new(cfg.hdr_mode),
+            hdr_detected: AtomicBool::new(false),
             hdr_exposure_bits: AtomicU32::new(ev.to_bits()),
+            fg_rebuild_dirty: AtomicBool::new(false),
+            fg_fallback: AtomicBool::new(false),
             signal_locked: AtomicBool::new(false),
             width: AtomicU32::new(0),
             height: AtomicU32::new(0),
@@ -491,8 +507,16 @@ impl DisplayState {
     }
 
     pub fn queue_toast(&self, msg: &str, tone: OsdTone) {
-        let mut g = self.pending_toast.lock().unwrap_or_else(|e| e.into_inner());
-        *g = Some((msg.to_string(), tone));
+        *self.pending_toast.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some((msg.to_string(), tone));
+    }
+
+    pub fn effective_hdr_active(&self) -> bool {
+        match self.hdr_mode.load(Ordering::Relaxed) {
+            1 => true,
+            0 => self.hdr_detected.load(Ordering::Relaxed),
+            _ => false,
+        }
     }
 
     fn take_toast(&self) -> Option<(String, OsdTone)> {
@@ -726,6 +750,8 @@ pub fn handle_ipc_method(
         }
         "fg.set" | "framegen.set" => {
             let mut fg = st.fg.lock().unwrap_or_else(|e| e.into_inner());
+            let prev_mode = fg.cfg.mode;
+            let prev_native = fg.cfg.native_backend;
             if let Some(m_str) = param_str(&params, "mode") {
                 if let Some((parsed_mode, parsed_mult)) = parse_spec(&m_str) {
                     fg.cfg.mode = parsed_mode;
@@ -795,11 +821,22 @@ pub fn handle_ipc_method(
             if let Some(ll) = json_get_bool(&params, "low_latency") {
                 fg.cfg.low_latency = ll;
             }
+            let need_rebuild = (prev_mode == EVERLIVE_FG_OFF) != (fg.cfg.mode == EVERLIVE_FG_OFF)
+                || (fg.cfg.mode != EVERLIVE_FG_OFF && prev_native != fg.cfg.native_backend);
             let cfg_copy = fg.cfg;
             let hp_copy = fg.hud_protect;
+            let src_hz = if fg.raw_fps >= 1.0 {
+                fg.raw_fps
+            } else {
+                st.rate_hz_x100.load(Ordering::Relaxed) as f64 / 100.0
+            };
             drop(fg);
             update_native_config(&cfg_copy);
             update_native_ext(0, 0.0, hp_copy, 0, 0);
+            update_pacer_hz(target_output_hz(&cfg_copy, src_hz));
+            if need_rebuild {
+                st.fg_rebuild_dirty.store(true, Ordering::Release);
+            }
             Ok(st.format_framegen_json())
         }
         "hdr.set" => {
@@ -965,47 +1002,144 @@ struct SdlPresenter {
 impl SdlPresenter {
     fn create(st: &DisplayState, cap_w: u32, cap_h: u32) -> Option<Self> {
         let pwid = st.parent_winid.load(Ordering::Relaxed);
-        unsafe {
-            if pwid != 0 {
-                let k = CString::new("SDL_VIDEODRIVER").unwrap();
-                let v = CString::new("x11").unwrap();
-                SDL_SetHint(k.as_ptr(), v.as_ptr());
+        let (fg_cfg, fg_hp, src_hz) = {
+            let fg = st.fg.lock().unwrap_or_else(|e| e.into_inner());
+            let hz = if fg.raw_fps >= 1.0 {
+                fg.raw_fps
+            } else {
+                st.rate_hz_x100.load(Ordering::Relaxed) as f64 / 100.0
+            };
+            (fg.cfg, fg.hud_protect, hz)
+        };
+        let want_vk = fg_cfg.mode != EVERLIVE_FG_OFF && !st.fg_fallback.load(Ordering::Relaxed);
+
+        let set_sdl_hint = |name: &str, val: &str| {
+            let k = CString::new(name).unwrap();
+            let v = CString::new(val).unwrap();
+            unsafe { SDL_SetHint(k.as_ptr(), v.as_ptr()) };
+        };
+
+        if pwid != 0 {
+            set_sdl_hint("SDL_VIDEODRIVER", "x11");
+        }
+
+        let mut use_vk = want_vk;
+        if use_vk {
+            let mut probe = FgProbe::default();
+            apply_env(&fg_cfg, &mut probe);
+            write_toml(&fg_cfg, Some(&probe));
+            update_pacer_hz(target_output_hz(&fg_cfg, src_hz));
+            {
+                let mut fg = st.fg.lock().unwrap_or_else(|e| e.into_inner());
+                fg.probe = probe;
             }
-            if SDL_InitSubSystem(SDL_INIT_VIDEO) != 0 {
-                return None;
-            }
+            set_sdl_hint("SDL_RENDER_DRIVER", "vulkan");
+            set_sdl_hint("SDL_RENDER_VSYNC", "1");
+        } else {
+            set_sdl_hint("SDL_RENDER_DRIVER", "opengl");
+            set_sdl_hint(
+                "SDL_RENDER_VSYNC",
+                if st.vsync.load(Ordering::Relaxed) {
+                    "1"
+                } else {
+                    "0"
+                },
+            );
+        }
+
+        if unsafe { SDL_InitSubSystem(SDL_INIT_VIDEO) } != 0 {
+            return None;
         }
         let title = CString::new("EverLive UVC").unwrap();
-        let mut flags = if pwid != 0 {
+        let mut base_flags = if pwid != 0 {
             SDL_WINDOW_HIDDEN | SDL_WINDOW_RESIZABLE
         } else {
             SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE
         };
         if pwid == 0 && st.fullscreen.load(Ordering::Relaxed) {
-            flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
+            base_flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
         }
-        let win = unsafe {
+
+        let mut win = unsafe {
             SDL_CreateWindow(
                 title.as_ptr(),
                 SDL_WINDOWPOS_CENTERED,
                 SDL_WINDOWPOS_CENTERED,
                 cap_w.max(640) as i32,
                 cap_h.max(360) as i32,
-                flags,
+                base_flags
+                    | if use_vk {
+                        SDL_WINDOW_VULKAN
+                    } else {
+                        SDL_WINDOW_OPENGL
+                    },
             )
         };
+        if win.is_null() && use_vk {
+            eprintln!("[UVC][WARN] Vulkan window creation failed; falling back to OpenGL");
+            st.fg_fallback.store(true, Ordering::Release);
+            use_vk = false;
+            set_sdl_hint("SDL_RENDER_DRIVER", "opengl");
+            win = unsafe {
+                SDL_CreateWindow(
+                    title.as_ptr(),
+                    SDL_WINDOWPOS_CENTERED,
+                    SDL_WINDOWPOS_CENTERED,
+                    cap_w.max(640) as i32,
+                    cap_h.max(360) as i32,
+                    base_flags | SDL_WINDOW_OPENGL,
+                )
+            };
+        }
         if win.is_null() {
             return None;
         }
-        let ren_flags = if st.vsync.load(Ordering::Relaxed) {
+
+        let ren_flags = if use_vk || st.vsync.load(Ordering::Relaxed) {
             SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC
         } else {
             SDL_RENDERER_ACCELERATED
         };
-        let ren = unsafe { SDL_CreateRenderer(win, -1, ren_flags) };
+        let mut ren = unsafe { SDL_CreateRenderer(win, -1, ren_flags) };
+        if ren.is_null() && use_vk {
+            eprintln!("[UVC][WARN] Vulkan renderer creation failed; falling back to OpenGL");
+            unsafe { SDL_DestroyWindow(win) };
+            st.fg_fallback.store(true, Ordering::Release);
+            use_vk = false;
+            set_sdl_hint("SDL_RENDER_DRIVER", "opengl");
+            win = unsafe {
+                SDL_CreateWindow(
+                    title.as_ptr(),
+                    SDL_WINDOWPOS_CENTERED,
+                    SDL_WINDOWPOS_CENTERED,
+                    cap_w.max(640) as i32,
+                    cap_h.max(360) as i32,
+                    base_flags | SDL_WINDOW_OPENGL,
+                )
+            };
+            if win.is_null() {
+                return None;
+            }
+            let gl_flags = if st.vsync.load(Ordering::Relaxed) {
+                SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC
+            } else {
+                SDL_RENDERER_ACCELERATED
+            };
+            ren = unsafe { SDL_CreateRenderer(win, -1, gl_flags) };
+        }
         if ren.is_null() {
             unsafe { SDL_DestroyWindow(win) };
             return None;
+        }
+
+        {
+            let mut fg = st.fg.lock().unwrap_or_else(|e| e.into_inner());
+            fg.vulkan_active = use_vk;
+        }
+        if use_vk {
+            update_native_config(&fg_cfg);
+            update_native_ext(0, 0.0, fg_hp, 0, 0);
+            update_native_source_hz(src_hz);
         }
         let tex = unsafe {
             SDL_CreateTexture(
@@ -1322,8 +1456,9 @@ impl SdlPresenter {
                     st.aspect.store(next, Ordering::Relaxed);
                     let lbl = aspect_mode_label(AspectMode::from_i32(next));
                     st.queue_toast(&format!("Aspect: {lbl}"), OsdTone::Mint);
-                } else if sym == SDLK_G {
+                } else if sym == SDLK_G || sym == SDLK_F9 {
                     let mut fg = st.fg.lock().unwrap_or_else(|e| e.into_inner());
+                    let prev_mode = fg.cfg.mode;
                     let next_mult = if fg.cfg.mode == EVERLIVE_FG_OFF {
                         2
                     } else if fg.cfg.multiplier < 4 {
@@ -1341,9 +1476,22 @@ impl SdlPresenter {
                             EVERLIVE_FG_60_TO_120
                         };
                     }
+                    let need_rebuild =
+                        (prev_mode == EVERLIVE_FG_OFF) != (fg.cfg.mode == EVERLIVE_FG_OFF);
                     let cfg_copy = fg.cfg;
+                    let hp_copy = fg.hud_protect;
+                    let src_hz = if fg.raw_fps >= 1.0 {
+                        fg.raw_fps
+                    } else {
+                        st.rate_hz_x100.load(Ordering::Relaxed) as f64 / 100.0
+                    };
                     drop(fg);
                     update_native_config(&cfg_copy);
+                    update_native_ext(0, 0.0, hp_copy, 0, 0);
+                    update_pacer_hz(target_output_hz(&cfg_copy, src_hz));
+                    if need_rebuild {
+                        st.fg_rebuild_dirty.store(true, Ordering::Release);
+                    }
                     println!("[HUB] FG_MULT {next_mult}");
                     let _ = std::io::stdout().flush();
                     let msg = if next_mult == 0 {
@@ -1731,6 +1879,9 @@ pub fn run() -> i32 {
     let state = DisplayState::from_config(&cfg);
     state.width.store(cap.width, Ordering::Relaxed);
     state.height.store(cap.height, Ordering::Relaxed);
+    state
+        .hdr_detected
+        .store(cap.hdr_detected, Ordering::Relaxed);
     state.streaming.store(true, Ordering::Relaxed);
     let _ = GLOBAL_STATE.set(Arc::clone(&state));
 
@@ -1773,7 +1924,9 @@ pub fn run() -> i32 {
     let mut fps_win_frames = 0u32;
 
     while !QUIT.load(Ordering::SeqCst) {
-        if state.mode_dirty.swap(false, Ordering::AcqRel) {
+        if state.mode_dirty.swap(false, Ordering::AcqRel)
+            || state.fg_rebuild_dirty.swap(false, Ordering::AcqRel)
+        {
             let want_headless = state.headless.load(Ordering::Relaxed);
             presenter = None;
             if !want_headless {
@@ -1790,10 +1943,17 @@ pub fn run() -> i32 {
 
         let timeout = if presenter.is_some() { 16 } else { 50 };
         let frame_t0 = Instant::now();
+        let mut should_present = false;
         let got_frame = match cap.poll_frame(&mut yuyv, timeout) {
             Ok(true) => {
                 state.signal_locked.store(true, Ordering::Relaxed);
-                let hdr_active = state.hdr_mode.load(Ordering::Relaxed) == 1;
+                let frame_idx = state.frames.fetch_add(1, Ordering::Relaxed) + 1;
+                if frame_idx % 60 == 0 {
+                    state
+                        .hdr_detected
+                        .store(cap.refresh_hdr_status(), Ordering::Relaxed);
+                }
+                let hdr_active = state.effective_hdr_active();
                 let exp_ev = state.hdr_exposure();
                 apply_hdr_exposure_yuyv(&mut yuyv, hdr_active, exp_ev);
 
@@ -1801,24 +1961,46 @@ pub fn run() -> i32 {
                     let _ = store.publish(0, &yuyv, cap.width, cap.height, false, true);
                 }
 
+                let mut sync_hz: Option<(FgConfig, f64)> = None;
                 {
                     let mut fg = state.fg.lock().unwrap_or_else(|e| e.into_inner());
                     fg.raw_win_frames += 1;
                     let now_us = start_instant.elapsed().as_micros() as u64;
-                    if fg.dedup {
-                        fg.cadence.classify(&yuyv, now_us);
+                    let skip_dup = if fg.dedup || fg.cfg.mode == EVERLIVE_FG_30_TO_60 {
+                        let cls = fg.cadence.classify(&yuyv, now_us);
+                        fg.cfg.mode != EVERLIVE_FG_OFF && cls == EVERLIVE_FG_DUPLICATE
+                    } else {
+                        false
+                    };
+                    should_present = !skip_dup;
+                    if should_present {
+                        fg.present_win_frames += 1;
                     }
                     let elapsed = fg.raw_win_start.elapsed().as_secs_f64();
                     if elapsed >= 0.5 {
-                        let fps = fg.raw_win_frames as f64 / elapsed;
-                        fg.raw_fps = fps;
-                        fg.present_fps = fps;
+                        let raw_fps = fg.raw_win_frames as f64 / elapsed;
+                        let p_elapsed = fg.present_win_start.elapsed().as_secs_f64().max(0.001);
+                        fg.raw_fps = raw_fps;
+                        fg.present_fps = fg.present_win_frames as f64 / p_elapsed;
                         fg.raw_win_frames = 0;
                         fg.raw_win_start = Instant::now();
+                        fg.present_win_frames = 0;
+                        fg.present_win_start = Instant::now();
+                        if fg.cfg.mode != EVERLIVE_FG_OFF {
+                            let src_hz = if fg.dedup || fg.cfg.mode == EVERLIVE_FG_30_TO_60 {
+                                fg.cadence.unique_fps().max(raw_fps * 0.5)
+                            } else {
+                                raw_fps
+                            };
+                            sync_hz = Some((fg.cfg, src_hz));
+                        }
                     }
                 }
+                if let Some((fg_cfg, src_hz)) = sync_hz {
+                    update_native_source_hz(src_hz);
+                    update_pacer_hz(target_output_hz(&fg_cfg, src_hz));
+                }
 
-                state.frames.fetch_add(1, Ordering::Relaxed);
                 fps_win_frames += 1;
                 let elapsed = fps_win_start.elapsed().as_secs_f64();
                 if elapsed >= 0.5 {
@@ -1838,13 +2020,19 @@ pub fn run() -> i32 {
         };
 
         if let Some(ref mut pres) = presenter {
-            pres.present_frame(
-                &state,
-                if got_frame { Some(&yuyv) } else { None },
-                cap.width,
-                cap.height,
-            );
-            if got_frame {
+            if !got_frame || should_present {
+                pres.present_frame(
+                    &state,
+                    if got_frame && should_present {
+                        Some(&yuyv)
+                    } else {
+                        None
+                    },
+                    cap.width,
+                    cap.height,
+                );
+            }
+            if got_frame && should_present {
                 state
                     .latency_us
                     .store(frame_t0.elapsed().as_micros() as u64, Ordering::Relaxed);
@@ -1862,6 +2050,43 @@ pub fn run() -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hdr_auto_mode_follows_hdr_detected_and_fg_rebuild_triggers() {
+        let cfg = DisplayConfig::default();
+        let st = DisplayState::from_config(&cfg);
+        // mode 0 = auto: follows hdr_detected.
+        st.hdr_mode.store(0, Ordering::Relaxed);
+        st.hdr_detected.store(false, Ordering::Relaxed);
+        assert!(!st.effective_hdr_active());
+        st.hdr_detected.store(true, Ordering::Relaxed);
+        assert!(st.effective_hdr_active());
+        // mode 1 = on, mode 2 = off.
+        st.hdr_mode.store(2, Ordering::Relaxed);
+        assert!(!st.effective_hdr_active());
+        st.hdr_mode.store(1, Ordering::Relaxed);
+        st.hdr_detected.store(false, Ordering::Relaxed);
+        assert!(st.effective_hdr_active());
+
+        // fg.set off -> 2x sets fg_rebuild_dirty.
+        assert!(!st.fg_rebuild_dirty.load(Ordering::Relaxed));
+        let res = handle_ipc_method(
+            &st,
+            "fg.set",
+            r#"{"method":"fg.set","params":{"mode":"2x"}}"#,
+        )
+        .unwrap();
+        assert!(res.contains("\"mode\":\"60to120\""));
+        assert!(st.fg_rebuild_dirty.swap(false, Ordering::Relaxed));
+        let res_off = handle_ipc_method(
+            &st,
+            "fg.set",
+            r#"{"method":"fg.set","params":{"mode":"off"}}"#,
+        )
+        .unwrap();
+        assert!(res_off.contains("\"mode\":\"off\""));
+        assert!(st.fg_rebuild_dirty.load(Ordering::Relaxed));
+    }
 
     #[test]
     fn compute_dest_rect_covers_aspect_scale_and_anamorphic() {

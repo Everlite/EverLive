@@ -6,6 +6,7 @@ set -euo pipefail
 STAGE_DIR="${1:?usage: build-appimage.sh <stage_dir> <out_dir> [version]}"
 OUT_DIR="${2:?usage: build-appimage.sh <stage_dir> <out_dir> [version]}"
 VERSION="${3:-$(tr -d '[:space:]' < VERSION)}"
+REQUIRE_FRAMEGEN="${REQUIRE_FRAMEGEN:-0}"
 
 APPDIR="${OUT_DIR}/AppDir"
 rm -rf "${APPDIR}"
@@ -14,8 +15,17 @@ mkdir -p "${APPDIR}/usr/bin" "${APPDIR}/usr/lib" "${APPDIR}/usr/share/applicatio
 # Copy staged binaries, V4L2 shims, and FrameGen layers.
 cp -a "${STAGE_DIR}/usr/bin/." "${APPDIR}/usr/bin/"
 cp -a "${STAGE_DIR}/usr/lib/everlive/." "${APPDIR}/usr/bin/"
-cp -a "${STAGE_DIR}/usr/lib/libeverlive-fg-native.so" "${APPDIR}/usr/lib/"
-cp -a "${STAGE_DIR}/usr/lib/libeverlive-vk-pacer.so" "${APPDIR}/usr/lib/"
+for fg_lib in libeverlive-fg-native.so libeverlive-vk-pacer.so; do
+    fg_src="${STAGE_DIR}/usr/lib/${fg_lib}"
+    if [ -f "${fg_src}" ]; then
+        cp -a "${fg_src}" "${APPDIR}/usr/lib/"
+    elif [ "${REQUIRE_FRAMEGEN}" = "1" ]; then
+        echo "ERROR: required FrameGen library missing from stage: ${fg_src}" >&2
+        exit 1
+    else
+        echo "WARN: optional FrameGen library not found in stage: ${fg_src}" >&2
+    fi
+done
 
 # Desktop entry and icon for AppImage integration.
 cp -a "${STAGE_DIR}/usr/share/applications/everlive.desktop" "${APPDIR}/everlive.desktop"
@@ -24,14 +34,15 @@ cp -a "${STAGE_DIR}/usr/share/icons/hicolor/256x256/apps/everlive.png" "${APPDIR
 cp -a "${STAGE_DIR}/usr/share/icons/hicolor/256x256/apps/everlive.png" "${APPDIR}/usr/share/icons/hicolor/256x256/apps/everlive.png"
 ln -sf "everlive.png" "${APPDIR}/.DirIcon"
 
-# Bundle portable multimedia libraries while excluding host-coupled libs
-# (libc, libm, libpthread, libdl, libX11, libXext, libGL, libEGL, libvulkan,
-# libpipewire, libdrm, libwayland-*).
+# Bundle portable multimedia libraries while excluding core host-provided libs
+# (libc, libm, libdl, libpthread, librt, libgcc_s, libstdc++, libGL*, libEGL*,
+# libvulkan*, libX11*, libXext*, libxcb*, libwayland-*, libasound*, libpulse*,
+# libpipewire*, libdrm*, libgbm*).
 is_excluded_lib() {
     case "$1" in
-        libc.so*|libm.so*|libpthread.so*|libdl.so*|librt.so*|ld-linux*|libgcc_s.so*|libstdc++.so*|\
-        libX11*|libXext*|libxcb*|libGL*|libEGL*|libvulkan*|libpipewire*|\
-        libdrm*|libwayland-*|libasound*)
+        libc.so*|libm.so*|libdl.so*|libpthread.so*|librt.so*|ld-linux*|libgcc_s.so*|libstdc++.so*|\
+        libGL*|libEGL*|libvulkan*|libX11*|libXext*|libxcb*|libwayland-*|libasound*|libpulse*|\
+        libpipewire*|libdrm*|libgbm*)
             return 0
             ;;
         *)
@@ -40,7 +51,7 @@ is_excluded_lib() {
     esac
 }
 
-bundle_ldd_libs() {
+bundle_direct_libs() {
     local bin="$1"
     local line libname libpath
     while IFS= read -r line; do
@@ -53,18 +64,54 @@ bundle_ldd_libs() {
             continue
         fi
         case "${libname}" in
-            libSDL2-2.0.so*|libSDL2_ttf-2.0.so*|libusb-1.0.so*)
-                cp -L -n "${libpath}" "${APPDIR}/usr/lib/${libname}" || true
+            libSDL2-2.0.so*|libSDL2_ttf-2.0.so*|libusb-1.0.so*|\
+            libavcodec.so*|libavutil.so*|libswresample.so*)
+                if [ ! -e "${APPDIR}/usr/lib/${libname}" ]; then
+                    cp -L "${libpath}" "${APPDIR}/usr/lib/${libname}"
+                fi
                 ;;
         esac
     done < <(ldd "${bin}" 2>/dev/null || true)
 }
 
-for b in "${APPDIR}/usr/bin/everlive-hub" "${APPDIR}/usr/bin/everlive-display" "${APPDIR}/usr/bin/gc573_user_streamer"; do
+bundle_transitive_libs() {
+    local changed=1
+    local lib line libname libpath
+    while [ "${changed}" -eq 1 ]; do
+        changed=0
+        for lib in "${APPDIR}/usr/lib/"*.so*; do
+            [ -f "${lib}" ] || continue
+            while IFS= read -r line; do
+                libname="${line%% => *}"
+                libname="${libname#"${libname%%[![:space:]]*}"}"
+                libpath="${line#* => }"
+                libpath="${libpath%% (*}"
+                [ -n "${libpath}" ] && [ -f "${libpath}" ] || continue
+                if is_excluded_lib "${libname}"; then
+                    continue
+                fi
+                if [ ! -e "${APPDIR}/usr/lib/${libname}" ]; then
+                    cp -L "${libpath}" "${APPDIR}/usr/lib/${libname}"
+                    changed=1
+                fi
+            done < <(ldd "${lib}" 2>/dev/null || true)
+        done
+    done
+}
+
+for b in \
+    "${APPDIR}/usr/bin/everlive-hub" \
+    "${APPDIR}/usr/bin/everlive-display" \
+    "${APPDIR}/usr/bin/everlive-uvc" \
+    "${APPDIR}/usr/bin/gc573_user_streamer" \
+    "${APPDIR}/usr/bin/opengc570d-userd" \
+    "${APPDIR}/usr/bin/hws_user_streamer" \
+    "${APPDIR}/usr/bin/everlive_camd"; do
     if [ -x "${b}" ]; then
-        bundle_ldd_libs "${b}"
+        bundle_direct_libs "${b}"
     fi
 done
+bundle_transitive_libs
 
 cat > "${APPDIR}/AppRun" <<'EOF'
 #!/usr/bin/env bash

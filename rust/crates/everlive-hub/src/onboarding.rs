@@ -914,6 +914,25 @@ pub fn stage_appimage_setup_dir(
                 .map_err(|e| format!("chmod {}: {}", dst.display(), e))?;
         }
     }
+
+    for lib_name in ["libeverlive-fg-native.so", "libeverlive-vk-pacer.so"] {
+        let direct = src_dir.join(lib_name);
+        let sibling_lib = src_dir
+            .parent()
+            .map(|p| p.join("lib").join(lib_name))
+            .filter(|p| p.is_file());
+        if let Some(lib_src) = if direct.is_file() {
+            Some(direct)
+        } else {
+            sibling_lib
+        } {
+            let dst = stage_dir.join(lib_name);
+            std::fs::copy(&lib_src, &dst)
+                .map_err(|e| format!("copy {} -> {}: {}", lib_src.display(), dst.display(), e))?;
+            std::fs::set_permissions(&dst, std::fs::Permissions::from_mode(0o644))
+                .map_err(|e| format!("chmod {}: {}", dst.display(), e))?;
+        }
+    }
     Ok(stage_dir)
 }
 

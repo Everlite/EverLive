@@ -36,6 +36,9 @@ overrides:
       - libXext
       - libusb1
       - pipewire-libs
+      - "(libavcodec-free or ffmpeg-libs)"
+      - "(libavutil-free or ffmpeg-libs)"
+      - "(libswresample-free or ffmpeg-libs)"
       - libcap
       - polkit
 

@@ -79,6 +79,7 @@ pub const V4L2_COLORSPACE_BT2020: u32 = 10;
 pub const V4L2_YCBCR_ENC_709: u32 = 2;
 pub const V4L2_QUANTIZATION_LIM_RANGE: u32 = 2;
 pub const V4L2_XFER_FUNC_709: u32 = 1;
+pub const V4L2_XFER_FUNC_SMPTE2084: u32 = 7;
 
 // ---------------------------------------------------------------------------
 // Structs (layouts verified against <linux/videodev2.h>, x86_64)

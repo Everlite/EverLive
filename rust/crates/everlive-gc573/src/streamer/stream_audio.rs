@@ -78,10 +78,6 @@ const AUDIO_GAIN_RAMP_MS: u64 = 20;
 const AUDIO_GAIN_MAX: f32 = 1.5;
 const AUDIO_GAIN_SCRATCH: usize = 65536;
 
-const SWR_FLAG_RESAMPLE: i64 = 1;
-const AV_SAMPLE_FMT_S16: c_int = 1;
-const AV_SAMPLE_FMT_S32: c_int = 2;
-
 // ---------------------------------------------------------------------------
 // Channel mode (C: enum audio_channel_mode + static g_audio_channel_mode,
 // static uint32_t g_audio_layout_seq)
@@ -535,7 +531,7 @@ pub fn audio_parse_iec61937_preamble(p: &[u8]) -> Option<u8> {
 // ---------------------------------------------------------------------------
 
 pub struct AudioPlayback {
-    pub drift_swr: *mut ff::SwrContext,
+    pub drift_swr: *mut ff::EverliveFfDriftSwr,
     pub drift_buf: Vec<u8>,
     pub drift_queue_ms: f64,
     pub drift_valid: bool,
@@ -572,10 +568,10 @@ impl AudioPlayback {
 
 /// C: `audio_close_device`.
 fn audio_close_device(playback: &mut AudioPlayback) {
-    // SAFETY: swr_free accepts a pointer to a null context (no-op) and
-    // sets it to null; drift_swr is either null or a live swr context
+    // SAFETY: everlive_ff_drift_swr_free accepts a pointer to a null context
+    // (no-op) and sets it to null; drift_swr is either null or a live context
     // owned by this struct.
-    unsafe { ff::swr_free(&mut playback.drift_swr) };
+    unsafe { ff::everlive_ff_drift_swr_free(&mut playback.drift_swr) };
     playback.drift_buf = Vec::new();
     playback.drift_valid = false;
     playback.drift_failed = false;
@@ -758,7 +754,7 @@ unsafe fn parts_to_slice<'a>(ptr: *const u8, len: usize) -> &'a [u8] {
 fn audio_drift_failed(playback: &mut AudioPlayback) {
     pr_warn!("SDL audio: adaptive resampler failed; using original PCM");
     // SAFETY: drift_swr is null or a live context owned by playback.
-    unsafe { ff::swr_free(&mut playback.drift_swr) };
+    unsafe { ff::everlive_ff_drift_swr_free(&mut playback.drift_swr) };
     playback.drift_failed = true;
 }
 
@@ -786,43 +782,12 @@ fn audio_drift_adjust(
     }
 
     if playback.drift_swr.is_null() {
-        let fmt = if playback.bits > 16 {
-            AV_SAMPLE_FMT_S32
-        } else {
-            AV_SAMPLE_FMT_S16
+        let is_s32 = i32::from(playback.bits > 16);
+        // SAFETY: channels > 0 and rate > 0 whenever a device is open.
+        playback.drift_swr = unsafe {
+            ff::everlive_ff_drift_swr_create(playback.channels as c_int, playback.rate, is_s32)
         };
-        let mut layout = ff::AVChannelLayout::zeroed();
-        // SAFETY: layout is a valid out-struct; channels > 0 whenever a
-        // device is open.
-        unsafe { ff::av_channel_layout_default(&mut layout, playback.channels as c_int) };
-        // SAFETY: all pointers valid; log_ctx null as in C.
-        let ret = unsafe {
-            ff::swr_alloc_set_opts2(
-                &mut playback.drift_swr,
-                &layout,
-                fmt,
-                playback.rate,
-                &layout,
-                fmt,
-                playback.rate,
-                0,
-                std::ptr::null_mut(),
-            )
-        };
-        // SAFETY: layout was initialized by av_channel_layout_default.
-        unsafe { ff::av_channel_layout_uninit(&mut layout) };
-        if ret < 0
-            || playback.drift_swr.is_null()
-            || unsafe {
-                ff::av_opt_set_int(
-                    playback.drift_swr as *mut c_void,
-                    b"flags\0".as_ptr() as *const libc::c_char,
-                    SWR_FLAG_RESAMPLE,
-                    0,
-                )
-            } < 0
-            || unsafe { ff::swr_init(playback.drift_swr) } < 0
-        {
+        if playback.drift_swr.is_null() {
             audio_drift_failed(playback);
             return (data, bytes);
         }
@@ -847,11 +812,14 @@ fn audio_drift_adjust(
     // C: delta = (int)lrint(correction * p->rate);
     let delta = unsafe { lrint(correction * playback.rate as f64) } as c_int;
     // SAFETY: drift_swr is a live, initialized context here.
-    if unsafe { ff::swr_set_compensation(playback.drift_swr, delta, playback.rate) } < 0 {
+    if unsafe {
+        ff::everlive_ff_drift_swr_set_compensation(playback.drift_swr, delta, playback.rate)
+    } < 0
+    {
         audio_drift_failed(playback);
         return (data, bytes);
     }
-    let capacity = unsafe { ff::swr_get_out_samples(playback.drift_swr, frames) };
+    let capacity = unsafe { ff::everlive_ff_drift_swr_get_out_samples(playback.drift_swr, frames) };
     if capacity <= 0 || capacity as u64 > u32::MAX as u64 / bpf as u64 {
         audio_drift_failed(playback);
         return (data, bytes);
@@ -863,17 +831,14 @@ fn audio_drift_adjust(
         playback.drift_buf.resize(needed, 0);
     }
 
-    let mut out_arr: [*mut u8; 1] = [playback.drift_buf.as_mut_ptr()];
-    let in_arr: [*const u8; 1] = [data];
-    // SAFETY: out_arr points into drift_buf (>= needed bytes), in_arr
-    // into the caller's buffer (>= frames*bpf bytes); both valid for
-    // the duration of the call. The input buffer is only read.
+    // SAFETY: drift_buf holds >= needed bytes, data holds >= frames*bpf bytes;
+    // both valid for the duration of the call. The input buffer is only read.
     let produced = unsafe {
-        ff::swr_convert(
+        ff::everlive_ff_drift_swr_convert(
             playback.drift_swr,
-            out_arr.as_mut_ptr(),
+            playback.drift_buf.as_mut_ptr(),
             capacity,
-            in_arr.as_ptr(),
+            data,
             frames,
         )
     };

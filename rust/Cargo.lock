@@ -697,9 +697,11 @@ dependencies = [
 name = "everlive-gc573"
 version = "2.2.1"
 dependencies = [
+ "cc",
  "everlive-core",
  "everlive-osd",
  "libc",
+ "pkg-config",
 ]
 
 [[package]]

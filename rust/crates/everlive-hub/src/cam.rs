@@ -19,7 +19,10 @@ const V4L2_CTRL_FLAG_READ_ONLY: u32 = 0x0004;
 const V4L2_CID_BRIGHTNESS: u32 = 0x0098_0900;
 const V4L2_CID_CONTRAST: u32 = 0x0098_0901;
 const V4L2_CID_SATURATION: u32 = 0x0098_0902;
+const V4L2_CID_HUE: u32 = 0x0098_0903;
 const V4L2_CID_AUTO_WHITE_BALANCE: u32 = 0x0098_090C;
+const V4L2_CID_GAIN: u32 = 0x0098_0913;
+const V4L2_CID_WHITE_BALANCE_TEMPERATURE: u32 = 0x0098_091A;
 const V4L2_CID_EXPOSURE_AUTO: u32 = 0x009A_0901;
 const V4L2_CID_EXPOSURE_ABSOLUTE: u32 = 0x009A_0902;
 
@@ -151,7 +154,10 @@ pub fn query_controls(dev_path: &str) -> Vec<CamControl> {
         (V4L2_CID_BRIGHTNESS, "Brightness"),
         (V4L2_CID_CONTRAST, "Contrast"),
         (V4L2_CID_SATURATION, "Saturation"),
+        (V4L2_CID_HUE, "Hue"),
+        (V4L2_CID_GAIN, "Gain"),
         (V4L2_CID_AUTO_WHITE_BALANCE, "Auto White Balance"),
+        (V4L2_CID_WHITE_BALANCE_TEMPERATURE, "White Balance Temp"),
         (V4L2_CID_EXPOSURE_AUTO, "Auto Exposure"),
         (V4L2_CID_EXPOSURE_ABSOLUTE, "Exposure"),
     ];
@@ -199,6 +205,17 @@ pub fn query_controls(dev_path: &str) -> Vec<CamControl> {
         });
     }
     out
+}
+
+pub fn reset_controls_to_defaults(dev_path: &str, controls: &mut [CamControl]) -> usize {
+    let mut reset_ok = 0usize;
+    for ctrl in controls.iter_mut() {
+        ctrl.value = ctrl.default_value;
+        if !dev_path.is_empty() && set_control(dev_path, ctrl.id, ctrl.default_value).is_ok() {
+            reset_ok += 1;
+        }
+    }
+    reset_ok
 }
 
 pub fn set_control(dev_path: &str, id: u32, value: i32) -> Result<(), String> {
@@ -321,5 +338,20 @@ mod tests {
                 "/everlive_cam_v4l2_shm"
             ]
         );
+    }
+
+    #[test]
+    fn reset_controls_updates_slider_values_to_defaults() {
+        let mut ctrls = vec![CamControl {
+            id: V4L2_CID_BRIGHTNESS,
+            name: "Brightness".into(),
+            min: 0,
+            max: 255,
+            step: 1,
+            default_value: 128,
+            value: 200,
+        }];
+        let _ = reset_controls_to_defaults("", &mut ctrls);
+        assert_eq!(ctrls[0].value, 128);
     }
 }

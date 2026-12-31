@@ -154,6 +154,8 @@ pub struct HubApp {
     cam_bridge: Option<crate::cam::CamBridge>,
     // GC553G2 USB/AT control state (off-thread).
     gc553g2_status: Option<everlive_uvc::gc553g2::Gc553g2Status>,
+    gc553g2_hdcp: bool,
+    gc553g2_hdr_to_sdr: bool,
     gc553g2_rx:
         Option<std::sync::mpsc::Receiver<Result<String, everlive_uvc::gc553g2::Gc553g2Status>>>,
     // Multi-card / Multiview mode (--all / --multi).
@@ -317,6 +319,8 @@ impl HubApp {
             pip_controls: Vec::new(),
             cam_bridge: None,
             gc553g2_status: None,
+            gc553g2_hdcp: false,
+            gc553g2_hdr_to_sdr: false,
             gc553g2_rx: None,
             multiview: args.multi,
             multi_mgr: None,
@@ -1601,6 +1605,7 @@ impl HubApp {
                 let found = exe_dir_lib
                     || std::path::Path::new("/usr/local/lib/libeverlive-fg-native.so").is_file()
                     || std::path::Path::new("/usr/lib/libeverlive-fg-native.so").is_file()
+                    || std::path::Path::new("native/framegen/libeverlive-fg-native.so").is_file()
                     || std::path::Path::new("tools/opengc573-userd/libeverlive-fg-native.so")
                         .is_file();
                 if found {
@@ -3962,7 +3967,15 @@ impl HubApp {
                     self.gc553g2_rx = None;
                     match res {
                         Ok(msg) => self.status_message = msg,
-                        Err(st) => self.gc553g2_status = Some(st),
+                        Err(st) => {
+                            if let Some(h) = st.hdcp_detection {
+                                self.gc553g2_hdcp = h;
+                            }
+                            if let Some(hdr) = st.hdr_to_sdr {
+                                self.gc553g2_hdr_to_sdr = hdr;
+                            }
+                            self.gc553g2_status = Some(st);
+                        }
                     }
                 }
             }
@@ -4069,6 +4082,50 @@ impl HubApp {
                             });
                         }
                     });
+                    let mut hdcp = self.gc553g2_hdcp;
+                    if widgets::toggle_row(
+                        ui,
+                        "HDCP Detection",
+                        "Enable or bypass HDCP handshake on the GC553G2 HDMI input",
+                        &mut hdcp,
+                        true,
+                    ) {
+                        self.gc553g2_hdcp = hdcp;
+                        let (tx, rx) = std::sync::mpsc::channel();
+                        self.gc553g2_rx = Some(rx);
+                        std::thread::spawn(move || {
+                            let msg = match everlive_uvc::gc553g2::set_hdcp_detection(hdcp) {
+                                Ok(()) => format!(
+                                    "GC553G2 HDCP detection {}",
+                                    if hdcp { "enabled" } else { "disabled" }
+                                ),
+                                Err(e) => format!("GC553G2 HDCP error: {e}"),
+                            };
+                            let _ = tx.send(Ok(msg));
+                        });
+                    }
+                    let mut hdr_to_sdr = self.gc553g2_hdr_to_sdr;
+                    if widgets::toggle_row(
+                        ui,
+                        "HW HDR-to-SDR",
+                        "Hardware tone-mapping on GC553G2 before USB transfer",
+                        &mut hdr_to_sdr,
+                        true,
+                    ) {
+                        self.gc553g2_hdr_to_sdr = hdr_to_sdr;
+                        let (tx, rx) = std::sync::mpsc::channel();
+                        self.gc553g2_rx = Some(rx);
+                        std::thread::spawn(move || {
+                            let msg = match everlive_uvc::gc553g2::set_hdr_to_sdr(hdr_to_sdr) {
+                                Ok(()) => format!(
+                                    "GC553G2 HW HDR-to-SDR {}",
+                                    if hdr_to_sdr { "enabled" } else { "disabled" }
+                                ),
+                                Err(e) => format!("GC553G2 HDR-to-SDR error: {e}"),
+                            };
+                            let _ = tx.send(Ok(msg));
+                        });
+                    }
                 },
             );
             if query_clicked {
@@ -4540,6 +4597,21 @@ impl HubApp {
                                                 crate::cam::set_control(&dev_path, ctrl.id, val);
                                         }
                                     });
+                                }
+                                if widgets::styled_button(
+                                    ui,
+                                    "Reset Defaults",
+                                    ButtonRole::Ghost,
+                                    24.0,
+                                )
+                                .clicked()
+                                {
+                                    let n = crate::cam::reset_controls_to_defaults(
+                                        &dev_path,
+                                        &mut self.pip_controls,
+                                    );
+                                    self.status_message =
+                                        format!("Reset {n} camera control(s) to defaults");
                                 }
                             });
                     }
