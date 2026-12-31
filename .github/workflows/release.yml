@@ -49,9 +49,13 @@ jobs:
             -o "$tmp_dir/ncnn.zip"
           mkdir -p "$tmp_dir/src"
           unzip -q "$tmp_dir/ncnn.zip" -d "$tmp_dir/src"
-          NCNN_CMAKE="$(find "$tmp_dir/src" -maxdepth 2 -name CMakeLists.txt -print -quit)"
-          test -n "$NCNN_CMAKE"
-          NCNN_SRC="$(dirname "$NCNN_CMAKE")"
+          if [ -f "$tmp_dir/src/CMakeLists.txt" ]; then
+            NCNN_SRC="$tmp_dir/src"
+          else
+            NCNN_CMAKE="$(find "$tmp_dir/src" -mindepth 2 -maxdepth 2 -name CMakeLists.txt -print -quit)"
+            test -n "$NCNN_CMAKE"
+            NCNN_SRC="$(dirname "$NCNN_CMAKE")"
+          fi
           test -f "$NCNN_SRC/CMakeLists.txt"
           cmake -S "$NCNN_SRC" -B "$tmp_dir/build" -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
