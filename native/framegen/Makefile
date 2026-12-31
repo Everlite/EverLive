@@ -20,17 +20,15 @@ NCNN_CXXFLAGS := -DHAVE_NCNN=1 -I/usr/include/ncnn
 NCNN_PKG_LIBS := $(shell \
 	if [ ! -f /usr/lib/libncnn.so ] && [ ! -f /usr/lib/x86_64-linux-gnu/libncnn.so ] && \
 	   { [ -f /usr/lib/libncnn.a ] || [ -f /usr/lib/x86_64-linux-gnu/libncnn.a ]; }; then \
-		if pkg-config --exists ncnn 2>/dev/null; then \
-			pkg-config --libs --static ncnn 2>/dev/null; \
-		else \
-			libs=""; \
-			for d in /usr/lib /usr/lib/x86_64-linux-gnu; do \
-				for a in libncnn.a libglslang.a libSPIRV.a libMachineIndependent.a libOSDependent.a libGenericCodeGen.a libOGLCompiler.a libSPIRV-Tools.a libSPIRV-Tools-opt.a; do \
-					[ -f "$$d/$$a" ] && libs="$$libs $$d/$$a"; \
-				done; \
-			done; \
-			echo "-Wl,--start-group $$libs -Wl,--end-group -lvulkan"; \
-		fi; \
+		libs=""; \
+		for a in libncnn.a libglslang.a libglslang-default-resource-limits.a libSPIRV.a libMachineIndependent.a libOSDependent.a libGenericCodeGen.a libOGLCompiler.a libSPIRV-Tools.a libSPIRV-Tools-opt.a libHLSL.a; do \
+			if [ -f "/usr/lib/$$a" ]; then \
+				libs="$$libs /usr/lib/$$a"; \
+			elif [ -f "/usr/lib/x86_64-linux-gnu/$$a" ]; then \
+				libs="$$libs /usr/lib/x86_64-linux-gnu/$$a"; \
+			fi; \
+		done; \
+		echo "-Wl,--start-group $$libs -Wl,--end-group -lvulkan -ldl"; \
 	else \
 		pkg-config --libs ncnn 2>/dev/null || echo "-lncnn"; \
 	fi)
