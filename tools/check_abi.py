@@ -188,15 +188,15 @@ def main() -> int:
             # Rust V4L2 shims wrap libc with dlsym and don't export glibc *_chk/__xstat aliases;
             # verify every required V4L2/POSIX hook is present and no unexpected symbols leak.
             actual = set(_exported_symbols(shim))
-            required = {
-                s for s in shim_expected if not s.startswith("__")
-            }
+            required = {s for s in shim_expected if not s.startswith("__")}
             missing = sorted(required - actual)
             extra = sorted(actual - shim_expected)
             if missing:
                 errors.append(f"{shim.name} ({shim}): missing ABI symbols: {', '.join(missing)}")
             if extra:
-                errors.append(f"{shim.name} ({shim}): unexpected exported symbols: {', '.join(extra)}")
+                errors.append(
+                    f"{shim.name} ({shim}): unexpected exported symbols: {', '.join(extra)}"
+                )
         errors.extend(_diff_syms("libeverlive-vk-pacer", vk_pacer, VK_PACER_SYMS))
         for elf in [*shims, vk_pacer, fg_native, *bins]:
             errors.extend(_check_elf_hardening(elf))
