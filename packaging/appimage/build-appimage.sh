@@ -30,7 +30,7 @@ ln -sf "everlive.png" "${APPDIR}/.DirIcon"
 is_excluded_lib() {
     case "$1" in
         libc.so*|libm.so*|libpthread.so*|libdl.so*|librt.so*|ld-linux*|libgcc_s.so*|libstdc++.so*|\
-        libX11*|libXext*|libxcb*|libGL*|libEGL*|libGLX*|libGLdispatch*|libvulkan*|libpipewire*|\
+        libX11*|libXext*|libxcb*|libGL*|libEGL*|libvulkan*|libpipewire*|\
         libdrm*|libwayland-*|libasound*)
             return 0
             ;;

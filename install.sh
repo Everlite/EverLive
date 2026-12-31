@@ -36,7 +36,6 @@ WANT_HWS=0
 
 APP_LIBDIR="${PREFIX}/lib/everlive"
 APP_BINDIR="${PREFIX}/bin"
-APP_VIEWER_DIR="${APP_LIBDIR}/tools/everlive"
 LIBEXECDIR="${PREFIX}/libexec"
 
 if [ -t 1 ] && [ -z "${NO_COLOR:-}" ]; then
@@ -972,9 +971,6 @@ detect_and_install_deps() {
 # ------------------------------------------------------------------------------
 run_dry_run() {
     local -a make_targets=(print-install-files)
-    if [ "${WANT_HWS}" -eq 1 ]; then
-        make_targets+=(print-install-hws-files)
-    fi
 
     local raw_paths
     raw_paths="$(make --no-print-directory -s -C "${SCRIPT_DIR}" "${make_targets[@]}" PREFIX="${PREFIX}")"

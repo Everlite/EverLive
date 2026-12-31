@@ -53,177 +53,124 @@ fn validate_private_dir(path: &Path) -> i32 {
     0
 }
 
-/// Runtime directory, without touching the socket:
-///   $XDG_RUNTIME_DIR   (must be a private 0700 directory)
-///   /run/user/<euid>   (if it exists and is private)
-///   /tmp/everlive-<euid> (validated if it exists)
-pub fn ipc_runtime_dir(buf: &mut [u8]) -> i32 {
+fn ipc_resolve_dir(subdir: Option<&str>, buf: &mut [u8]) -> i32 {
     if buf.is_empty() {
         return -libc::EINVAL;
+    }
+    if let Some(sub) = subdir {
+        if sub.is_empty() || sub.contains('/') || sub == "." || sub == ".." {
+            return -libc::EINVAL;
+        }
     }
 
     // 1. $XDG_RUNTIME_DIR
     if let Ok(xdg) = std::env::var("XDG_RUNTIME_DIR") {
         if !xdg.is_empty() {
-            let path = Path::new(&xdg);
-            let ret = validate_private_dir(path);
+            let ret = validate_private_dir(Path::new(&xdg));
             if ret != 0 {
                 return ret;
             }
-            return copy_str(&xdg, buf);
+            let Some(sub) = subdir else {
+                return copy_str(&xdg, buf);
+            };
+            let candidate = format!("{}/{}", xdg, sub);
+            let sret = validate_private_dir(Path::new(&candidate));
+            if sret < 0 && sret != -libc::ENOENT {
+                return sret;
+            }
+            return copy_str(&candidate, buf);
         }
     }
 
     // 2. /run/user/<euid>
     let run_user = format!("/run/user/{}", geteuid());
-    if Path::new(&run_user).exists() {
-        let ret = validate_private_dir(Path::new(&run_user));
-        if ret != 0 {
-            return ret;
+    let ret = validate_private_dir(Path::new(&run_user));
+    if ret == 0 {
+        let Some(sub) = subdir else {
+            return copy_str(&run_user, buf);
+        };
+        let candidate = format!("{}/{}", run_user, sub);
+        let sret = validate_private_dir(Path::new(&candidate));
+        if sret < 0 && sret != -libc::ENOENT {
+            return sret;
         }
-        return copy_str(&run_user, buf);
+        return copy_str(&candidate, buf);
+    }
+    if ret != -libc::ENOENT {
+        return ret;
     }
 
-    // 3. /tmp/everlive-<euid>
-    let tmp_dir = format!("/tmp/everlive-{}", geteuid());
-    if Path::new(&tmp_dir).exists() {
-        let ret = validate_private_dir(Path::new(&tmp_dir));
-        if ret != 0 {
-            return ret;
-        }
-        return copy_str(&tmp_dir, buf);
+    // 3. /tmp/everlive-<euid> (or /tmp/<subdir>-<euid>) fallback.
+    let candidate = match subdir {
+        Some(sub) => format!("/tmp/{}-{}", sub, geteuid()),
+        None => format!("/tmp/everlive-{}", geteuid()),
+    };
+    let tret = validate_private_dir(Path::new(&candidate));
+    if tret < 0 && tret != -libc::ENOENT {
+        return tret;
     }
+    copy_str(&candidate, buf)
+}
 
-    -libc::ENOENT
+fn ensure_private_dir(path: &Path) -> i32 {
+    let ret = validate_private_dir(path);
+    if ret == 0 {
+        return 0;
+    }
+    if ret != -libc::ENOENT {
+        return ret;
+    }
+    let c_path = match CString::new(path.as_os_str().as_bytes()) {
+        Ok(c) => c,
+        Err(_) => return -libc::EINVAL,
+    };
+    // SAFETY: c_path is a valid NUL-terminated path; mkdir creates with mode 0700.
+    let mret = unsafe { libc::mkdir(c_path.as_ptr(), 0o700) };
+    if mret != 0 {
+        let err = std::io::Error::last_os_error()
+            .raw_os_error()
+            .unwrap_or(libc::EIO);
+        if err != libc::EEXIST {
+            return -err;
+        }
+    }
+    validate_private_dir(path)
+}
+
+/// Runtime directory, without touching the socket:
+///   $XDG_RUNTIME_DIR   (must be a private 0700 directory)
+///   /run/user/<euid>   (if it exists and is private)
+///   /tmp/everlive-<euid> (validated if it exists; allowed when missing)
+pub fn ipc_runtime_dir(buf: &mut [u8]) -> i32 {
+    ipc_resolve_dir(None, buf)
 }
 
 /// Same as runtime_dir(), but create the fallback directory when missing.
 pub fn ipc_prepare_runtime_dir(buf: &mut [u8]) -> i32 {
-    if buf.is_empty() {
-        return -libc::EINVAL;
-    }
-
-    // 1. $XDG_RUNTIME_DIR (must already exist and be private)
-    if let Ok(xdg) = std::env::var("XDG_RUNTIME_DIR") {
-        if !xdg.is_empty() {
-            let path = Path::new(&xdg);
-            if !path.exists() {
-                return -libc::ENOENT;
-            }
-            let ret = validate_private_dir(path);
-            if ret != 0 {
-                return ret;
-            }
-            return copy_str(&xdg, buf);
-        }
-    }
-
-    // 2. /run/user/<euid>
-    let run_user = format!("/run/user/{}", geteuid());
-    if Path::new(&run_user).exists() {
-        let ret = validate_private_dir(Path::new(&run_user));
-        if ret != 0 {
-            return ret;
-        }
-        return copy_str(&run_user, buf);
-    }
-
-    // 3. /tmp/everlive-<euid> — create if missing.
-    let tmp_dir = format!("/tmp/everlive-{}", geteuid());
-    let path = Path::new(&tmp_dir);
-    if !path.exists() {
-        // Create with umask 077 -> mode 0700.
-        let c_path = match CString::new(tmp_dir.as_bytes()) {
-            Ok(c) => c,
-            Err(_) => return -libc::EINVAL,
-        };
-        // SAFETY: c_path is valid; mkdir with mode 0700.
-        let ret = unsafe { libc::mkdir(c_path.as_ptr(), 0o700) };
-        if ret != 0 {
-            let err = std::io::Error::last_os_error()
-                .raw_os_error()
-                .unwrap_or(libc::EIO);
-            if err != libc::EEXIST {
-                return -err;
-            }
-        }
-    }
-    let ret = validate_private_dir(path);
+    let ret = ipc_runtime_dir(buf);
     if ret != 0 {
         return ret;
     }
-    copy_str(&tmp_dir, buf)
+    let dir = c_str_to_string(buf);
+    ensure_private_dir(Path::new(&dir))
 }
 
-/// Engine-specific subdirectory: <runtime_dir>/<name>
+/// Engine-specific subdirectory: `<runtime_dir>/<name>` (or `/tmp/<name>-<euid>`).
 pub fn ipc_runtime_subdir(name: &str, buf: &mut [u8]) -> i32 {
-    if name.is_empty() || buf.is_empty() {
+    if name.is_empty() {
         return -libc::EINVAL;
     }
-    let mut dir_buf = [0u8; IPC_PATH_MAX];
-    let ret = ipc_runtime_dir(&mut dir_buf);
-    if ret != 0 {
-        // Fall back to /tmp/<name>-<euid> when no runtime dir exists.
-        if ret == -libc::ENOENT {
-            let fallback = format!("/tmp/{}-{}", name, geteuid());
-            let path = Path::new(&fallback);
-            if path.exists() {
-                let vret = validate_private_dir(path);
-                if vret != 0 {
-                    return vret;
-                }
-                return copy_str(&fallback, buf);
-            }
-            return copy_str(&fallback, buf);
-        }
-        return ret;
-    }
-    let dir = c_str_to_string(&dir_buf);
-    let subdir = format!("{}/{}", dir, name);
-    let path = Path::new(&subdir);
-    if path.exists() {
-        let vret = validate_private_dir(path);
-        if vret != 0 {
-            return vret;
-        }
-    }
-    copy_str(&subdir, buf)
+    ipc_resolve_dir(Some(name), buf)
 }
 
 /// Create and validate an engine-specific subdirectory.
 pub fn ipc_prepare_runtime_subdir(name: &str, buf: &mut [u8]) -> i32 {
-    if name.is_empty() || buf.is_empty() {
-        return -libc::EINVAL;
-    }
-    let mut dir_buf = [0u8; IPC_PATH_MAX];
-    let ret = ipc_prepare_runtime_dir(&mut dir_buf);
+    let ret = ipc_runtime_subdir(name, buf);
     if ret != 0 {
         return ret;
     }
-    let dir = c_str_to_string(&dir_buf);
-    let subdir = format!("{}/{}", dir, name);
-    let path = Path::new(&subdir);
-    if !path.exists() {
-        let c_path = match CString::new(subdir.as_bytes()) {
-            Ok(c) => c,
-            Err(_) => return -libc::EINVAL,
-        };
-        // SAFETY: c_path is valid; mkdir with mode 0700.
-        let mret = unsafe { libc::mkdir(c_path.as_ptr(), 0o700) };
-        if mret != 0 {
-            let err = std::io::Error::last_os_error()
-                .raw_os_error()
-                .unwrap_or(libc::EIO);
-            if err != libc::EEXIST {
-                return -err;
-            }
-        }
-    }
-    let vret = validate_private_dir(path);
-    if vret != 0 {
-        return vret;
-    }
-    copy_str(&subdir, buf)
+    let subdir = c_str_to_string(buf);
+    ensure_private_dir(Path::new(&subdir))
 }
 
 /// Pure path resolution:

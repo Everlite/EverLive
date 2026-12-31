@@ -247,3 +247,25 @@ fn test_resolve_socket_path_override() {
     assert_eq!(buf_to_string(&path), "/env/socket.sock");
     std::env::remove_var("EVERLIVE_SOCKET");
 }
+
+#[test]
+fn test_runtime_dir_fallback_without_xdg() {
+    let _guard = ENV_LOCK.lock().unwrap();
+    let prev = std::env::var_os("XDG_RUNTIME_DIR");
+    std::env::remove_var("XDG_RUNTIME_DIR");
+
+    let mut path = [0u8; IPC_PATH_MAX];
+    let ret = ipc_runtime_dir(&mut path);
+    if let Some(val) = prev {
+        std::env::set_var("XDG_RUNTIME_DIR", val);
+    }
+
+    assert_eq!(ret, 0);
+    let resolved = buf_to_string(&path);
+    let euid = current_euid();
+    assert!(
+        resolved == format!("/run/user/{}", euid) || resolved == format!("/tmp/everlive-{}", euid),
+        "unexpected fallback runtime dir: {}",
+        resolved
+    );
+}

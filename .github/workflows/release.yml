@@ -55,6 +55,7 @@ jobs:
           VERSION="$(tr -d '[:space:]' < VERSION)"
           STAGE_DIR="$RUNNER_TEMP/stage"
           DIST_DIR="$RUNNER_TEMP/dist"
+          export VERSION STAGE_DIR
           rm -rf "$STAGE_DIR" "$DIST_DIR"
           mkdir -p "$DIST_DIR"
 
@@ -64,8 +65,8 @@ jobs:
           tar --zstd -cf "${DIST_DIR}/everlive-${VERSION}-linux-x86_64.tar.zst" -C "$STAGE_DIR" .
 
           # 2. .deb and .rpm via nfpm
-          STAGE_DIR="$STAGE_DIR" VERSION="$VERSION" nfpm package -f packaging/nfpm.yaml -p deb -t "${DIST_DIR}/everlive_${VERSION}_amd64.deb"
-          STAGE_DIR="$STAGE_DIR" VERSION="$VERSION" nfpm package -f packaging/nfpm.yaml -p rpm -t "${DIST_DIR}/everlive-${VERSION}-1.x86_64.rpm"
+          nfpm package -f packaging/nfpm.yaml -p deb -t "${DIST_DIR}/everlive_${VERSION}_amd64.deb"
+          nfpm package -f packaging/nfpm.yaml -p rpm -t "${DIST_DIR}/everlive-${VERSION}-1.x86_64.rpm"
 
           # 3. AppImage
           APPIMAGE_EXTRACT_AND_RUN=1 bash packaging/appimage/build-appimage.sh "$STAGE_DIR" "$DIST_DIR" "$VERSION"

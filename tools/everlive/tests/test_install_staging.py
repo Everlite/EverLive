@@ -132,11 +132,13 @@ class InstallStagingTests(unittest.TestCase):
             installed_nodes = (after_install[0] | after_install[1]) - (before[0] | before[1])
             self.assertEqual(manifest_paths, installed_nodes)
 
-            # Verify HWS remains opt-in, while GC553 and everlive.service are installed.
-            self.assertFalse((stage / "usr" / "bin" / "hws_user_streamer").exists())
-            self.assertFalse((stage / "usr" / "lib" / "libhwsuhd-v4l2.so").exists())
-            self.assertFalse(
-                (stage / "usr" / "lib" / "udev" / "rules.d" / "99-hwsuhd-vfio.rules").exists()
+            # Verify Rust-native suite (including HWS, GC553, and everlive.service,
+            # with zero Python runtime files).
+            self.assertTrue((stage / "usr" / "bin" / "everlive-hub").is_file())
+            self.assertTrue((stage / "usr" / "bin" / "hws_user_streamer").is_file())
+            self.assertTrue((stage / "usr" / "lib" / "everlive" / "libhwsuhd-v4l2.so").is_file())
+            self.assertTrue(
+                (stage / "usr" / "lib" / "udev" / "rules.d" / "99-hwsuhd-vfio.rules").is_file()
             )
             self.assertTrue(
                 (stage / "usr" / "lib" / "udev" / "rules.d" / "70-everlive-gc553.rules").is_file()
@@ -144,6 +146,7 @@ class InstallStagingTests(unittest.TestCase):
             self.assertTrue(
                 (stage / "usr" / "lib" / "systemd" / "user" / "everlive.service").is_file()
             )
+            self.assertEqual(list(stage.rglob("*.py")), [])
 
             _run(["make", "-C", str(REPO_ROOT), "uninstall", f"DESTDIR={stage}", "PREFIX=/usr"])
             after_uninstall = _snapshot_tree(stage)
@@ -218,7 +221,6 @@ class InstallStagingTests(unittest.TestCase):
                     "-C",
                     str(REPO_ROOT),
                     "install",
-                    "install-hws",
                     f"DESTDIR={s_make}",
                     "PREFIX=/usr",
                 ]
@@ -239,19 +241,38 @@ class InstallStagingTests(unittest.TestCase):
             snap_sh = _snapshot_tree(s_sh)
             self.assertEqual(snap_make[0] | snap_make[1], snap_sh[0] | snap_sh[1])
 
-            # Removing HWS leaves base rules and shared helpers intact.
+            # Removing legacy opt-in HWS leaves base rules and shared helpers intact.
+            s_legacy = td_path / "stage_legacy_both"
             _run(
-                ["make", "-C", str(REPO_ROOT), "uninstall-hws", f"DESTDIR={s_make}", "PREFIX=/usr"]
+                [
+                    "make",
+                    "-C",
+                    str(REPO_ROOT),
+                    "install-legacy",
+                    "install-hws",
+                    f"DESTDIR={s_legacy}",
+                    "PREFIX=/usr",
+                ]
             )
-            self.assertFalse((s_make / "usr" / "bin" / "hws_user_streamer").exists())
+            _run(
+                [
+                    "make",
+                    "-C",
+                    str(REPO_ROOT),
+                    "uninstall-hws",
+                    f"DESTDIR={s_legacy}",
+                    "PREFIX=/usr",
+                ]
+            )
+            self.assertFalse((s_legacy / "usr" / "bin" / "hws_user_streamer").exists())
             self.assertTrue(
-                (s_make / "usr" / "lib" / "udev" / "rules.d" / "70-everlive-vfio.rules").is_file()
+                (s_legacy / "usr" / "lib" / "udev" / "rules.d" / "70-everlive-vfio.rules").is_file()
             )
-            self.assertTrue((s_make / "usr" / "libexec" / "everlive-vfio-bind").is_file())
-            self.assertTrue((s_make / "usr" / "bin" / "everlive").is_file())
+            self.assertTrue((s_legacy / "usr" / "libexec" / "everlive-vfio-bind").is_file())
+            self.assertTrue((s_legacy / "usr" / "bin" / "everlive").is_file())
 
-            _run(["make", "-C", str(REPO_ROOT), "uninstall", f"DESTDIR={s_make}", "PREFIX=/usr"])
-            after_full = _snapshot_tree(s_make)
+            _run(["make", "-C", str(REPO_ROOT), "uninstall", f"DESTDIR={s_legacy}", "PREFIX=/usr"])
+            after_full = _snapshot_tree(s_legacy)
             self.assertEqual(after_full[0] | after_full[1], set())
 
     def test_gc553_standalone_install_and_uninstall(self) -> None:
@@ -340,7 +361,8 @@ class InstallStagingTests(unittest.TestCase):
                     "PATH": f"{mock_bin}:{os.environ.get('PATH', '')}",
                 },
             )
-            self.assertTrue((s_mock / "usr" / "bin" / "everlive").is_file())
+            everlive_bin = s_mock / "usr" / "bin" / "everlive"
+            self.assertTrue(everlive_bin.is_file() or everlive_bin.is_symlink())
             self.assertFalse((s_mock / "usr" / "bin" / "everlive-ctl").exists())
 
     def test_uninstall_preserves_user_data_and_purge_removes_config_logs(self) -> None:
