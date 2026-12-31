@@ -47,8 +47,13 @@ jobs:
           trap 'rm -rf -- "$tmp_dir"' EXIT
           curl -fsSL "https://github.com/Tencent/ncnn/releases/download/${NCNN_VER}/ncnn-${NCNN_VER}-full-source.zip" \
             -o "$tmp_dir/ncnn.zip"
-          unzip -q "$tmp_dir/ncnn.zip" -d "$tmp_dir"
-          cmake -S "$tmp_dir/ncnn-${NCNN_VER}-full-source" -B "$tmp_dir/build" -G Ninja \
+          mkdir -p "$tmp_dir/src"
+          unzip -q "$tmp_dir/ncnn.zip" -d "$tmp_dir/src"
+          NCNN_CMAKE="$(find "$tmp_dir/src" -maxdepth 2 -name CMakeLists.txt -print -quit)"
+          test -n "$NCNN_CMAKE"
+          NCNN_SRC="$(dirname "$NCNN_CMAKE")"
+          test -f "$NCNN_SRC/CMakeLists.txt"
+          cmake -S "$NCNN_SRC" -B "$tmp_dir/build" -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_INSTALL_PREFIX=/usr \
             -DCMAKE_INSTALL_LIBDIR=lib \
