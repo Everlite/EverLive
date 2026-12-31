@@ -13,8 +13,13 @@
 //! control calls themselves).
 //!
 //! FFI notes:
-//! - All `pw_*` entry points used here are real exported symbols of
-//!   libpipewire-0.3 (verified with `nm -D`).
+//! - Stream/context/thread-loop `pw_*` entry points used here are real exported
+//!   symbols of `libpipewire-0.3` (verified with `nm -D`).
+//! - `pw_core_add_listener`, `pw_core_get_registry`, `pw_core_sync`, and
+//!   `pw_registry_add_listener` are `PW_API_*_IMPL` (`static inline`)
+//!   `spa_interface` vtable dispatchers in PipeWire 1.0 (Ubuntu 24.04) and only
+//!   became exported symbols in PipeWire 1.2+, so they are dispatched through
+//!   `spa_interface` here for PipeWire 1.0 ABI compatibility.
 //! - The SPA helpers the C code uses (`spa_dict_lookup`, `spa_strerror`,
 //!   `spa_pod_builder_init`, `spa_format_audio_raw_build`) are `static
 //!   inline` in the SPA headers (no libspa on this system), so they are
@@ -62,6 +67,14 @@ mod sys {
     pub struct spa_callbacks {
         pub funcs: *const c_void,
         pub data: *mut c_void,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    pub struct spa_interface {
+        pub type_: *const c_char,
+        pub version: u32,
+        pub cb: spa_callbacks,
     }
 
     #[repr(C)]
@@ -261,6 +274,43 @@ mod sys {
     unsafe impl Sync for pw_core_events {}
     unsafe impl Sync for pw_registry_events {}
 
+    /// Mirrors `struct pw_core_methods` (`pipewire/core.h`).
+    #[repr(C)]
+    pub struct pw_core_methods {
+        pub version: u32,
+        pub add_listener: Option<
+            unsafe extern "C" fn(
+                *mut c_void,
+                *mut spa_hook,
+                *const pw_core_events,
+                *mut c_void,
+            ) -> c_int,
+        >,
+        pub hello: *const c_void,
+        pub sync: Option<unsafe extern "C" fn(*mut c_void, u32, c_int) -> c_int>,
+        pub pong: *const c_void,
+        pub error: *const c_void,
+        pub get_registry: Option<unsafe extern "C" fn(*mut c_void, u32, usize) -> *mut pw_registry>,
+        pub create_object: *const c_void,
+        pub destroy: *const c_void,
+    }
+
+    /// Mirrors `struct pw_registry_methods` (`pipewire/core.h`).
+    #[repr(C)]
+    pub struct pw_registry_methods {
+        pub version: u32,
+        pub add_listener: Option<
+            unsafe extern "C" fn(
+                *mut c_void,
+                *mut spa_hook,
+                *const pw_registry_events,
+                *mut c_void,
+            ) -> c_int,
+        >,
+        pub bind: *const c_void,
+        pub destroy: *const c_void,
+    }
+
     #[link(name = "pipewire-0.3")]
     extern "C" {
         pub fn pw_init(argc: *mut c_int, argv: *mut *mut *mut c_char);
@@ -285,25 +335,7 @@ mod sys {
             user_data_size: usize,
         ) -> *mut pw_core;
         pub fn pw_context_destroy(context: *mut pw_context);
-        pub fn pw_core_add_listener(
-            core: *mut pw_core,
-            listener: *mut spa_hook,
-            events: *const pw_core_events,
-            data: *mut c_void,
-        );
-        pub fn pw_core_get_registry(
-            core: *mut pw_core,
-            version: u32,
-            user_data_size: usize,
-        ) -> *mut pw_registry;
-        pub fn pw_core_sync(core: *mut pw_core, id: u32, seq: c_int) -> c_int;
         pub fn pw_core_disconnect(core: *mut pw_core);
-        pub fn pw_registry_add_listener(
-            registry: *mut pw_registry,
-            listener: *mut spa_hook,
-            events: *const pw_registry_events,
-            data: *mut c_void,
-        );
         pub fn pw_proxy_destroy(proxy: *mut c_void);
         pub fn pw_stream_new(
             core: *mut pw_core,
@@ -329,6 +361,80 @@ mod sys {
         pub fn pw_stream_dequeue_buffer(stream: *mut pw_stream) -> *mut pw_buffer;
         pub fn pw_stream_queue_buffer(stream: *mut pw_stream, buffer: *mut pw_buffer) -> c_int;
         pub fn pw_properties_new(key: *const c_char, ...) -> *mut pw_properties;
+    }
+
+    pub unsafe fn pw_core_add_listener(
+        core: *mut pw_core,
+        listener: *mut spa_hook,
+        events: *const pw_core_events,
+        data: *mut c_void,
+    ) -> c_int {
+        if core.is_null() {
+            return -libc::EINVAL;
+        }
+        let iface = &*(core as *const spa_interface);
+        if iface.cb.funcs.is_null() {
+            return -libc::ENOTSUP;
+        }
+        let methods = &*(iface.cb.funcs as *const pw_core_methods);
+        match methods.add_listener {
+            Some(f) => f(iface.cb.data, listener, events, data),
+            None => -libc::ENOTSUP,
+        }
+    }
+
+    pub unsafe fn pw_core_get_registry(
+        core: *mut pw_core,
+        version: u32,
+        user_data_size: usize,
+    ) -> *mut pw_registry {
+        if core.is_null() {
+            return std::ptr::null_mut();
+        }
+        let iface = &*(core as *const spa_interface);
+        if iface.cb.funcs.is_null() {
+            return std::ptr::null_mut();
+        }
+        let methods = &*(iface.cb.funcs as *const pw_core_methods);
+        match methods.get_registry {
+            Some(f) => f(iface.cb.data, version, user_data_size),
+            None => std::ptr::null_mut(),
+        }
+    }
+
+    pub unsafe fn pw_core_sync(core: *mut pw_core, id: u32, seq: c_int) -> c_int {
+        if core.is_null() {
+            return -libc::EINVAL;
+        }
+        let iface = &*(core as *const spa_interface);
+        if iface.cb.funcs.is_null() {
+            return -libc::ENOTSUP;
+        }
+        let methods = &*(iface.cb.funcs as *const pw_core_methods);
+        match methods.sync {
+            Some(f) => f(iface.cb.data, id, seq),
+            None => -libc::ENOTSUP,
+        }
+    }
+
+    pub unsafe fn pw_registry_add_listener(
+        registry: *mut pw_registry,
+        listener: *mut spa_hook,
+        events: *const pw_registry_events,
+        data: *mut c_void,
+    ) -> c_int {
+        if registry.is_null() {
+            return -libc::EINVAL;
+        }
+        let iface = &*(registry as *const spa_interface);
+        if iface.cb.funcs.is_null() {
+            return -libc::ENOTSUP;
+        }
+        let methods = &*(iface.cb.funcs as *const pw_registry_methods);
+        match methods.add_listener {
+            Some(f) => f(iface.cb.data, listener, events, data),
+            None => -libc::ENOTSUP,
+        }
     }
 }
 
@@ -1760,5 +1866,136 @@ mod tests {
         // Async result -> EINPROGRESS text.
         let async_err: i32 = (1 << 30) | 5;
         assert_eq!(spa_strerror(async_err), "Operation now in progress");
+    }
+
+    #[test]
+    fn spa_interface_dispatches_core_and_registry_methods() {
+        use std::os::raw::{c_int, c_void};
+
+        struct MockData {
+            core_listener_called: bool,
+            sync_seq: c_int,
+            reg_listener_called: bool,
+        }
+
+        unsafe extern "C" fn mock_core_add_listener(
+            obj: *mut c_void,
+            _listener: *mut spa_hook,
+            _events: *const pw_core_events,
+            _data: *mut c_void,
+        ) -> c_int {
+            (*(obj as *mut MockData)).core_listener_called = true;
+            0
+        }
+
+        unsafe extern "C" fn mock_core_sync(obj: *mut c_void, _id: u32, seq: c_int) -> c_int {
+            (*(obj as *mut MockData)).sync_seq = seq;
+            42
+        }
+
+        unsafe extern "C" fn mock_get_registry(
+            obj: *mut c_void,
+            _version: u32,
+            _user_data_size: usize,
+        ) -> *mut pw_registry {
+            obj as *mut pw_registry
+        }
+
+        unsafe extern "C" fn mock_reg_add_listener(
+            obj: *mut c_void,
+            _listener: *mut spa_hook,
+            _events: *const pw_registry_events,
+            _data: *mut c_void,
+        ) -> c_int {
+            (*(obj as *mut MockData)).reg_listener_called = true;
+            0
+        }
+
+        let mut mock = MockData {
+            core_listener_called: false,
+            sync_seq: 0,
+            reg_listener_called: false,
+        };
+        let core_methods = pw_core_methods {
+            version: 0,
+            add_listener: Some(mock_core_add_listener),
+            hello: std::ptr::null(),
+            sync: Some(mock_core_sync),
+            pong: std::ptr::null(),
+            error: std::ptr::null(),
+            get_registry: Some(mock_get_registry),
+            create_object: std::ptr::null(),
+            destroy: std::ptr::null(),
+        };
+        let mut core_iface = spa_interface {
+            type_: std::ptr::null(),
+            version: 0,
+            cb: spa_callbacks {
+                funcs: (&core_methods as *const pw_core_methods).cast(),
+                data: (&mut mock as *mut MockData).cast(),
+            },
+        };
+        let reg_methods = pw_registry_methods {
+            version: 0,
+            add_listener: Some(mock_reg_add_listener),
+            bind: std::ptr::null(),
+            destroy: std::ptr::null(),
+        };
+        let mut reg_iface = spa_interface {
+            type_: std::ptr::null(),
+            version: 0,
+            cb: spa_callbacks {
+                funcs: (&reg_methods as *const pw_registry_methods).cast(),
+                data: (&mut mock as *mut MockData).cast(),
+            },
+        };
+
+        let mut hook = spa_hook::zeroed();
+        unsafe {
+            assert_eq!(
+                pw_core_add_listener(
+                    std::ptr::null_mut(),
+                    &mut hook,
+                    &TAP_CORE_EVENTS,
+                    std::ptr::null_mut()
+                ),
+                -libc::EINVAL
+            );
+            assert!(pw_core_get_registry(std::ptr::null_mut(), PW_VERSION_REGISTRY, 0).is_null());
+            assert_eq!(pw_core_sync(std::ptr::null_mut(), 0, 1), -libc::EINVAL);
+            assert_eq!(
+                pw_registry_add_listener(
+                    std::ptr::null_mut(),
+                    &mut hook,
+                    &TAP_REGISTRY_EVENTS,
+                    std::ptr::null_mut()
+                ),
+                -libc::EINVAL
+            );
+
+            let core_ptr = (&mut core_iface as *mut spa_interface).cast::<pw_core>();
+            assert_eq!(
+                pw_core_add_listener(core_ptr, &mut hook, &TAP_CORE_EVENTS, std::ptr::null_mut()),
+                0
+            );
+            assert_eq!(pw_core_sync(core_ptr, PW_ID_CORE, 7), 42);
+            let reg_out = pw_core_get_registry(core_ptr, PW_VERSION_REGISTRY, 0);
+            assert_eq!(reg_out, (&mut mock as *mut MockData).cast::<pw_registry>());
+
+            let reg_ptr = (&mut reg_iface as *mut spa_interface).cast::<pw_registry>();
+            assert_eq!(
+                pw_registry_add_listener(
+                    reg_ptr,
+                    &mut hook,
+                    &TAP_REGISTRY_EVENTS,
+                    std::ptr::null_mut()
+                ),
+                0
+            );
+        }
+
+        assert!(mock.core_listener_called);
+        assert_eq!(mock.sync_seq, 7);
+        assert!(mock.reg_listener_called);
     }
 }

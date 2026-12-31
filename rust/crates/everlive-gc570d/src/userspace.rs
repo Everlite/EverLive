@@ -2162,6 +2162,31 @@ mod tests {
 
     #[test]
     fn resolve_resources_single_and_multi_card_bdf() {
+        use std::os::unix::fs::PermissionsExt;
+
+        struct RuntimeDirGuard {
+            prev: Option<std::ffi::OsString>,
+            dir: std::path::PathBuf,
+        }
+        impl Drop for RuntimeDirGuard {
+            fn drop(&mut self) {
+                match &self.prev {
+                    Some(v) => std::env::set_var("XDG_RUNTIME_DIR", v),
+                    None => std::env::remove_var("XDG_RUNTIME_DIR"),
+                }
+                let _ = std::fs::remove_dir_all(&self.dir);
+            }
+        }
+
+        let dir = std::env::temp_dir().join(format!("everlive-gc570d-rt-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let _guard = RuntimeDirGuard {
+            prev: std::env::var_os("XDG_RUNTIME_DIR"),
+            dir: dir.clone(),
+        };
+        std::env::set_var("XDG_RUNTIME_DIR", &dir);
+
         let opts = Gc570dOptions::default();
 
         // Single-card (non-isolated).

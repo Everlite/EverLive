@@ -156,12 +156,12 @@ lint: lint-c lint-analyzer lint-tidy lint-shell lint-python
 # opt-in HWS engine and the test binaries.
 lint-c:
 	+$(MAKE) clean
-	+$(MAKE) STRICT=1 CC=$(LINT_CC_GCC) -j$(JOBS)
+	+$(MAKE) STRICT=1 CC=$(LINT_CC_GCC) -j$(JOBS) legacy
 	+$(MAKE) STRICT=1 CC=$(LINT_CC_GCC) hwsuhd
 	+$(MAKE) -C $(TESTS_DIR) clean
 	+$(MAKE) -C $(TESTS_DIR) STRICT=1 CC=$(LINT_CC_GCC) -j$(JOBS)
 	+$(MAKE) clean
-	+$(MAKE) STRICT=1 CC=$(LINT_CC_CLANG) -j$(JOBS)
+	+$(MAKE) STRICT=1 CC=$(LINT_CC_CLANG) -j$(JOBS) legacy
 	+$(MAKE) STRICT=1 CC=$(LINT_CC_CLANG) hwsuhd
 	+$(MAKE) -C $(TESTS_DIR) clean
 	+$(MAKE) -C $(TESTS_DIR) STRICT=1 CC=$(LINT_CC_CLANG) -j$(JOBS)
@@ -172,7 +172,7 @@ lint-analyzer:
 	@rm -rf $(LINT_TMP)/scan-build
 	@mkdir -p $(LINT_TMP)/scan-build
 	+$(MAKE) clean
-	$(SCAN_BUILD) --status-bugs -o $(LINT_TMP)/scan-build $(MAKE) -j$(JOBS)
+	$(SCAN_BUILD) --status-bugs -o $(LINT_TMP)/scan-build $(MAKE) -j$(JOBS) legacy
 	+$(MAKE) clean
 	$(SCAN_BUILD) --status-bugs -o $(LINT_TMP)/scan-build $(MAKE) hwsuhd
 	+$(MAKE) clean
@@ -185,7 +185,7 @@ lint-tidy:
 	@mkdir -p $(LINT_TMP)/tests
 	@rm -f $(LINT_TMP)/compile_commands.json $(LINT_TMP)/tests/compile_commands.json
 	+$(MAKE) clean
-	$(INTERCEPT_BUILD) --cdb $(LINT_TMP)/compile_commands.json $(MAKE) -j$(JOBS)
+	$(INTERCEPT_BUILD) --cdb $(LINT_TMP)/compile_commands.json $(MAKE) -j$(JOBS) legacy
 	+$(MAKE) clean
 	$(INTERCEPT_BUILD) --append --cdb $(LINT_TMP)/compile_commands.json $(MAKE) hwsuhd
 	$(PYTHON) tools/run_clang_tidy.py --compdb $(LINT_TMP)/compile_commands.json \
@@ -222,7 +222,7 @@ docs-check:
 docs-check-external:
 	$(PYTHON) tools/check_docs.py --check-external --external-timeout $(DOCS_CHECK_TIMEOUT)
 
-abi-check: all hwsuhd
+abi-check: legacy hwsuhd
 	$(PYTHON) tools/check_abi.py
 
 bench:

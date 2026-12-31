@@ -77,7 +77,7 @@ HWS_ONLY_PATHS := \
 	uninstall uninstall-app uninstall-system uninstall-gc553 uninstall-hws \
 	print-install-files print-install-hws-files test-install distcheck
 
-install: all install-app install-system install-gc553
+install: legacy install-app install-system install-gc553
 
 # Rust-native suite installation (everlive-hub, everlive-ctl, everlive-service,
 # engines, V4L2 preload shims, font licenses, and VFIO cap_ipc_lock).
@@ -114,7 +114,7 @@ install-rust: rust
 # Application runtime: Console Hub, launcher, desktop entry, icons and the
 # webcam bridge.  Kept separate so callers can refresh the app without
 # rewriting system configuration.
-install-app: all
+install-app: legacy
 	install -Dm0644 VERSION $(L)/VERSION
 	install -Dm0755 play.sh $(L)/play.sh
 	install -Dm0755 $(VIEWER_DIR)/everlive_viewer.py $(L)/$(VIEWER_DIR)/everlive_viewer.py
@@ -164,7 +164,7 @@ install-gc553:
 
 # System integration: C library, headers, engine binaries, CLI tools, udev,
 # modprobe/modules-load, systemd units, sleep hooks, PipeWire sink, and docs.
-install-system: all
+install-system: legacy
 	+$(MAKE) -C $(CORE_DIR) install-bin PREFIX=$(PREFIX) BINDIR=$(BINDIR) LIBDIR=$(LIBDIR) INCLUDEDIR=$(INCLUDEDIR) DESTDIR=$(DESTDIR)
 	+$(MAKE) -C $(GC573_DIR) install-bin PREFIX=$(PREFIX) BINDIR=$(BINDIR) LIBDIR=$(LIBDIR) INCLUDEDIR=$(INCLUDEDIR) DESTDIR=$(DESTDIR)
 	+$(MAKE) -C $(GC570D_DIR) install-bin PREFIX=$(PREFIX) BINDIR=$(BINDIR) LIBDIR=$(LIBDIR) INCLUDEDIR=$(INCLUDEDIR) DESTDIR=$(DESTDIR)
@@ -405,7 +405,7 @@ distcheck:
 	tmp="$$(mktemp -d)"; \
 	trap 'rm -rf "$$tmp"' EXIT; \
 	git archive --format=tar --prefix="everlive-$$ver/" HEAD | tar -x -C "$$tmp"; \
-	$(MAKE) -C "$$tmp/everlive-$$ver" -j"$(JOBS)"; \
+	$(MAKE) -C "$$tmp/everlive-$$ver" -j"$(JOBS)" legacy; \
 	$(MAKE) -C "$$tmp/everlive-$$ver" install DESTDIR="$$tmp/stage" PREFIX=/usr; \
 	test -x "$$tmp/stage/usr/bin/everlive"; \
 	test -x "$$tmp/stage/usr/bin/everlive-ctl"; \
