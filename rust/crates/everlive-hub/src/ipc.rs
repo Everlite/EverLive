@@ -236,10 +236,15 @@ pub fn call(
     }
     req.push_str("}\n");
 
-    let stream = UnixStream::connect(&path).ok()?;
+    let mut stream = loop {
+        match UnixStream::connect(&path) {
+            Ok(s) => break s,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return None,
+        }
+    };
     stream.set_read_timeout(Some(timeout)).ok()?;
     stream.set_write_timeout(Some(timeout)).ok()?;
-    let mut stream = stream;
     stream.write_all(req.as_bytes()).ok()?;
 
     let deadline = Instant::now() + timeout;
@@ -258,6 +263,7 @@ pub fn call(
         match stream.read(&mut chunk) {
             Ok(0) => return None,
             Ok(n) => buf.extend_from_slice(&chunk[..n]),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(_) => return None,
         }
     }
@@ -364,6 +370,33 @@ mod tests {
     use super::*;
     use std::os::unix::net::UnixListener;
 
+    fn accept_one(listener: &UnixListener) -> Option<UnixStream> {
+        loop {
+            match listener.accept() {
+                Ok((s, _)) => return Some(s),
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => return None,
+            }
+        }
+    }
+
+    fn read_request_line(s: &mut UnixStream) -> Vec<u8> {
+        let mut buf = Vec::with_capacity(256);
+        let mut chunk = [0u8; 1024];
+        loop {
+            if buf.contains(&b'\n') || buf.len() >= MAX_FRAME {
+                break;
+            }
+            match s.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => break,
+            }
+        }
+        buf
+    }
+
     /// Spawn a fake streamer on a temp socket that replies to one request
     /// with a canned newline-terminated JSON-RPC response. Each call uses
     /// a unique socket path so parallel tests cannot race on the file.
@@ -376,10 +409,47 @@ mod tests {
         let listener = UnixListener::bind(&path).unwrap();
         let p = path.to_string_lossy().to_string();
         let handle = std::thread::spawn(move || {
-            if let Ok((mut s, _)) = listener.accept() {
-                let mut buf = [0u8; 4096];
-                let _ = s.read(&mut buf);
+            if let Some(mut s) = accept_one(&listener) {
+                let _ = read_request_line(&mut s);
                 let _ = s.write_all(response.as_bytes());
+                let _ = s.flush();
+                let _ = s.shutdown(std::net::Shutdown::Write);
+            }
+            let _ = std::fs::remove_file(&path);
+            let _ = std::fs::remove_dir_all(&dir);
+        });
+        (p, handle)
+    }
+
+    /// Spawn a fake streamer that echoes the received request line as a JSON
+    /// string inside `"result":{"echo":...}`.
+    fn echo_server(tag: &str) -> (String, std::thread::JoinHandle<()>) {
+        let dir =
+            std::env::temp_dir().join(format!("everlive-hub-ipc-{}-{}", tag, std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("echo.sock");
+        let _ = std::fs::remove_file(&path);
+        let listener = UnixListener::bind(&path).unwrap();
+        let p = path.to_string_lossy().to_string();
+        let handle = std::thread::spawn(move || {
+            if let Some(mut s) = accept_one(&listener) {
+                let req = read_request_line(&mut s);
+                let mut escaped = String::new();
+                for &b in &req {
+                    match b {
+                        b'"' => escaped.push_str("\\\""),
+                        b'\\' => escaped.push_str("\\\\"),
+                        b'\n' => escaped.push_str("\\n"),
+                        _ => escaped.push(b as char),
+                    }
+                }
+                let resp = format!(
+                    "{{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{{\"echo\":\"{}\"}}}}\n",
+                    escaped
+                );
+                let _ = s.write_all(resp.as_bytes());
+                let _ = s.flush();
+                let _ = s.shutdown(std::net::Shutdown::Write);
             }
             let _ = std::fs::remove_file(&path);
             let _ = std::fs::remove_dir_all(&dir);
@@ -394,7 +464,7 @@ mod tests {
             "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"pid\":1234,\"headless\":false}}\n",
         );
         let r =
-            call("status.get", None, Some(&path), Duration::from_secs(2)).expect("call succeeds");
+            call("status.get", None, Some(&path), Duration::from_secs(5)).expect("call succeeds");
         assert_eq!(r.get_long("pid"), Some(1234));
         assert_eq!(r.get_bool("headless"), Some(false));
         h.join().unwrap();
@@ -403,7 +473,7 @@ mod tests {
     #[test]
     fn call_rejects_non_dict_result() {
         let (path, h) = fake_server("nonstr", "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":42}\n");
-        assert!(call("status.get", None, Some(&path), Duration::from_secs(2)).is_none());
+        assert!(call("status.get", None, Some(&path), Duration::from_secs(5)).is_none());
         h.join().unwrap();
     }
 
@@ -422,43 +492,12 @@ mod tests {
 
     #[test]
     fn call_sends_python_wire_format() {
-        // The fake server echoes the request back inside "result" so the
-        // test can assert the exact bytes the client sent.
-        let dir =
-            std::env::temp_dir().join(format!("everlive-hub-ipc-wire-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("wire.sock");
-        let _ = std::fs::remove_file(&path);
-        let listener = UnixListener::bind(&path).unwrap();
-        let p = path.to_string_lossy().to_string();
-        let handle = std::thread::spawn(move || {
-            if let Ok((mut s, _)) = listener.accept() {
-                let mut buf = [0u8; 4096];
-                let n = s.read(&mut buf).unwrap_or(0);
-                let req = &buf[..n];
-                // Echo the request line as a JSON string inside result.
-                let mut escaped = String::new();
-                for &b in req {
-                    match b {
-                        b'"' => escaped.push_str("\\\""),
-                        b'\\' => escaped.push_str("\\\\"),
-                        b'\n' => escaped.push_str("\\n"),
-                        _ => escaped.push(b as char),
-                    }
-                }
-                let resp = format!(
-                    "{{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{{\"echo\":\"{}\"}}}}\n",
-                    escaped
-                );
-                let _ = s.write_all(resp.as_bytes());
-            }
-            let _ = std::fs::remove_file(&path);
-        });
+        let (p, handle) = echo_server("wire");
         let r = call(
             "led.set",
             Some("{\"mode\":4}"),
             Some(&p),
-            Duration::from_secs(2),
+            Duration::from_secs(5),
         )
         .expect("call succeeds");
         let echo = r.get_string("echo").expect("echo field");
@@ -472,36 +511,8 @@ mod tests {
 
     #[test]
     fn call_omits_params_when_none() {
-        let dir =
-            std::env::temp_dir().join(format!("everlive-hub-ipc-noparams-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("np.sock");
-        let _ = std::fs::remove_file(&path);
-        let listener = UnixListener::bind(&path).unwrap();
-        let p = path.to_string_lossy().to_string();
-        let handle = std::thread::spawn(move || {
-            if let Ok((mut s, _)) = listener.accept() {
-                let mut buf = [0u8; 4096];
-                let n = s.read(&mut buf).unwrap_or(0);
-                let req = &buf[..n];
-                let mut escaped = String::new();
-                for &b in req {
-                    match b {
-                        b'"' => escaped.push_str("\\\""),
-                        b'\\' => escaped.push_str("\\\\"),
-                        b'\n' => escaped.push_str("\\n"),
-                        _ => escaped.push(b as char),
-                    }
-                }
-                let resp = format!(
-                    "{{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{{\"echo\":\"{}\"}}}}\n",
-                    escaped
-                );
-                let _ = s.write_all(resp.as_bytes());
-            }
-            let _ = std::fs::remove_file(&path);
-        });
-        let r = call("hello", None, Some(&p), Duration::from_secs(2)).expect("call succeeds");
+        let (p, handle) = echo_server("noparams");
+        let r = call("hello", None, Some(&p), Duration::from_secs(5)).expect("call succeeds");
         let echo = r.get_string("echo").expect("echo field");
         assert!(!echo.contains("\"params\""), "got: {}", echo);
         handle.join().unwrap();
@@ -509,37 +520,8 @@ mod tests {
 
     #[test]
     fn input_set_sends_port_param() {
-        let dir =
-            std::env::temp_dir().join(format!("everlive-hub-ipc-inputset-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("input.sock");
-        let _ = std::fs::remove_file(&path);
-        let listener = UnixListener::bind(&path).unwrap();
-        let p = path.to_string_lossy().to_string();
-        let handle = std::thread::spawn(move || {
-            if let Ok((mut s, _)) = listener.accept() {
-                let mut buf = [0u8; 4096];
-                let n = s.read(&mut buf).unwrap_or(0);
-                let req = &buf[..n];
-                let mut escaped = String::new();
-                for &b in req {
-                    match b {
-                        b'"' => escaped.push_str("\\\""),
-                        b'\\' => escaped.push_str("\\\\"),
-                        b'\n' => escaped.push_str("\\n"),
-                        _ => escaped.push(b as char),
-                    }
-                }
-                let resp = format!(
-                    "{{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{{\"echo\":\"{}\"}}}}\n",
-                    escaped
-                );
-                let _ = s.write_all(resp.as_bytes());
-            }
-            let _ = std::fs::remove_file(&path);
-            let _ = std::fs::remove_dir_all(&dir);
-        });
-        let r = input_set(2, Some(&p), Duration::from_secs(2)).expect("input_set succeeds");
+        let (p, handle) = echo_server("inputset");
+        let r = input_set(2, Some(&p), Duration::from_secs(5)).expect("input_set succeeds");
         let echo = r.get_string("echo").expect("echo field");
         assert!(echo.contains("\"method\":\"input.set\""), "got: {}", echo);
         assert!(echo.contains("\"params\":{\"port\":2}"), "got: {}", echo);
